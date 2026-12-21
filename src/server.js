@@ -10,6 +10,21 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { initDb } from './db.js';
 import { createAIProvider } from './providers/index.js';
 import { MAX_FILE_SIZE_BYTES, parseUploadedCourseFile } from './services/files.js';
+import {
+  clearParentPin,
+  createExam,
+  deleteExam,
+  equipAccessory,
+  getParentPinStatus,
+  getProfileGamification,
+  getSleepScheduleStatus,
+  getUpcomingExams,
+  listExams,
+  normalizeHHMM,
+  setParentPin,
+  updateExamStatus,
+  verifyParentPin
+} from './services/essentials.js';
 import { computeFocusPlan } from './services/focus.js';
 import { createPerplexitySearchProvider } from './services/search.js';
 import { createElevenLabsProvider, getSavedTtsConfig, saveTtsConfig } from './services/tts.js';
@@ -596,6 +611,9 @@ export function createTuteurServer(options = {}) {
         },
         profiles: listProfiles(db),
         focusPlan: computeFocusPlan(getUserMemory(db, sharedState.profileId)),
+        gamification: getProfileGamification(db, sharedState.profileId),
+        sleep: getSleepScheduleStatus(getUserMemory(db, sharedState.profileId)),
+        upcomingExams: getUpcomingExams(db, sharedState.profileId),
         unreadAlerts: countUnreadAlerts(db),
         usage: getDailyUsage(db, maxRequests)
       })
@@ -2032,6 +2050,7 @@ export function createTuteurServer(options = {}) {
                   strict: reply.strict,
                   strictReason: reply.strictReason,
                   crowdDetected: Boolean(reply.crowdDetected),
+                  sleepMode: Boolean(reply.sleepMode),
                   lowBattery: Boolean(reply.lowBattery),
                   profileId: reply.profileId,
                   speakerName: reply.speakerName,
@@ -2375,8 +2394,221 @@ export function createTuteurServer(options = {}) {
       alerts: listParentAlerts(db, { profileId: filterPid, limit: 80 }),
       unreadAlerts: countUnreadAlerts(db),
       analytics: getParentAnalytics(db, filterPid),
+      exams: listExams(db, filterPid),
+      gamification: getProfileGamification(db, activePid),
+      pinStatus: getParentPinStatus(db),
       usage: getDailyUsage(db, maxRequests),
       provider: provider.name
+    });
+  });
+
+  // --- Code PIN Parent (4 chiffres) ---
+  app.get('/api/parent/pin/status', (_req, res) => {
+    res.json(getParentPinStatus(db));
+  });
+
+  app.post('/api/parent/pin/verify', (req, res) => {
+    const valid = verifyParentPin(db, req.body?.pin);
+    res.status(valid ? 200 : 401).json({ valid });
+  });
+
+  app.put('/api/parent/pin', (req, res) => {
+    try {
+      const currentStatus = getParentPinStatus(db);
+      if (currentStatus.enabled && !verifyParentPin(db, req.body?.currentPin)) {
+        return res.status(401).json({ error: 'INVALID_PIN', message: 'Code PIN actuel incorrect.' });
+      }
+      const next = setParentPin(db, req.body?.pin);
+      return res.json(next);
+    } catch (err) {
+      return res.status(err.status || 400).json({ error: 'PIN_ERROR', message: err.message });
+    }
+  });
+
+  app.delete('/api/parent/pin', (req, res) => {
+    const currentStatus = getParentPinStatus(db);
+    if (currentStatus.enabled && !verifyParentPin(db, req.body?.currentPin)) {
+      return res.status(401).json({ error: 'INVALID_PIN', message: 'Code PIN actuel incorrect.' });
+    }
+    return res.json(clearParentPin(db));
+  });
+
+  // --- Mode Dodo (Couvre-feu horaire par enfant) ---
+  app.put('/api/profiles/:id/sleep', (req, res) => {
+    const target = getProfileById(db, req.params.id);
+    if (!target) {
+      return res.status(404).json({ error: 'PROFILE_NOT_FOUND', message: 'Profil introuvable.' });
+    }
+    const patch = {
+      sleep_enabled: Boolean(req.body?.sleep_enabled),
+      sleep_start: normalizeHHMM(req.body?.sleep_start, '20:30'),
+      sleep_end: normalizeHHMM(req.body?.sleep_end, '07:30'),
+      sleep_allow_story: req.body?.sleep_allow_story !== false
+    };
+    const updatedMemory = updateUserMemory(db, patch, { profileId: target.id });
+    const sleep = getSleepScheduleStatus(updatedMemory);
+    broadcast({ type: 'sleep_updated', profileId: target.id, sleep });
+    return res.json({ profileId: target.id, sleep, memory: updatedMemory });
+  });
+
+  // --- Calendrier des Contrôles & Évaluations ---
+  app.get('/api/exams', (req, res) => {
+    const pid = String(req.query.profileId || sharedState.profileId || 'all');
+    res.json({
+      exams: listExams(db, pid),
+      upcoming: pid === 'all' ? [] : getUpcomingExams(db, pid)
+    });
+  });
+
+  app.post('/api/exams', (req, res) => {
+    try {
+      const pid = req.body?.profileId || sharedState.profileId || 'default';
+      const exam = createExam(db, {
+        profileId: pid,
+        title: req.body?.title,
+        subject: req.body?.subject,
+        examDate: req.body?.examDate || req.body?.exam_date
+      });
+      broadcast({ type: 'exams_updated', profileId: pid, exams: listExams(db, pid), upcoming: getUpcomingExams(db, pid) });
+      return res.status(201).json(exam);
+    } catch (err) {
+      return res.status(err.status || 400).json({ error: 'EXAM_ERROR', message: err.message });
+    }
+  });
+
+  app.patch('/api/exams/:id', (req, res) => {
+    const updated = updateExamStatus(db, req.params.id, String(req.body?.status || 'done'));
+    if (!updated) {
+      return res.status(404).json({ error: 'EXAM_NOT_FOUND', message: 'Contrôle introuvable.' });
+    }
+    broadcast({
+      type: 'exams_updated',
+      profileId: updated.profile_id,
+      exams: listExams(db, updated.profile_id),
+      upcoming: getUpcomingExams(db, updated.profile_id)
+    });
+    return res.json(updated);
+  });
+
+  app.delete('/api/exams/:id', (req, res) => {
+    const deleted = deleteExam(db, req.params.id);
+    if (!deleted) {
+      return res.status(404).json({ error: 'EXAM_NOT_FOUND', message: 'Contrôle introuvable.' });
+    }
+    broadcast({ type: 'exams_updated', profileId: sharedState.profileId });
+    return res.json({ deleted: true });
+  });
+
+  // --- Gamification : XP, Séries & Accessoires 360x360 ---
+  app.get('/api/gamification', (req, res) => {
+    const pid = String(req.query.profileId || sharedState.profileId || 'default');
+    res.json(getProfileGamification(db, pid));
+  });
+
+  app.put('/api/gamification/accessory', (req, res) => {
+    try {
+      const pid = String(req.body?.profileId || sharedState.profileId || 'default');
+      const gami = equipAccessory(db, pid, String(req.body?.accessoryId || 'none'));
+      broadcast({ type: 'gamification_updated', profileId: pid, gamification: gami });
+      return res.json(gami);
+    } catch (err) {
+      return res.status(err.status || 400).json({ error: 'ACCESSORY_ERROR', message: err.message });
+    }
+  });
+
+  // --- Aide aux Devoirs Photo (Socratique Vision, 100 % RAM, zéro fichier disque) ---
+  app.post('/api/tutor/homework-photo', quotaMiddleware, (req, res) => {
+    uploadCourseFile.single('file')(req, res, async (uploadErr) => {
+      if (uploadErr) {
+        return res.status(400).json({ error: 'UPLOAD_ERROR', message: uploadErr.message });
+      }
+      try {
+        if (!req.file?.buffer) {
+          return res.status(400).json({ error: 'MISSING_IMAGE', message: 'Veuillez joindre une photo de votre exercice.' });
+        }
+        const parsed = await parseUploadedCourseFile(req.file);
+        if (!parsed?.inlineData?.mimeType?.startsWith('image/')) {
+          return res.status(400).json({
+            error: 'NOT_AN_IMAGE',
+            message: 'Le mode Aide Devoirs Photo accepte uniquement les images (PNG, JPG, WEBP).'
+          });
+        }
+        const pid =
+          req.body?.profileId && getProfileById(db, req.body.profileId)
+            ? req.body.profileId
+            : sharedState.profileId || 'default';
+        const question = String(req.body?.question || '').trim().slice(0, 400);
+        const memory = getUserMemory(db, pid);
+
+        const sleepStatus = getSleepScheduleStatus(memory);
+        if (sleepStatus.active) {
+          return res.status(403).json({
+            error: 'SLEEP_CURFEW',
+            message: `Mode Dodo actif jusqu'à ${sleepStatus.end} ! On reprendra tes devoirs demain matin.`
+          });
+        }
+
+        const t0 = Date.now();
+        const hint = await provider.generateHomeworkHint({
+          inlineData: parsed.inlineData,
+          question,
+          memory
+        });
+        const latencyMs = Date.now() - t0;
+
+        recordActivityEvent(db, { profileId: pid, eventType: 'homework_photo', meta: { filename: parsed.filename } });
+        appendChatHistory(db, {
+          profileId: pid,
+          role: 'user',
+          content: `[Photo devoir : ${parsed.filename}] ${question || 'Aide-moi sur cet exercice'}`,
+          mode: 'socratique'
+        });
+        appendChatHistory(db, {
+          profileId: pid,
+          role: 'assistant',
+          content: hint.text,
+          mode: 'socratique'
+        });
+        const usage = recordUsage(db, {
+          requests: 1,
+          tokensIn: hint.usage?.tokensIn || 0,
+          tokensOut: hint.usage?.tokensOut || 0
+        });
+        const gamification = getProfileGamification(db, pid);
+
+        sharedState.emotion = hint.emotion || 'thinking';
+        broadcast({
+          type: 'user_echo',
+          text: `📷 Photo d'exercice envoyée${question ? ` : ${question}` : ''}`,
+          mode: 'socratique',
+          strict: false
+        });
+        broadcast({
+          type: 'tutor_reply',
+          text: hint.text,
+          emotion: hint.emotion || 'thinking',
+          mode: 'socratique',
+          strict: false,
+          profileId: pid,
+          nodeTitle: '📷 Aide Devoirs Photo',
+          latencyMs,
+          provider: provider.name
+        });
+        broadcast({ type: 'gamification_updated', profileId: pid, gamification });
+
+        return res.json({
+          text: hint.text,
+          emotion: hint.emotion || 'thinking',
+          latencyMs,
+          gamification,
+          usage
+        });
+      } catch (err) {
+        return res.status(err.status || 500).json({
+          error: err.code || 'HOMEWORK_PHOTO_ERROR',
+          message: err.message
+        });
+      }
     });
   });
 
@@ -2427,6 +2659,9 @@ export function createTuteurServer(options = {}) {
       profiles: listProfiles(db),
       memory: getUserMemory(db, memPid),
       focusPlan: computeFocusPlan(getUserMemory(db, memPid)),
+      gamification: getProfileGamification(db, memPid),
+      sleep: getSleepScheduleStatus(getUserMemory(db, memPid)),
+      upcomingExams: getUpcomingExams(db, memPid),
       unreadAlerts: countUnreadAlerts(db),
       usage: getDailyUsage(db, maxRequests),
       provider: provider.name

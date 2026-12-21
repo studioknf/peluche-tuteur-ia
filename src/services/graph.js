@@ -58,30 +58,51 @@ export function getContextSubgraph(db, nodeId, maxDepth = 2) {
 }
 
 /**
- * Répétition espacée : retourne le prochain nœud prioritaire à réviser
- * trié par score_maitrise ASC, puis jamais vu (NULL) en premier, puis last_seen ASC.
- * Si profileId est fourni (et différent de 'all'), filtre strictement sur ce profil enfant.
+ * Calcule la prochaine date de révision (courbe d'oubli SM-2 simplifiée) :
+ * - score 0 : immédiat (+0j)
+ * - score 1 : +1 jour
+ * - score 2 : +3 jours
+ * - score 3 (maîtrisé) : réactivation anti-oubli dans +7 jours !
  */
-export function getNextNodeToReview(db, profileId = null) {
+export function computeNextReviewAt(score, seenAtIso = new Date().toISOString()) {
+  const baseMs = Date.parse(seenAtIso);
+  const startMs = Number.isFinite(baseMs) ? baseMs : Date.now();
+  const days = score <= 0 ? 0 : score === 1 ? 1 : score === 2 ? 3 : 7;
+  return new Date(startMs + days * 24 * 60 * 60 * 1000).toISOString();
+}
+
+/**
+ * Répétition espacée intelligente (SM-2 simplifiée) :
+ * 1) Priorise les fiches échues (next_review_at <= now) ou jamais planifiées (next_review_at IS NULL)
+ *    avant les fiches déjà planifiées dans le futur (next_review_at > now)
+ * 2) À priorité égale, trie par score_maitrise ASC, jamais vu (NULL) en premier, puis last_seen ASC.
+ */
+export function getNextNodeToReview(db, profileId = null, now = new Date()) {
   const filterByProfile = Boolean(profileId && profileId !== 'all');
+  const nowIso = (now instanceof Date ? now : new Date(now)).toISOString();
+
   const sql = `
-    SELECT id, profile_id, course_title, titre, resume, type, score_maitrise, last_seen, created_at
+    SELECT id, profile_id, course_title, titre, resume, type, score_maitrise, last_seen, next_review_at, created_at
     FROM nodes
-    ${filterByProfile ? 'WHERE profile_id = ?' : ''}
+    ${filterByProfile ? 'WHERE profile_id = @profileId' : ''}
     ORDER BY
+      CASE
+        WHEN next_review_at IS NULL OR next_review_at <= @nowIso THEN 0
+        ELSE 1
+      END ASC,
       score_maitrise ASC,
       CASE WHEN last_seen IS NULL THEN 0 ELSE 1 END ASC,
       last_seen ASC,
       created_at ASC
     LIMIT 1
   `;
-  return (filterByProfile ? db.prepare(sql).get(profileId) : db.prepare(sql).get()) || null;
+  return db.prepare(sql).get(filterByProfile ? { nowIso, profileId } : { nowIso }) || null;
 }
 
 export function listNodes(db, profileId = null) {
   const filterByProfile = Boolean(profileId && profileId !== 'all');
   const sql = `
-    SELECT id, profile_id, course_title, titre, resume, type, score_maitrise, last_seen, created_at
+    SELECT id, profile_id, course_title, titre, resume, type, score_maitrise, last_seen, next_review_at, created_at
     FROM nodes
     ${filterByProfile ? 'WHERE profile_id = ?' : ''}
     ORDER BY
@@ -149,7 +170,7 @@ export function getNodeById(db, id) {
   return (
     db
       .prepare(
-        'SELECT id, profile_id, course_title, titre, resume, type, score_maitrise, last_seen, created_at FROM nodes WHERE id = ?'
+        'SELECT id, profile_id, course_title, titre, resume, type, score_maitrise, last_seen, next_review_at, created_at FROM nodes WHERE id = ?'
       )
       .get(id) || null
   );
@@ -164,10 +185,11 @@ export function upsertNode(db, node) {
   const resume = String(node.resume || '').trim();
   const score = Math.max(0, Math.min(3, Math.trunc(Number(node.score_maitrise) || 0)));
   const lastSeen = node.last_seen ?? null;
+  const nextReviewAt = node.next_review_at ?? null;
 
   db.prepare(`
-    INSERT INTO nodes (id, profile_id, course_title, titre, resume, type, score_maitrise, last_seen)
-    VALUES (@id, @profileId, @courseTitle, @titre, @resume, @type, @score, @lastSeen)
+    INSERT INTO nodes (id, profile_id, course_title, titre, resume, type, score_maitrise, last_seen, next_review_at)
+    VALUES (@id, @profileId, @courseTitle, @titre, @resume, @type, @score, @lastSeen, @nextReviewAt)
     ON CONFLICT(id) DO UPDATE SET
       profile_id = COALESCE(NULLIF(excluded.profile_id, ''), nodes.profile_id),
       course_title = CASE WHEN excluded.course_title != '' THEN excluded.course_title ELSE nodes.course_title END,
@@ -175,8 +197,9 @@ export function upsertNode(db, node) {
       resume = excluded.resume,
       type = excluded.type,
       score_maitrise = excluded.score_maitrise,
-      last_seen = COALESCE(excluded.last_seen, nodes.last_seen)
-  `).run({ id, profileId, courseTitle, titre, resume, type, score, lastSeen });
+      last_seen = COALESCE(excluded.last_seen, nodes.last_seen),
+      next_review_at = COALESCE(excluded.next_review_at, nodes.next_review_at)
+  `).run({ id, profileId, courseTitle, titre, resume, type, score, lastSeen, nextReviewAt });
 
   return getNodeById(db, id);
 }
@@ -233,12 +256,13 @@ export function updateNodeMastery(db, id, delta = 0, seenAt = new Date().toISOSt
   }
   const safeDelta = Math.max(-1, Math.min(1, Math.trunc(Number(delta) || 0)));
   const nextScore = Math.max(0, Math.min(3, current.score_maitrise + safeDelta));
+  const nextReviewAt = computeNextReviewAt(nextScore, seenAt);
 
   db.prepare(`
     UPDATE nodes
-    SET score_maitrise = ?, last_seen = ?
+    SET score_maitrise = ?, last_seen = ?, next_review_at = ?
     WHERE id = ?
-  `).run(nextScore, seenAt, id);
+  `).run(nextScore, seenAt, nextReviewAt, id);
 
   return getNodeById(db, id);
 }
@@ -493,6 +517,19 @@ export function updateUserMemory(db, patch = {}, { replace = false, profileId = 
 
   if (patch.note && typeof patch.note === 'string' && patch.note.trim()) {
     next.notes = mergeSafeList(next.notes, [patch.note], 20);
+  }
+
+  // Préférences du Pack Essentiel (Mode Dodo & Accessoire équipé sur l'écran 360x360)
+  if (typeof patch.sleep_enabled === 'boolean') next.sleep_enabled = patch.sleep_enabled;
+  if (typeof patch.sleep_allow_story === 'boolean') next.sleep_allow_story = patch.sleep_allow_story;
+  if (typeof patch.sleep_start === 'string' && /^\d{1,2}:\d{2}$/.test(patch.sleep_start.trim())) {
+    next.sleep_start = patch.sleep_start.trim().padStart(5, '0');
+  }
+  if (typeof patch.sleep_end === 'string' && /^\d{1,2}:\d{2}$/.test(patch.sleep_end.trim())) {
+    next.sleep_end = patch.sleep_end.trim().padStart(5, '0');
+  }
+  if (typeof patch.equipped_accessory === 'string' && /^[a-z0-9_-]{1,30}$/i.test(patch.equipped_accessory.trim())) {
+    next.equipped_accessory = patch.equipped_accessory.trim();
   }
 
   const serialized = JSON.stringify(next);

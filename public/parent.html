@@ -5,6 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#f5f5f7" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="apple-touch-icon" href="/icon.svg" />
   <title>Espace Parents — Peluche Tuteur IA</title>
   <style>
     :root {
@@ -769,6 +772,48 @@
     .challenge-badge.loss { background: var(--red-soft); color: var(--danger); }
     .challenge-badge.draw { background: var(--amber-soft); color: var(--warn); }
 
+    /* ==================== PARENT PIN OVERLAY ==================== */
+    .pin-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 90;
+      background: rgba(15, 23, 42, 0.56);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+
+    .pin-overlay.open {
+      display: flex;
+    }
+
+    .pin-modal {
+      width: 100%;
+      max-width: 340px;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 24px;
+      padding: 26px 22px;
+      box-shadow: var(--shadow-md);
+      text-align: center;
+    }
+
+    .pin-input {
+      font-size: 1.7rem;
+      letter-spacing: 0.45em;
+      text-align: center;
+      padding: 12px;
+      width: 100%;
+      border-radius: 14px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-soft);
+      color: var(--ink);
+      margin: 14px 0 12px;
+    }
+
     /* ==================== MOBILE BOTTOM TAB BAR ==================== */
     .mobile-nav {
       display: none;
@@ -878,6 +923,7 @@
       </div>
 
       <div class="header-actions">
+        <button id="lockPinBtn" type="button" style="display: none;" title="Verrouiller l'Espace Parents">🔒</button>
         <button id="themeToggleBtn" type="button" title="Basculer entre le mode clair et le mode sombre" aria-label="Changer de thème">
           <span id="themeToggleIcon">🌙</span>
         </button>
@@ -886,6 +932,21 @@
       </div>
     </div>
   </header>
+
+  <!-- MODALE VERROUILLAGE CODE PIN PARENT (4 CHIFFRES) -->
+  <div id="pinOverlay" class="pin-overlay" role="dialog" aria-modal="true" aria-label="Code PIN Parent">
+    <form id="pinUnlockForm" class="pin-modal">
+      <div style="font-size: 2rem; margin-bottom: 6px;">🔒</div>
+      <h2 style="margin: 0 0 6px; font-size: 1.12rem; justify-content: center;">Espace Parents verrouillé</h2>
+      <p style="margin: 0; font-size: 0.84rem; color: var(--muted);">Entrez votre code PIN à 4 chiffres</p>
+      <input id="pinUnlockInput" class="pin-input" type="password" inputmode="numeric" maxlength="4" pattern="\d{4}" placeholder="••••" autocomplete="off" required />
+      <div id="pinUnlockError" style="color: var(--danger); font-size: 0.8rem; min-height: 18px; margin-bottom: 8px;"></div>
+      <div class="row" style="justify-content: center;">
+        <a href="/" class="btn">← Retour</a>
+        <button type="submit" class="primary">Déverrouiller</button>
+      </div>
+    </form>
+  </div>
 
   <main>
     <!-- Barre de sélection / création des profils enfants -->
@@ -1005,11 +1066,25 @@
       </div>
     </section>
 
-    <!-- SECTION 2 : AVANCEMENT SCOLAIRE -->
+    <!-- SECTION 2 : AVANCEMENT SCOLAIRE & CONTRÔLES À VENIR -->
     <section id="panel-progress" class="section-panel">
+      <div class="card" style="margin-bottom: 16px;">
+        <h2>
+          <span>📅 Calendrier des contrôles &amp; évaluations</span>
+          <small style="color: var(--muted); font-weight: 500; font-size: 0.78rem;">La peluche adapte ses révisions J-7 → J-0</small>
+        </h2>
+        <form id="examCreateForm" class="row" style="margin-bottom: 14px;">
+          <input id="examTitleInput" type="text" placeholder="Ex: Contrôle de géographie (chap. 2)" style="flex: 2; min-width: 180px;" required />
+          <input id="examSubjectInput" type="text" placeholder="Matière (ex: Géo)" style="flex: 1; min-width: 110px;" />
+          <input id="examDateInput" type="date" style="width: auto;" required />
+          <button type="submit" class="primary">＋ Ajouter</button>
+        </form>
+        <div id="examsList" class="challenge-list"></div>
+      </div>
+
       <div class="card">
         <h2>
-          <span>📊 Avancement des révisions</span>
+          <span>📊 Avancement des révisions (répétition espacée)</span>
           <small id="progressSummary" style="color: var(--muted); font-weight: 500; font-size: 0.82rem;"></small>
         </h2>
         <div id="nodesList" class="nodes-list"></div>
@@ -1105,6 +1180,63 @@
           </div>
         </form>
       </div>
+
+      <!-- CONTRÔLE PARENTAL : MODE DODO & CODE PIN PARENT -->
+      <div class="analytics-grid" style="margin-top: 16px;">
+        <div class="card">
+          <h2><span>🌙 Mode Dodo (Couvre-feu par enfant)</span></h2>
+          <form id="sleepSettingsForm" class="form-grid">
+            <div class="full row">
+              <label style="display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 0.88rem; cursor: pointer;">
+                <input id="sleepEnabledInput" type="checkbox" style="width: auto;" />
+                Activer le Mode Dodo pour cet enfant
+              </label>
+            </div>
+            <div>
+              <label class="field-label">Heure du coucher</label>
+              <input id="sleepStartInput" type="time" value="20:30" />
+            </div>
+            <div>
+              <label class="field-label">Heure du réveil</label>
+              <input id="sleepEndInput" type="time" value="07:30" />
+            </div>
+            <div class="full row">
+              <label style="display: flex; align-items: center; gap: 8px; font-size: 0.84rem; color: var(--muted); cursor: pointer;">
+                <input id="sleepAllowStoryInput" type="checkbox" checked style="width: auto;" />
+                Autoriser le mode « Histoire du soir » pendant le couvre-feu
+              </label>
+            </div>
+            <div class="full row" style="justify-content: space-between;">
+              <span id="sleepStatusMsg" style="font-size: 0.8rem; color: var(--success); font-weight: 600;"></span>
+              <button type="submit" class="primary">Enregistrer Mode Dodo</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <h2>
+            <span>🔐 Code PIN Espace Parents</span>
+            <span id="pinBadgeLabel" style="font-size: 0.78rem; color: var(--muted); font-weight: 600;">Désactivé</span>
+          </h2>
+          <form id="pinManageForm" class="form-grid">
+            <div id="currentPinField" class="full" style="display: none;">
+              <label class="field-label">Code PIN actuel (4 chiffres)</label>
+              <input id="currentPinInput" type="password" inputmode="numeric" maxlength="4" placeholder="••••" />
+            </div>
+            <div class="full">
+              <label class="field-label">Nouveau code PIN (4 chiffres)</label>
+              <input id="newPinInput" type="password" inputmode="numeric" maxlength="4" placeholder="Ex: 1234" />
+            </div>
+            <div class="full row" style="justify-content: space-between;">
+              <span id="pinStatusMsg" style="font-size: 0.8rem; font-weight: 600;"></span>
+              <div class="row">
+                <button id="disablePinBtn" type="button" class="danger" style="display: none;">Désactiver PIN</button>
+                <button type="submit" class="primary">Enregistrer PIN</button>
+              </div>
+            </div>
+          </form>
+        </div>
+      </div>
     </section>
   </main>
 
@@ -1181,11 +1313,13 @@
 
       renderProfilesBar(d.profiles || [], d.activeProfileId);
       renderKpis(d);
-      renderAnalytics(d.analytics || null, d.usage || null, d.profiles || []);
+      renderAnalytics(d.analytics || null, d.usage || null, d.profiles || [], d.gamification || null);
       renderAlerts(d.alerts || []);
+      renderExams(d.exams || [], d.profiles || []);
       renderProgress(d.nodes || [], d.profiles || []);
       renderHistory(d.history || [], d.profiles || []);
       renderMemoryForm(d);
+      renderPinState(d.pinStatus || { enabled: false });
     }
 
     function renderProfilesBar(profiles, activeDeviceId) {
@@ -1260,7 +1394,7 @@
       badge.style.display = unread > 0 ? 'inline-block' : 'none';
     }
 
-    function renderAnalytics(an, usage, profiles = []) {
+    function renderAnalytics(an, usage, profiles = [], gamification = null) {
       const usageBox = document.getElementById('usageBarsBox');
       const insightsBox = document.getElementById('insightsBox');
       const challengesBox = document.getElementById('challengesList');
@@ -1268,7 +1402,8 @@
 
       const mu = an.modeUsage || {};
       const total = mu.totalInteractions || 0;
-      document.getElementById('usageTotalLabel').textContent = `${total} activité${total > 1 ? 's' : ''} suivie${total > 1 ? 's' : ''}`;
+      const xpTag = gamification ? ` • ⭐ Niv. ${gamification.level} (${gamification.xp} XP, 🔥 ${gamification.streakDays}j)` : '';
+      document.getElementById('usageTotalLabel').textContent = `${total} activité${total > 1 ? 's' : ''} suivie${total > 1 ? 's' : ''}${xpTag}`;
 
       const rows = [
         { label: '💬 Discussion libre', pct: mu.libre?.pct || 0, count: mu.libre?.count || 0, cls: 'libre' },
@@ -1501,6 +1636,76 @@
         notes.length > 0
           ? notes.map((n) => `• ${escapeHtml(n)}`).join('<br />')
           : 'Aucun souvenir marquant enregistré.';
+
+      document.getElementById('sleepEnabledInput').checked = Boolean(m.sleep_enabled);
+      document.getElementById('sleepStartInput').value = m.sleep_start || '20:30';
+      document.getElementById('sleepEndInput').value = m.sleep_end || '07:30';
+      document.getElementById('sleepAllowStoryInput').checked = m.sleep_allow_story !== false;
+    }
+
+    function renderExams(exams = [], profiles = []) {
+      const box = document.getElementById('examsList');
+      if (!box) return;
+      if (!exams.length) {
+        box.innerHTML = '<div class="empty-state">Aucun contrôle planifié. Ajoutez une date ci-dessus pour que la peluche prépare les révisions à l’avance !</div>';
+        return;
+      }
+      const nameById = new Map(profiles.map((p) => [p.id, p.name]));
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      box.innerHTML = exams
+        .map((ex) => {
+          const isDone = ex.status === 'done';
+          const parts = String(ex.exam_date || '').split('-');
+          let badge = ex.exam_date;
+          if (!isDone && parts.length === 3) {
+            const d = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+            const diff = Math.round((d - today) / (24 * 60 * 60 * 1000));
+            badge = diff < 0 ? 'Passé' : diff === 0 ? "Aujourd'hui !" : diff === 1 ? 'Demain' : `J-${diff}`;
+          }
+          const who = nameById.get(ex.profile_id) || ex.profile_id;
+          return `
+            <div class="challenge-row" style="${isDone ? 'opacity: 0.62;' : ''}">
+              <div>
+                <div style="font-weight: 700; font-size: 0.9rem;">📅 ${escapeHtml(ex.title)}${ex.subject ? ` • <span style="color: var(--blue);">${escapeHtml(ex.subject)}</span>` : ''}</div>
+                <div style="font-size: 0.76rem; color: var(--muted);">🧒 ${escapeHtml(who)} &bull; ${escapeHtml(ex.exam_date)}</div>
+              </div>
+              <div class="row">
+                <span class="challenge-badge ${isDone ? 'win' : 'loss'}">${isDone ? '✅ Terminé' : escapeHtml(badge)}</span>
+                ${!isDone ? `<button type="button" class="success" data-exam-done="${ex.id}">✓ Fait</button>` : ''}
+                <button type="button" class="danger" data-exam-del="${ex.id}">🗑️</button>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+
+      box.querySelectorAll('[data-exam-done]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          await fetch(`/api/exams/${encodeURIComponent(btn.dataset.examDone)}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ status: 'done' })
+          });
+          await loadOverview();
+        });
+      });
+      box.querySelectorAll('[data-exam-del]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          await fetch(`/api/exams/${encodeURIComponent(btn.dataset.examDel)}`, { method: 'DELETE' });
+          await loadOverview();
+        });
+      });
+    }
+
+    function renderPinState(pinStatus = { enabled: false }) {
+      const enabled = Boolean(pinStatus.enabled);
+      const unlocked = sessionStorage.getItem('peluche_parent_pin_ok') === '1';
+      document.getElementById('pinOverlay').classList.toggle('open', enabled && !unlocked);
+      document.getElementById('lockPinBtn').style.display = enabled ? 'inline-flex' : 'none';
+      document.getElementById('currentPinField').style.display = enabled ? 'block' : 'none';
+      document.getElementById('disablePinBtn').style.display = enabled ? 'inline-flex' : 'none';
+      document.getElementById('pinBadgeLabel').textContent = enabled ? '🔒 Actif' : 'Désactivé';
     }
 
     document.getElementById('alertStatusFilter').addEventListener('change', () => {
@@ -1597,6 +1802,117 @@
       if (res.ok) {
         document.getElementById('pmStatus').textContent = '✓ Mémoire enregistrée.';
         await loadOverview();
+      }
+    });
+
+    // Contrôles & Évaluations
+    document.getElementById('examCreateForm')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const pid = getEditableProfileId();
+      const title = document.getElementById('examTitleInput').value.trim();
+      const subject = document.getElementById('examSubjectInput').value.trim();
+      const examDate = document.getElementById('examDateInput').value;
+      if (!title || !examDate) return;
+      const res = await fetch('/api/exams', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ profileId: pid, title, subject, examDate })
+      });
+      if (res.ok) {
+        document.getElementById('examTitleInput').value = '';
+        document.getElementById('examSubjectInput').value = '';
+        await loadOverview();
+      }
+    });
+
+    // Mode Dodo (Couvre-feu horaire par enfant)
+    document.getElementById('sleepSettingsForm')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const pid = getEditableProfileId();
+      const res = await fetch(`/api/profiles/${encodeURIComponent(pid)}/sleep`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sleep_enabled: document.getElementById('sleepEnabledInput').checked,
+          sleep_start: document.getElementById('sleepStartInput').value || '20:30',
+          sleep_end: document.getElementById('sleepEndInput').value || '07:30',
+          sleep_allow_story: document.getElementById('sleepAllowStoryInput').checked
+        })
+      });
+      if (res.ok) {
+        document.getElementById('sleepStatusMsg').textContent = '✓ Mode Dodo enregistré.';
+        await loadOverview();
+      }
+    });
+
+    // Gestion Code PIN Parent (4 chiffres)
+    document.getElementById('pinUnlockForm')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const pin = document.getElementById('pinUnlockInput').value.trim();
+      const errEl = document.getElementById('pinUnlockError');
+      errEl.textContent = '';
+      const res = await fetch('/api/parent/pin/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin })
+      });
+      if (res.ok) {
+        sessionStorage.setItem('peluche_parent_pin_ok', '1');
+        document.getElementById('pinUnlockInput').value = '';
+        document.getElementById('pinOverlay').classList.remove('open');
+      } else {
+        errEl.textContent = 'Code PIN incorrect.';
+      }
+    });
+
+    document.getElementById('lockPinBtn')?.addEventListener('click', () => {
+      sessionStorage.removeItem('peluche_parent_pin_ok');
+      document.getElementById('pinOverlay').classList.add('open');
+      document.getElementById('pinUnlockInput').focus();
+    });
+
+    document.getElementById('pinManageForm')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const msgEl = document.getElementById('pinStatusMsg');
+      const pin = document.getElementById('newPinInput').value.trim();
+      const currentPin = document.getElementById('currentPinInput').value.trim();
+      const res = await fetch('/api/parent/pin', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin, currentPin })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        sessionStorage.setItem('peluche_parent_pin_ok', '1');
+        document.getElementById('newPinInput').value = '';
+        document.getElementById('currentPinInput').value = '';
+        msgEl.style.color = 'var(--success)';
+        msgEl.textContent = '✓ Code PIN enregistré.';
+        await loadOverview();
+      } else {
+        msgEl.style.color = 'var(--danger)';
+        msgEl.textContent = data.message || 'Erreur PIN.';
+      }
+    });
+
+    document.getElementById('disablePinBtn')?.addEventListener('click', async () => {
+      const msgEl = document.getElementById('pinStatusMsg');
+      const currentPin = document.getElementById('currentPinInput').value.trim();
+      const res = await fetch('/api/parent/pin', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ currentPin })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        sessionStorage.removeItem('peluche_parent_pin_ok');
+        document.getElementById('currentPinInput').value = '';
+        msgEl.style.color = 'var(--success)';
+        msgEl.textContent = '✓ Code PIN désactivé.';
+        await loadOverview();
+      } else {
+        msgEl.style.color = 'var(--danger)';
+        msgEl.textContent = data.message || 'Entrez le PIN actuel pour désactiver.';
       }
     });
 

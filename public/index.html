@@ -6,6 +6,10 @@
   <meta name="theme-color" content="#f5f5f7" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Peluche IA" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="apple-touch-icon" href="/icon.svg" />
   <title>Peluche — Compagnon d'Étude IA</title>
   <style>
     :root {
@@ -1586,6 +1590,7 @@
               <option value="quiz">🎯 Quiz</option>
               <option value="feynman">🧸 Feynman</option>
               <option value="socratique">💡 Socratique</option>
+              <option value="histoire">🌙 Histoire du soir</option>
             </select>
           </div>
 
@@ -1616,7 +1621,9 @@
           <form id="chatForm" class="composer-pill">
             <button id="micBtn" type="button" title="1 tap : écoute mains libres • 2e tap (ou Espace) : envoi immédiat">🎤 Micro</button>
             <button id="micCancelBtn" type="button" class="icon-btn danger" style="display: none; padding: 7px 10px;" title="Annuler la dictée">✕</button>
-            <input id="chatInput" class="grow" type="text" placeholder="Parlez ou écrivez un message..." autocomplete="off" />
+            <button id="homeworkPhotoBtn" type="button" class="icon-btn" style="padding: 7px 10px;" title="Aide aux devoirs photo (Socratique — guide sans donner la réponse)">📷</button>
+            <input id="homeworkPhotoInput" type="file" accept="image/*" capture="environment" style="display: none;" />
+            <input id="chatInput" class="grow" type="text" placeholder="Parlez, écrivez ou photographiez un exercice..." autocomplete="off" />
             <button class="primary" type="submit" style="padding: 8px 16px;">Envoyer</button>
           </form>
 
@@ -1693,6 +1700,14 @@
                 </div>
               </form>
             </details>
+          </section>
+
+          <section class="card card-tight" id="upcomingExamsCard" style="display: none;">
+            <div class="card-header" style="margin-bottom: 8px;">
+              <h2 class="card-title">📅 Contrôles à venir</h2>
+              <span id="upcomingExamsCount" class="card-subtitle"></span>
+            </div>
+            <div id="upcomingExamsList" class="stack" style="gap: 6px;"></div>
           </section>
 
           <section class="card card-tight">
@@ -1835,6 +1850,16 @@
             </div>
           </section>
 
+          <!-- XP, Série & Accessoires débloquables sur l'écran rond 360x360 -->
+          <section class="card card-tight stack">
+            <div class="card-header">
+              <h2 class="card-title">⭐ Niveau, XP &amp; Accessoires</h2>
+              <span id="gamiBadge" class="card-subtitle">Niv. 1 • 0 XP</span>
+            </div>
+            <div id="gamiSummary" style="font-size: 0.8rem; color: var(--muted);">🔥 Série : 0 jour • Gagne des XP en révisant ou en gagnant des défis !</div>
+            <div id="accessoriesGrid" class="row" style="flex-wrap: wrap; gap: 6px;"></div>
+          </section>
+
           <!-- Connexion WebSocket & Simulateur Matériel -->
           <section class="card card-tight stack">
             <h2 class="card-title">🔌 Connexion &amp; Simulateur ESP32</h2>
@@ -1958,6 +1983,14 @@
       chatLog: document.getElementById('chatLog'),
       chatForm: document.getElementById('chatForm'),
       chatInput: document.getElementById('chatInput'),
+      homeworkPhotoBtn: document.getElementById('homeworkPhotoBtn'),
+      homeworkPhotoInput: document.getElementById('homeworkPhotoInput'),
+      upcomingExamsCard: document.getElementById('upcomingExamsCard'),
+      upcomingExamsCount: document.getElementById('upcomingExamsCount'),
+      upcomingExamsList: document.getElementById('upcomingExamsList'),
+      gamiBadge: document.getElementById('gamiBadge'),
+      gamiSummary: document.getElementById('gamiSummary'),
+      accessoriesGrid: document.getElementById('accessoriesGrid'),
       micBtn: document.getElementById('micBtn'),
       micCancelBtn: document.getElementById('micCancelBtn'),
       micPatienceSelect: document.getElementById('micPatienceSelect'),
@@ -2018,6 +2051,15 @@
       lastWorkMode: 'quiz',
       strict: false,
       battery: 85,
+      sleepMode: false,
+      gamification: {
+        xp: 0,
+        level: 1,
+        streakDays: 0,
+        equippedAccessory: 'none',
+        accessories: []
+      },
+      upcomingExams: [],
       menu: {
         open: false,
         alpha: 0,
@@ -3440,6 +3482,116 @@
       }
     }
 
+    function drawSleepCurfewFace(now) {
+      const floatY = Math.sin(now / 1400) * 3;
+      ctx.save();
+      ctx.strokeStyle = '#a5b4fc';
+      ctx.fillStyle = '#a5b4fc';
+      ctx.shadowColor = '#818cf8';
+      ctx.shadowBlur = 18;
+      ctx.lineWidth = 9;
+      ctx.lineCap = 'round';
+
+      // Yeux fermés apaisés (︶ ︶)
+      ctx.beginPath();
+      ctx.arc(114, 174 + floatY, 26, Math.PI * 0.14, Math.PI * 0.86, false);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(246, 174 + floatY, 26, Math.PI * 0.14, Math.PI * 0.86, false);
+      ctx.stroke();
+
+      // Petit sourire calme
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.arc(180, 224 + floatY * 0.6, 18, Math.PI * 0.2, Math.PI * 0.8);
+      ctx.stroke();
+
+      // Zzz flottants
+      ctx.shadowBlur = 10;
+      const zSpecs = [
+        { phase: 0, x: 256, baseY: 122, size: 15 },
+        { phase: 0.35, x: 276, baseY: 96, size: 19 },
+        { phase: 0.7, x: 292, baseY: 70, size: 23 }
+      ];
+      for (const z of zSpecs) {
+        const t = ((now / 2600 + z.phase) % 1);
+        const alpha = Math.sin(t * Math.PI);
+        ctx.fillStyle = `rgba(199, 210, 254, ${(alpha * 0.92).toFixed(2)})`;
+        ctx.font = `700 ${z.size}px Inter, system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.fillText('Z', z.x + Math.sin(t * 4) * 4, z.baseY - t * 18);
+      }
+      ctx.restore();
+    }
+
+    function drawEquippedAccessory(now, accessoryId) {
+      if (!accessoryId || accessoryId === 'none' || appState.breathing.active || appState.sleepMode) return;
+      const floatY = Math.sin(now / 900) * 3.5;
+      ctx.save();
+      if (accessoryId === 'glasses') {
+        ctx.strokeStyle = '#38bdf8';
+        ctx.shadowColor = '#38bdf8';
+        ctx.shadowBlur = 12;
+        ctx.lineWidth = 4.5;
+        ctx.beginPath();
+        ctx.arc(110, 170 + floatY, 46, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(250, 170 + floatY, 46, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(156, 170 + floatY);
+        ctx.lineTo(204, 170 + floatY);
+        ctx.stroke();
+      } else if (accessoryId === 'crown') {
+        const y = 92 + floatY * 0.7;
+        ctx.fillStyle = '#fbbf24';
+        ctx.shadowColor = '#f59e0b';
+        ctx.shadowBlur = 14;
+        ctx.beginPath();
+        ctx.moveTo(146, y);
+        ctx.lineTo(152, y - 26);
+        ctx.lineTo(168, y - 12);
+        ctx.lineTo(180, y - 32);
+        ctx.lineTo(192, y - 12);
+        ctx.lineTo(208, y - 26);
+        ctx.lineTo(214, y);
+        ctx.closePath();
+        ctx.fill();
+      } else if (accessoryId === 'halo') {
+        for (let i = 0; i < 6; i++) {
+          const angle = now / 1800 + (i * Math.PI * 2) / 6;
+          const sx = 180 + Math.cos(angle) * 124;
+          const sy = 176 + Math.sin(angle) * 112;
+          ctx.fillStyle = i % 2 === 0 ? '#fde047' : '#7dd3fc';
+          ctx.shadowColor = ctx.fillStyle;
+          ctx.shadowBlur = 10;
+          drawFourPointStar(sx, sy, 6.5, 6.5, 0.28);
+        }
+      } else if (accessoryId === 'bowtie') {
+        const y = 278 + floatY * 0.5;
+        ctx.fillStyle = '#fb7185';
+        ctx.shadowColor = '#f43f5e';
+        ctx.shadowBlur = 12;
+        ctx.beginPath();
+        ctx.moveTo(180, y);
+        ctx.lineTo(150, y - 13);
+        ctx.lineTo(150, y + 13);
+        ctx.closePath();
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(180, y);
+        ctx.lineTo(210, y - 13);
+        ctx.lineTo(210, y + 13);
+        ctx.closePath();
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(180, y, 6.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
     function renderLoop(now) {
       updateTimers(now);
 
@@ -3474,11 +3626,18 @@
       // Un seul rendu principal à la fois : jamais de superposition anneau Focus + Respiration
       if (appState.breathing.active) {
         drawBreathingGuide(now);
+      } else if (appState.sleepMode) {
+        drawSleepCurfewFace(now);
+        ctx.fillStyle = 'rgba(165, 180, 252, 0.82)';
+        ctx.font = '600 12px Inter, system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('🌙 MODE DODO • ZZZ', 180, 326);
       } else {
         drawPomodoroRing(now);
         drawRedModeRings();
         drawMicPatienceRing(now);
         drawEyes(now, appState.emotion);
+        drawEquippedAccessory(now, appState.gamification?.equippedAccessory);
         ctx.fillStyle = appState.emotion === 'serious' ? 'rgba(255, 107, 116, 0.85)' : 'rgba(148, 163, 184, 0.72)';
         ctx.font = '600 12px Inter, system-ui, sans-serif';
         ctx.textAlign = 'center';
@@ -3716,6 +3875,9 @@
           if (msg.usage) updateQuotaDisplay(msg.usage);
           if (msg.profiles) renderProfilesSelector(msg.profiles, msg.state?.profileId || 'default');
           if (msg.focusPlan && els.focusPlanLabel) els.focusPlanLabel.textContent = msg.focusPlan.summary;
+          if (msg.gamification) renderGamification(msg.gamification);
+          if (msg.sleep) appState.sleepMode = Boolean(msg.sleep.active);
+          if (msg.upcomingExams) renderUpcomingExams(msg.upcomingExams);
           if (typeof msg.unreadAlerts === 'number') updateParentAlertBadge(msg.unreadAlerts);
           if (msg.state) {
             setLocalEmotion(msg.state.emotion || 'idle');
@@ -3810,6 +3972,7 @@
 
         case 'tutor_reply':
           markScreenActivity();
+          appState.sleepMode = Boolean(msg.sleepMode);
           setLocalEmotion(msg.emotion || 'idle');
           if (msg.boss) syncBossState(msg.boss);
           if (msg.raid) syncRaidState(msg.raid);
@@ -3865,6 +4028,26 @@
 
         case 'parent_alert':
           if (typeof msg.unreadAlerts === 'number') updateParentAlertBadge(msg.unreadAlerts);
+          break;
+
+        case 'gamification_updated':
+          if (msg.gamification && (!msg.profileId || msg.profileId === appState.activeProfileId)) {
+            renderGamification(msg.gamification);
+          }
+          break;
+
+        case 'sleep_updated':
+          if (msg.sleep && (!msg.profileId || msg.profileId === appState.activeProfileId)) {
+            appState.sleepMode = Boolean(msg.sleep.active);
+          }
+          break;
+
+        case 'exams_updated':
+          if (Array.isArray(msg.upcoming) && (!msg.profileId || msg.profileId === appState.activeProfileId)) {
+            renderUpcomingExams(msg.upcoming);
+          } else {
+            refreshGraph();
+          }
           break;
 
         case 'device_telemetry':
@@ -5552,6 +5735,123 @@
         applyTheme(e.newValue);
       }
     });
+
+    // =========================================================================
+    // 9. PACK ESSENTIEL : GAMIFICATION (XP/ACCESSOIRES), CONTRÔLES, PHOTO DEVOIR & PWA
+    // =========================================================================
+    function renderGamification(gami) {
+      if (!gami) return;
+      appState.gamification = gami;
+      if (els.gamiBadge) {
+        els.gamiBadge.textContent = `Niv. ${gami.level || 1} • ${gami.xp || 0} XP`;
+      }
+      if (els.gamiSummary) {
+        const nextTxt = gami.nextUnlock
+          ? `Prochain cadeau : ${gami.nextUnlock.icon} ${gami.nextUnlock.name} (${gami.nextUnlock.requiredXp} XP)`
+          : 'Tous les accessoires sont débloqués !';
+        els.gamiSummary.textContent = `🔥 Série : ${gami.streakDays || 0} jour${(gami.streakDays || 0) > 1 ? 's' : ''} • ${nextTxt}`;
+      }
+      if (els.accessoriesGrid && Array.isArray(gami.accessories)) {
+        els.accessoriesGrid.innerHTML = gami.accessories
+          .map((acc) => {
+            const isEquipped = acc.id === gami.equippedAccessory;
+            const cls = isEquipped ? 'primary' : '';
+            const lockTxt = acc.unlocked ? '' : ` (${acc.requiredXp} XP 🔒)`;
+            return `<button type="button" class="${cls}" data-acc-id="${acc.id}" ${acc.unlocked ? '' : 'disabled'} title="${escapeHtml(acc.description)}">${acc.icon} ${escapeHtml(acc.name)}${lockTxt}</button>`;
+          })
+          .join('');
+        els.accessoriesGrid.querySelectorAll('[data-acc-id]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const res = await fetch('/api/gamification/accessory', {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ profileId: appState.activeProfileId, accessoryId: btn.dataset.accId })
+            });
+            if (res.ok) {
+              renderGamification(await res.json());
+            }
+          });
+        });
+      }
+    }
+
+    function renderUpcomingExams(exams = []) {
+      appState.upcomingExams = Array.isArray(exams) ? exams : [];
+      if (!els.upcomingExamsCard || !els.upcomingExamsList) return;
+      if (appState.upcomingExams.length === 0) {
+        els.upcomingExamsCard.style.display = 'none';
+        return;
+      }
+      els.upcomingExamsCard.style.display = 'block';
+      if (els.upcomingExamsCount) {
+        els.upcomingExamsCount.textContent = `${appState.upcomingExams.length} à venir`;
+      }
+      els.upcomingExamsList.innerHTML = appState.upcomingExams
+        .map((ex) => {
+          const badge =
+            ex.daysLeft === 0 ? "Aujourd'hui !" : ex.daysLeft === 1 ? 'Demain' : `J-${ex.daysLeft}`;
+          return `<div class="row" style="justify-content: space-between; padding: 8px 10px; border-radius: 12px; background: var(--surface-soft); font-size: 0.82rem;"><span><strong>${escapeHtml(ex.title)}</strong>${ex.subject ? ` • ${escapeHtml(ex.subject)}` : ''}</span><span style="color: var(--red); font-weight: 700;">${badge}</span></div>`;
+        })
+        .join('');
+    }
+
+    // Aide aux Devoirs Photo (Socratique Vision)
+    els.homeworkPhotoBtn?.addEventListener('click', () => {
+      els.homeworkPhotoInput?.click();
+    });
+
+    els.homeworkPhotoInput?.addEventListener('change', async () => {
+      const file = els.homeworkPhotoInput.files?.[0];
+      if (!file) return;
+      const question = els.chatInput.value.trim();
+      els.homeworkPhotoBtn.disabled = true;
+      els.homeworkPhotoBtn.textContent = '⏳';
+      try {
+        const fd = new FormData();
+        fd.append('file', file);
+        fd.append('profileId', appState.activeProfileId);
+        if (question) fd.append('question', question);
+        const res = await fetch('/api/tutor/homework-photo', { method: 'POST', body: fd });
+        const data = await res.json();
+        if (!res.ok) {
+          appendChat('system', `⚠️ ${data.message || 'Impossible d’analyser la photo.'}`);
+        } else {
+          els.chatInput.value = '';
+          if (data.gamification) renderGamification(data.gamification);
+          if (!appState.connected) {
+            appendChat('tutor', data.text, `📷 Aide Devoirs Photo • ${data.latencyMs || 0} ms`);
+            if (els.ttsToggle.checked) speakText(data.text);
+          }
+        }
+      } catch (err) {
+        appendChat('system', `⚠️ Erreur photo devoir : ${err.message}`);
+      } finally {
+        els.homeworkPhotoInput.value = '';
+        els.homeworkPhotoBtn.disabled = false;
+        els.homeworkPhotoBtn.textContent = '📷';
+      }
+    });
+
+    // Charge aussi gamification & contrôles lors du chargement initial / changement de profil
+    async function refreshEssentials() {
+      try {
+        const res = await fetch(`/api/graph?profileId=${encodeURIComponent(appState.activeProfileId)}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.gamification) renderGamification(data.gamification);
+        if (data.sleep) appState.sleepMode = Boolean(data.sleep.active);
+        if (data.upcomingExams) renderUpcomingExams(data.upcomingExams);
+      } catch { /* ignore */ }
+    }
+    els.profileSelect?.addEventListener('change', () => setTimeout(refreshEssentials, 180));
+    setTimeout(refreshEssentials, 400);
+
+    // Enregistrement du Service Worker PWA
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('/sw.js').catch(() => {});
+      });
+    }
   </script>
 </body>
 </html>

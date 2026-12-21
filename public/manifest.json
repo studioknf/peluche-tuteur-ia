@@ -1,0 +1,20 @@
+{
+  "name": "Peluche Tuteur IA",
+  "short_name": "Peluche IA",
+  "description": "Compagnon d'étude vocal IA, quiz, défis 5 points, focus Pomodoro et histoires du soir",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#05070c",
+  "theme_color": "#f5f5f7",
+  "lang": "fr",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

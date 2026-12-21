@@ -264,6 +264,15 @@ export function createMockProvider() {
       };
     },
 
+    async generateHomeworkHint({ question = '', memory = {} }) {
+      const name = memory?.nom && memory.nom !== 'Étudiant' ? ` ${memory.nom}` : '';
+      return {
+        text: `J'ai bien observé la photo de ton exercice${name} ! Sans te donner la réponse, dis-moi d'abord : quelles informations importantes vois-tu dans l'énoncé${question ? ` pour « ${question.slice(0, 60)} »` : ''} ?`,
+        emotion: 'thinking',
+        usage: { tokensIn: 180, tokensOut: 45 }
+      };
+    },
+
     createAudioStreamSession({ clientId, mode = 'quiz', nodeId = null } = {}) {
       return {
         clientId,

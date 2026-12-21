@@ -1,5 +1,6 @@
 import { performance } from 'node:perf_hooks';
 import { parseAgeYears } from './focus.js';
+import { getSleepScheduleStatus, getUpcomingExams } from './essentials.js';
 import {
   appendChatHistory,
   consolidateProfileMemory,
@@ -29,7 +30,7 @@ import { assertDailyQuota, getDailyUsage, recordUsage } from './usage.js';
 const AUTO_CONSOLIDATE_NOTES_THRESHOLD = 10;
 const consolidatingProfiles = new Set();
 
-export const VALID_MODES = new Set(['quiz', 'feynman', 'socratique', 'libre']);
+export const VALID_MODES = new Set(['quiz', 'feynman', 'socratique', 'libre', 'histoire']);
 
 const TUTOR_POSTURE_BLOCK = [
   'POSTURE ET COMPORTEMENT DU TUTEUR IA :',
@@ -74,6 +75,15 @@ const MODE_INSTRUCTIONS = {
     "- Appuie-toi activement sur ce que tu sais déjà de lui (prénom, âge, passions, animaux, amis, objectifs, personnalité, besoins émotionnels) pour personnaliser tes exemples et conseils.",
     "- RÈGLE ABSOLUE SUR LES QUIZ : mets toujours mastery_delta = 0. Tant qu'aucune consigne de relance 5 minutes n'est ajoutée plus bas, NE PROPOSE JAMAIS de quiz, d'exercice ni de révision de cours de toi-même (sauf si l'utilisateur le demande explicitement).",
     "- EXTRACTION MÉMOIRE : dès que l'utilisateur partage un fait personnel durable (nom, âge, situation familiale, personnalité, style social, besoin émotionnel, animal, passion, ami, objectif/souhait, préférence alimentaire), renseigne uniquement les nouveaux champs dans `memory_updates` et mets à jour `resume_global` si pertinent."
+  ].join('\n'),
+
+  histoire: [
+    'MODE ACTIF : HISTOIRE INTERACTIVE DU SOIR (Douce, magique et apaisante).',
+    "- Raconte une histoire captivante, douce et adaptée à l'âge de l'enfant où IL EST LE HÉROS (utilise subtilement son vrai prénom, ses passions ou son animal préféré si connus).",
+    '- Avance par petits chapitres courts (2 à 3 phrases vivantes et imagées maximum), sans jamais faire peur ni être bruyant.',
+    "- Termine chaque étape par un choix ludique à 2 options simples pour qu'il décide de la suite (ex. « Tu ouvres la petite porte dorée ou tu suis la luciole bleue ? »).",
+    "- Si l'histoire dure depuis 4 ou 5 échanges (ou si l'enfant demande la fin / bonne nuit), conclus par une fin chaleureuse et apaisante qui donne envie de dormir.",
+    '- Mets toujours mastery_delta = 0 et emotion "idle" ou "happy" (JAMAIS "serious").'
   ].join('\n')
 };
 
@@ -432,6 +442,7 @@ export function buildSystemPrompt({
   strict = false,
   strictContext = null,
   pomodoro = null,
+  upcomingExams = [],
   now = new Date()
 }) {
   const safeMode = normalizeMode(mode);
@@ -656,6 +667,20 @@ export function buildSystemPrompt({
     ].join('\n');
   }
 
+  let upcomingExamsSection = '';
+  if (Array.isArray(upcomingExams) && upcomingExams.length > 0 && safeMode !== 'histoire') {
+    const examLines = upcomingExams.slice(0, 3).map((ex) => {
+      const when = ex.daysLeft === 0 ? "AUJOURD'HUI" : ex.daysLeft === 1 ? 'DEMAIN' : `dans ${ex.daysLeft} jours`;
+      return `- "${ex.title}"${ex.subject ? ` (${ex.subject})` : ''} : ${when} (${ex.exam_date})`;
+    });
+    upcomingExamsSection = [
+      '',
+      'CONTRÔLES / ÉVALUATIONS À VENIR POUR CET ENFANT :',
+      ...examLines,
+      "- Si l'enfant parle de ses révisions ou en mode travail, priorise naturellement la préparation de ce contrôle imminent sans le stresser !"
+    ].join('\n');
+  }
+
   return [
     'Tu es Peluche-Tuteur, un compagnon d étude vocal chaleureux, stimulant et exigeant embarqué dans une peluche (ESP32-S3).',
     `DATE ET HEURE ACTUELLES : ${currentDateTimeFr} (ne dis JAMAIS que nous sommes en 2024 ou 2025 ; base-toi toujours sur cette date exacte).`,
@@ -672,6 +697,7 @@ export function buildSystemPrompt({
     MODE_INSTRUCTIONS[safeMode],
     `\n${strictLines.join('\n')}`,
     contextLines.length > 0 ? `\nCONTEXTE DU GRAPHE DE CONNAISSANCES :\n${contextLines.join('\n')}` : '',
+    upcomingExamsSection,
     proactiveStudySection,
     lowBatterySection,
     webSection,
@@ -718,6 +744,7 @@ export async function handleTutorTurn({
   raid = null,
   freeChatNudge = null,
   battery = null,
+  now = new Date(),
   onReply,
   onAsyncUpdate
 }) {
@@ -775,6 +802,41 @@ export async function handleTutorTurn({
   const activeProfile = getProfileById(db, activeProfileId) || allProfiles[0] || null;
   const otherProfiles = allProfiles.filter((p) => p.id !== activeProfileId);
   const speakerName = activeProfile?.memory?.nom || activeProfile?.name || 'Enfant';
+
+  // 0b-bis. Mode Dodo (Couvre-feu horaire parental — 0 token LLM dépensé !)
+  const sleepStatus = getSleepScheduleStatus(activeProfile?.memory || {}, now);
+  const storyRequested =
+    safeMode === 'histoire' || /\b(histoire du soir|raconte[- ]moi une histoire|mode histoire)\b/i.test(String(message || ''));
+  if (sleepStatus.active && !(sleepStatus.allowStory && storyRequested)) {
+    const childLabel = speakerName && speakerName !== 'Enfant' && speakerName !== 'Profil principal' ? ` ${speakerName}` : '';
+    const storyHint = sleepStatus.allowStory
+      ? ' Tu peux basculer en mode Histoire du soir si tu veux une petite histoire calme, sinon on se retrouve demain matin !'
+      : ` On se retrouve demain matin dès ${sleepStatus.end} !`;
+    const sleepText = `Chut${childLabel}... Zzz... C'est l'heure du Mode Dodo ! Mes petits yeux de peluche se ferment tout seuls.${storyHint}`;
+    const sleepReply = {
+      text: sleepText,
+      emotion: 'idle',
+      sleepMode: true,
+      mode: safeMode,
+      strict: false,
+      strictReason: 'sleep_curfew',
+      profileId: activeProfileId,
+      speakerName,
+      switchedProfile,
+      boss: null,
+      raid: null,
+      nodeId: nodeId || null,
+      nodeTitle: 'Mode Dodo',
+      lowBattery: Number.isFinite(battery) && battery <= 10,
+      latencyMs: Math.round(performance.now() - t0),
+      contextQueryMs: 0,
+      provider: 'sleep-curfew-guard'
+    };
+    if (typeof onReply === 'function') {
+      onReply(sleepReply);
+    }
+    return { reply: sleepReply, asyncWork: Promise.resolve({ sleepCurfew: true, switchedProfile }) };
+  }
 
   // 0b. Garde-fou SÉCURITÉ ENFANT (drogues, contenu sexuel, attachement amoureux IA, détresse, violence)
   const safetyCheck = detectChildSafetyAlert(message);
@@ -963,6 +1025,8 @@ export async function handleTutorTurn({
     isStudyIntentMessage(message);
   const studyOverview = needsStudyOverview ? buildStudyOverviewForProfile(db, activeProfileId) : null;
 
+  const upcomingExams = getUpcomingExams(db, activeProfileId, 10, now);
+
   const systemPrompt = buildSystemPrompt({
     mode: safeMode,
     context,
@@ -975,7 +1039,9 @@ export async function handleTutorTurn({
     battery,
     strict: effectiveStrict,
     strictContext,
-    pomodoro
+    pomodoro,
+    upcomingExams,
+    now
   });
 
   // 4. Appel unique rapide au provider IA

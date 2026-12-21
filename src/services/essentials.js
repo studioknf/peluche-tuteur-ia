@@ -1,0 +1,306 @@
+import crypto from 'node:crypto';
+import { getUserMemory, listChallengeHistory, listNodes, updateUserMemory } from './graph.js';
+
+/**
+ * ============================================================================
+ * PACK ESSENTIEL — Module autonome & ultra-léger (0 dépendance externe) :
+ * 1. Code PIN Parent (4 chiffres hashé scrypt + salt dans SQLite)
+ * 2. Mode Dodo / Couvre-feu horaire par enfant (plage horaire + option Histoire du soir)
+ * 3. Calendrier des Contrôles / Évaluations (J-7 -> J-0)
+ * 4. Gamification XP, Niveau, Série (Streak) & Accessoires débloquables 360x360
+ * ============================================================================
+ */
+
+// ----------------------------------------------------------------------------
+// 1. CODE PIN PARENT (4 chiffres)
+// ----------------------------------------------------------------------------
+function hashPin(pin, saltHex) {
+  const salt = saltHex || crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(String(pin), salt, 32).toString('hex');
+  return { salt, hash: derived };
+}
+
+export function getParentPinStatus(db) {
+  const row = db.prepare("SELECT data FROM memory WHERE key = 'parent_pin'").get();
+  if (!row) return { enabled: false };
+  try {
+    const parsed = JSON.parse(row.data);
+    return { enabled: Boolean(parsed?.hash && parsed?.salt) };
+  } catch {
+    return { enabled: false };
+  }
+}
+
+export function setParentPin(db, pin) {
+  const clean = String(pin ?? '').trim();
+  if (!/^\d{4}$/.test(clean)) {
+    const err = new Error('Le code PIN parent doit contenir exactement 4 chiffres.');
+    err.status = 400;
+    throw err;
+  }
+  const { salt, hash } = hashPin(clean);
+  db.prepare(`
+    INSERT INTO memory (key, data, updated_at)
+    VALUES ('parent_pin', ?, datetime('now'))
+    ON CONFLICT(key) DO UPDATE SET data = excluded.data, updated_at = datetime('now')
+  `).run(JSON.stringify({ salt, hash }));
+  return { enabled: true };
+}
+
+export function clearParentPin(db) {
+  db.prepare("DELETE FROM memory WHERE key = 'parent_pin'").run();
+  return { enabled: false };
+}
+
+export function verifyParentPin(db, candidatePin) {
+  const row = db.prepare("SELECT data FROM memory WHERE key = 'parent_pin'").get();
+  if (!row) return true; // Aucun PIN défini -> accès ouvert
+  try {
+    const parsed = JSON.parse(row.data);
+    if (!parsed?.hash || !parsed?.salt) return true;
+    const clean = String(candidatePin ?? '').trim();
+    if (!/^\d{4}$/.test(clean)) return false;
+    const { hash } = hashPin(clean, parsed.salt);
+    const a = Buffer.from(hash, 'hex');
+    const b = Buffer.from(parsed.hash, 'hex');
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  } catch {
+    return false;
+  }
+}
+
+// ----------------------------------------------------------------------------
+// 2. MODE DODO (COUVRE-FEU HORAIRE PAR ENFANT)
+// ----------------------------------------------------------------------------
+function parseHHMM(value, fallbackMinutes) {
+  const m = String(value || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return fallbackMinutes;
+  const hh = Math.max(0, Math.min(23, Number(m[1])));
+  const mm = Math.max(0, Math.min(59, Number(m[2])));
+  return hh * 60 + mm;
+}
+
+export function normalizeHHMM(value, fallback = '20:30') {
+  const m = String(value || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return fallback;
+  const hh = Math.max(0, Math.min(23, Number(m[1])));
+  const mm = Math.max(0, Math.min(59, Number(m[2])));
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
+export function getSleepScheduleStatus(memory = {}, now = new Date()) {
+  const enabled = Boolean(memory?.sleep_enabled);
+  const start = normalizeHHMM(memory?.sleep_start, '20:30');
+  const end = normalizeHHMM(memory?.sleep_end, '07:30');
+  const allowStory = memory?.sleep_allow_story !== false;
+
+  if (!enabled) {
+    return { enabled: false, active: false, start, end, allowStory };
+  }
+
+  const d = now instanceof Date ? now : new Date(now);
+  const currentMins = d.getHours() * 60 + d.getMinutes();
+  const startMins = parseHHMM(start, 20 * 60 + 30);
+  const endMins = parseHHMM(end, 7 * 60 + 30);
+
+  let active = false;
+  if (startMins > endMins) {
+    // Plage à cheval sur minuit (ex: 20:30 -> 07:30)
+    active = currentMins >= startMins || currentMins < endMins;
+  } else if (startMins < endMins) {
+    // Plage dans la même journée (ex: 13:00 -> 14:30 pour une sieste)
+    active = currentMins >= startMins && currentMins < endMins;
+  }
+
+  return { enabled: true, active, start, end, allowStory };
+}
+
+// ----------------------------------------------------------------------------
+// 3. CALENDRIER DES CONTRÔLES & ÉVALUATIONS
+// ----------------------------------------------------------------------------
+export function listExams(db, profileId = 'all') {
+  const filterByProfile = Boolean(profileId && profileId !== 'all');
+  const sql = `
+    SELECT id, profile_id, title, subject, exam_date, status, created_at
+    FROM exams
+    ${filterByProfile ? 'WHERE profile_id = ?' : ''}
+    ORDER BY
+      CASE status WHEN 'upcoming' THEN 0 ELSE 1 END ASC,
+      exam_date ASC,
+      id DESC
+  `;
+  return filterByProfile ? db.prepare(sql).all(profileId) : db.prepare(sql).all();
+}
+
+export function getUpcomingExams(db, profileId = 'default', withinDays = 10, now = new Date()) {
+  const d = now instanceof Date ? now : new Date(now);
+  const todayMidnight = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const rows = listExams(db, profileId).filter((e) => e.status === 'upcoming');
+  const upcoming = [];
+
+  for (const exam of rows) {
+    const m = String(exam.exam_date || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!m) continue;
+    const examMidnight = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    const diffDays = Math.round((examMidnight.getTime() - todayMidnight.getTime()) / (24 * 60 * 60 * 1000));
+    if (diffDays >= 0 && diffDays <= withinDays) {
+      upcoming.push({ ...exam, daysLeft: diffDays });
+    }
+  }
+  return upcoming.sort((a, b) => a.daysLeft - b.daysLeft);
+}
+
+export function createExam(db, { profileId = 'default', title, subject = '', examDate }) {
+  const cleanTitle = String(title || '').trim().slice(0, 120);
+  const cleanSubject = String(subject || '').trim().slice(0, 80);
+  const cleanDate = String(examDate || '').trim();
+  if (!cleanTitle || !/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+    const err = new Error('Indiquez un titre et une date valide (AAAA-MM-JJ) pour le contrôle.');
+    err.status = 400;
+    throw err;
+  }
+  const info = db
+    .prepare(`
+      INSERT INTO exams (profile_id, title, subject, exam_date, status)
+      VALUES (?, ?, ?, ?, 'upcoming')
+    `)
+    .run(profileId || 'default', cleanTitle, cleanSubject, cleanDate);
+  return db.prepare('SELECT * FROM exams WHERE id = ?').get(info.lastInsertRowid);
+}
+
+export function updateExamStatus(db, examId, status) {
+  if (!['upcoming', 'done'].includes(status)) return null;
+  const info = db.prepare('UPDATE exams SET status = ? WHERE id = ?').run(status, Number(examId));
+  if (info.changes === 0) return null;
+  return db.prepare('SELECT * FROM exams WHERE id = ?').get(Number(examId));
+}
+
+export function deleteExam(db, examId) {
+  const info = db.prepare('DELETE FROM exams WHERE id = ?').run(Number(examId));
+  return info.changes > 0;
+}
+
+// ----------------------------------------------------------------------------
+// 4. XP, NIVEAU, SÉRIE (STREAK) & ACCESSOIRES DÉBLOQUABLES (CANVAS 360x360)
+// ----------------------------------------------------------------------------
+export const ACCESSORIES_CATALOG = [
+  { id: 'none', name: 'Classique', icon: '✨', requiredXp: 0, description: 'Visage OLED pur' },
+  { id: 'glasses', name: 'Lunettes Détective', icon: '👓', requiredXp: 30, description: 'Look curieux & malin' },
+  { id: 'crown', name: 'Couronne Champion', icon: '👑', requiredXp: 80, description: 'Vainqueur des défis' },
+  { id: 'halo', name: 'Aura Galactique', icon: '🌟', requiredXp: 150, description: 'Étoiles en orbite' },
+  { id: 'bowtie', name: 'Nœud Savant', icon: '🎀', requiredXp: 220, description: 'Maître des révisions' }
+];
+
+function computeDailyStreak(dayStrings = [], now = new Date()) {
+  const uniqueDays = new Set(dayStrings.filter(Boolean));
+  if (uniqueDays.size === 0) return 0;
+
+  const d = now instanceof Date ? now : new Date(now);
+  const fmt = (dt) =>
+    `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+
+  const cursor = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  if (!uniqueDays.has(fmt(cursor))) {
+    // Tolérance : si pas encore actif aujourd'hui mais actif hier, la série reste vivante !
+    cursor.setDate(cursor.getDate() - 1);
+    if (!uniqueDays.has(fmt(cursor))) return 0;
+  }
+
+  let streak = 0;
+  while (uniqueDays.has(fmt(cursor))) {
+    streak += 1;
+    cursor.setDate(cursor.getDate() - 1);
+  }
+  return streak;
+}
+
+export function getProfileGamification(db, profileId = 'default', now = new Date()) {
+  const pid = profileId && profileId !== 'all' ? profileId : 'default';
+  const memory = getUserMemory(db, pid);
+  const nodes = listNodes(db, pid);
+  const challenges = listChallengeHistory(db, { profileId: pid, limit: 100 });
+
+  const masteredNodes = nodes.filter((n) => Number(n.score_maitrise) >= 3).length;
+  const inProgressNodes = nodes.filter((n) => Number(n.score_maitrise) === 2).length;
+  const wins = challenges.filter((c) => c.winner === 'user').length;
+  const otherMatches = challenges.length - wins;
+
+  const focusDone =
+    db
+      .prepare("SELECT COUNT(*) AS cnt FROM activity_events WHERE profile_id = ? AND event_type = 'focus_complete'")
+      .get(pid)?.cnt || 0;
+  const pausesDone =
+    db
+      .prepare("SELECT COUNT(*) AS cnt FROM activity_events WHERE profile_id = ? AND event_type = 'pause_breathing'")
+      .get(pid)?.cnt || 0;
+  const homeworkPhotos =
+    db
+      .prepare("SELECT COUNT(*) AS cnt FROM activity_events WHERE profile_id = ? AND event_type = 'homework_photo'")
+      .get(pid)?.cnt || 0;
+
+  const xp =
+    masteredNodes * 15 +
+    inProgressNodes * 5 +
+    wins * 25 +
+    otherMatches * 10 +
+    focusDone * 20 +
+    pausesDone * 5 +
+    homeworkPhotos * 10;
+
+  const level = Math.floor(xp / 50) + 1;
+  const levelProgressXp = xp % 50;
+  const nextLevelXp = 50;
+
+  // Jours d'activité distincts (chat + défis + événements) pour la série (streak)
+  const activeDayRows = db
+    .prepare(`
+      SELECT substr(created_at, 1, 10) AS day FROM chat_history WHERE profile_id = ? AND role = 'user'
+      UNION
+      SELECT substr(created_at, 1, 10) AS day FROM challenge_history WHERE profile_id = ?
+      UNION
+      SELECT substr(created_at, 1, 10) AS day FROM activity_events WHERE profile_id = ?
+    `)
+    .all(pid, pid, pid);
+  const streakDays = computeDailyStreak(
+    activeDayRows.map((r) => r.day),
+    now
+  );
+
+  const accessories = ACCESSORIES_CATALOG.map((item) => ({
+    ...item,
+    unlocked: xp >= item.requiredXp
+  }));
+
+  const savedAcc = String(memory?.equipped_accessory || 'none');
+  const equippedEntry = accessories.find((a) => a.id === savedAcc && a.unlocked) || accessories[0];
+  const nextUnlock = accessories.find((a) => !a.unlocked) || null;
+
+  return {
+    profileId: pid,
+    xp,
+    level,
+    levelProgressXp,
+    nextLevelXp,
+    streakDays,
+    equippedAccessory: equippedEntry.id,
+    accessories,
+    nextUnlock
+  };
+}
+
+export function equipAccessory(db, profileId = 'default', accessoryId = 'none') {
+  const gami = getProfileGamification(db, profileId);
+  const found = gami.accessories.find((a) => a.id === accessoryId);
+  if (!found) {
+    const err = new Error('Accessoire inconnu.');
+    err.status = 400;
+    throw err;
+  }
+  if (!found.unlocked) {
+    const err = new Error(`Accessoire verrouillé : il faut ${found.requiredXp} XP (tu as ${gami.xp} XP).`);
+    err.status = 403;
+    throw err;
+  }
+  updateUserMemory(db, { equipped_accessory: found.id }, { profileId });
+  return { ...gami, equippedAccessory: found.id };
+}

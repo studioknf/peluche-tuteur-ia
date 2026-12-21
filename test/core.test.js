@@ -6,6 +6,17 @@ import { WebSocket } from 'ws';
 import { initDb } from '../src/db.js';
 import { createMockProvider } from '../src/providers/index.js';
 import { createTuteurServer } from '../src/server.js';
+import {
+  clearParentPin,
+  createExam,
+  equipAccessory,
+  getParentPinStatus,
+  getProfileGamification,
+  getSleepScheduleStatus,
+  getUpcomingExams,
+  setParentPin,
+  verifyParentPin
+} from '../src/services/essentials.js';
 import { parseUploadedCourseFile } from '../src/services/files.js';
 import { computeFocusPlan } from '../src/services/focus.js';
 import { buildContextualSearchQuery, shouldSearchWeb } from '../src/services/search.js';
@@ -1815,6 +1826,125 @@ test('Mode Défi : élisions françaises (dont sigles L IDH), anti-surnom Gojo, 
   assert.equal(approxTurn.reply.boss.userScore, 0, 'Une réponse approximative ne doit JAMAIS donner un point en Boss Final');
   assert.equal(approxTurn.reply.boss.bossScore, 1, 'Le Boss marque +1 point sur une réponse approximative');
   assert.ok(approxTurn.reply.text.includes('?'), 'Le Boss Final enchaîne automatiquement par une nouvelle question');
+
+  db.close();
+});
+
+test('Pack Essentiel : Code PIN Parent, Mode Dodo (0 token), Histoire du soir, Répétition espacée SM-2, Contrôles, XP/Accessoires & Photo Devoir', async () => {
+  const db = initDb(':memory:');
+
+  // 1. Code PIN Parent (4 chiffres hashé scrypt)
+  assert.equal(getParentPinStatus(db).enabled, false);
+  assert.throws(() => setParentPin(db, '12'), /4 chiffres/);
+  setParentPin(db, '4829');
+  assert.equal(getParentPinStatus(db).enabled, true);
+  assert.equal(verifyParentPin(db, '4829'), true);
+  assert.equal(verifyParentPin(db, '0000'), false);
+  clearParentPin(db);
+  assert.equal(getParentPinStatus(db).enabled, false);
+
+  // 2. Mode Dodo (couvre-feu horaire 20:30 -> 07:30) : bloque mode libre à 0 token, autorise mode histoire !
+  updateUserMemory(
+    db,
+    { nom: 'Milan', age: '5 ans', sleep_enabled: true, sleep_start: '20:30', sleep_end: '07:30', sleep_allow_story: true },
+    { profileId: 'default' }
+  );
+  const nightTime = new Date(2026, 11, 21, 21, 15, 0);
+  const dayTime = new Date(2026, 11, 21, 16, 0, 0);
+  assert.equal(getSleepScheduleStatus(getUserMemory(db, 'default'), nightTime).active, true);
+  assert.equal(getSleepScheduleStatus(getUserMemory(db, 'default'), dayTime).active, false);
+
+  let llmCalls = 0;
+  const spyProvider = {
+    name: 'spy',
+    async generateTutorReply() {
+      llmCalls += 1;
+      return { text: "Il était une fois le petit Milan ! Tu ouvres la porte dorée ou tu suis la luciole ?", emotion: 'happy', masteryDelta: 0 };
+    },
+    async generateHomeworkHint() {
+      return { text: "J'ai bien vu ton exercice ! Quelle opération dois-tu faire en premier ?", emotion: 'thinking', usage: { tokensIn: 100, tokensOut: 30 } };
+    }
+  };
+
+  const blockedNight = await handleTutorTurn({
+    db,
+    provider: spyProvider,
+    message: 'On joue à un jeu ?',
+    mode: 'libre',
+    now: nightTime,
+    maxRequests: 50
+  });
+  await blockedNight.asyncWork;
+  assert.equal(llmCalls, 0, 'Mode Dodo ne doit consommer aucun token LLM');
+  assert.equal(blockedNight.reply.sleepMode, true);
+  assert.match(blockedNight.reply.text, /Mode Dodo/);
+
+  const allowedStory = await handleTutorTurn({
+    db,
+    provider: spyProvider,
+    message: 'Raconte-moi une histoire',
+    mode: 'histoire',
+    now: nightTime,
+    maxRequests: 50
+  });
+  await allowedStory.asyncWork;
+  assert.equal(llmCalls, 1, 'Le mode Histoire du soir reste autorisé si sleep_allow_story = true');
+  assert.equal(allowedStory.reply.mode, 'histoire');
+
+  // 3. Répétition espacée (next_review_at) : une fiche 3/3 revue il y a 8 jours est réactivée automatiquement !
+  upsertNode(db, { id: 'n-mastered', profile_id: 'default', titre: 'IDH', resume: 'Indice de développement humain', type: 'notion', score_maitrise: 2 });
+  const eightDaysAgo = new Date(dayTime.getTime() - 8 * 24 * 60 * 60 * 1000).toISOString();
+  const updated = updateNodeMastery(db, 'n-mastered', 1, eightDaysAgo);
+  assert.equal(updated.score_maitrise, 3);
+  assert.ok(updated.next_review_at, 'next_review_at doit être calculé (+7j pour score 3)');
+  const dueNow = getNextNodeToReview(db, 'default', dayTime);
+  assert.equal(dueNow?.id, 'n-mastered', 'La fiche 3/3 échue après 7 jours remonte en priorité !');
+
+  // 4. Calendrier des Contrôles + injection dans le prompt
+  createExam(db, { profileId: 'default', title: 'Contrôle Géographie', subject: 'Géo', examDate: '2026-12-24' });
+  const upcoming = getUpcomingExams(db, 'default', 10, dayTime);
+  assert.equal(upcoming.length, 1);
+  assert.equal(upcoming[0].daysLeft, 3);
+  const promptWithExam = buildSystemPrompt({
+    mode: 'quiz',
+    context: getContextSubgraph(db, 'n-mastered', 2),
+    memory: getUserMemory(db, 'default'),
+    upcomingExams: upcoming,
+    now: dayTime
+  });
+  assert.match(promptWithExam, /Contrôle Géographie/);
+  assert.match(promptWithExam, /dans 3 jours/);
+
+  // 5. XP, Niveau & Accessoires débloquables
+  recordChallengeResult(db, { profileId: 'default', speakerName: 'Milan', challengeType: 'raid_duel', topic: 'Géo', userScore: 5, bossScore: 1, targetScore: 5, winner: 'user' });
+  const gami = getProfileGamification(db, 'default', dayTime);
+  assert.ok(gami.xp >= 40, `XP attendus >= 40 (15 fiche + 25 victoire), reçu ${gami.xp}`);
+  assert.equal(gami.accessories.find((a) => a.id === 'glasses').unlocked, true);
+  assert.equal(gami.accessories.find((a) => a.id === 'bowtie').unlocked, false);
+  assert.throws(() => equipAccessory(db, 'default', 'bowtie'), /verrouillé/i);
+  const equipped = equipAccessory(db, 'default', 'glasses');
+  assert.equal(equipped.equippedAccessory, 'glasses');
+
+  // 6. Endpoint REST Aide aux Devoirs Photo (Socratique Vision en RAM uniquement)
+  const instance = createTuteurServer({ dbPath: ':memory:', provider: createMockProvider(), deviceToken: 'tok-hw', maxRequests: 50 });
+  await new Promise((resolve) => instance.server.listen(0, '127.0.0.1', resolve));
+  const { port } = instance.server.address();
+  try {
+    const png1x1 = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      'base64'
+    );
+    const form = new FormData();
+    form.append('file', new Blob([png1x1], { type: 'image/png' }), 'exercice_maths.png');
+    form.append('question', 'Je bloque sur la question 1');
+    const res = await fetch(`http://127.0.0.1:${port}/api/tutor/homework-photo`, { method: 'POST', body: form });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.match(body.text, /Sans te donner la réponse/i);
+    assert.ok(body.gamification.xp >= 10, 'Une photo devoir rapporte +10 XP');
+  } finally {
+    await instance.close();
+  }
 
   db.close();
 });

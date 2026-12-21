@@ -21,7 +21,12 @@ export const DEFAULT_USER_MEMORY = {
     'Ne jamais réciter de longs paragraphes : privilégier le dialogue naturel et fluide.',
     'Valoriser les progrès et rester bienveillant sans jamais juger.'
   ],
-  notes: []
+  notes: [],
+  sleep_enabled: false,
+  sleep_start: '20:30',
+  sleep_end: '07:30',
+  sleep_allow_story: true,
+  equipped_accessory: 'none'
 };
 
 /**
@@ -58,6 +63,7 @@ export function initDb(dbPath = process.env.DB_PATH || './data/tuteur.db') {
       type TEXT NOT NULL CHECK (type IN ('cours', 'notion', 'tache', 'objectif')),
       score_maitrise INTEGER NOT NULL DEFAULT 0 CHECK (score_maitrise BETWEEN 0 AND 3),
       last_seen TEXT,
+      next_review_at TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
@@ -136,6 +142,16 @@ export function initDb(dbPath = process.env.DB_PATH || './data/tuteur.db') {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS exams (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      profile_id TEXT NOT NULL DEFAULT 'default',
+      title TEXT NOT NULL,
+      subject TEXT NOT NULL DEFAULT '',
+      exam_date TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'upcoming' CHECK (status IN ('upcoming', 'done')),
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     CREATE INDEX IF NOT EXISTS idx_edges_target_rel ON edges(target_id, relation);
     CREATE INDEX IF NOT EXISTS idx_edges_source_rel ON edges(source_id, relation);
     CREATE INDEX IF NOT EXISTS idx_nodes_review ON nodes(score_maitrise ASC, last_seen ASC);
@@ -143,6 +159,7 @@ export function initDb(dbPath = process.env.DB_PATH || './data/tuteur.db') {
     CREATE INDEX IF NOT EXISTS idx_parent_alerts_status ON parent_alerts(status, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_challenge_history_profile ON challenge_history(profile_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_activity_events_profile ON activity_events(profile_id, event_type, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_exams_profile_date ON exams(profile_id, status, exam_date ASC);
   `);
 
   // Migration douce de parent_alerts si la base existante n'inclut pas encore 'focus_abandoned'
@@ -187,7 +204,11 @@ export function initDb(dbPath = process.env.DB_PATH || './data/tuteur.db') {
   if (!nodeCols.includes('course_title')) {
     db.exec("ALTER TABLE nodes ADD COLUMN course_title TEXT NOT NULL DEFAULT ''");
   }
+  if (!nodeCols.includes('next_review_at')) {
+    db.exec('ALTER TABLE nodes ADD COLUMN next_review_at TEXT');
+  }
   db.exec('CREATE INDEX IF NOT EXISTS idx_nodes_profile_review ON nodes(profile_id, score_maitrise ASC, last_seen ASC)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_nodes_next_review ON nodes(profile_id, next_review_at ASC)');
 
   const seedMemory = db.prepare(`
     INSERT OR IGNORE INTO memory (key, data, updated_at)
