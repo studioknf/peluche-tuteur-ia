@@ -881,6 +881,8 @@ export function createTuteurServer(options = {}) {
           sharedState.raid.active = false;
           sharedState.raid.startedAt = null;
           sharedState.bossOfferPendingNodeId = null;
+          sharedState.mode = 'quiz';
+          syncFreeChatSessionForMode('quiz');
           sharedState.nodeId = targetNode.id;
           sharedState.emotion = 'serious';
           sharedState.boss = {
@@ -895,22 +897,66 @@ export function createTuteurServer(options = {}) {
 
           const hype = pickBossHypeIntro();
           broadcast({
+            type: 'state_sync',
+            mode: 'quiz',
+            emotion: 'serious',
+            nodeId: targetNode.id
+          });
+          broadcast({
             type: 'boss_state',
             boss: sharedState.boss,
             emotion: 'serious',
             nodeId: targetNode.id
           });
-          broadcast({
-            type: 'tutor_reply',
-            text: `${hype} Boss Final sur "${targetNode.titre}" : zéro indice, 10 secondes par réponse, 3 bonnes réponses d'affilée pour valider 3/3. Donne-moi le principe exact maintenant !`,
-            emotion: 'serious',
-            strict: true,
-            strictReason: 'boss_final',
-            boss: sharedState.boss,
-            nodeId: targetNode.id,
-            nodeTitle: targetNode.titre,
-            latencyMs: 0
-          });
+
+          // Génère immédiatement une VRAIE 1re question précise sur la fiche active (avec historique vierge)
+          try {
+            await handleTutorTurn({
+              db,
+              provider,
+              message: `L'élève vient de lancer le Boss Final sur la fiche "${targetNode.titre}". Pose directement ta première question courte, claire et concrète sur cette notion (question 1/3) avec une petite vanne taquine d'ambiance, sans indice et sans spoiler.`,
+              mode: 'quiz',
+              nodeId: targetNode.id,
+              profileId: sharedState.profileId,
+              history: [],
+              maxRequests,
+              strict: true,
+              pomodoro: getLivePomodoro(),
+              boss: null,
+              raid: { active: false },
+              onReply(reply) {
+                const combinedText = `${hype} ${reply.text}`;
+                sharedState.boss.questionStartedAt = Date.now();
+                pushHistory('assistant', combinedText);
+                broadcast({
+                  type: 'tutor_reply',
+                  text: combinedText,
+                  emotion: 'serious',
+                  mode: 'quiz',
+                  strict: true,
+                  strictReason: 'boss_final',
+                  boss: sharedState.boss,
+                  nodeId: targetNode.id,
+                  nodeTitle: targetNode.titre,
+                  latencyMs: reply.latencyMs,
+                  provider: reply.provider
+                });
+              }
+            });
+          } catch {
+            broadcast({
+              type: 'tutor_reply',
+              text: `${hype} Boss Final sur "${targetNode.titre}" (1/3) : explique-moi avec tes mots en quoi consiste cette notion !`,
+              emotion: 'serious',
+              mode: 'quiz',
+              strict: true,
+              strictReason: 'boss_final',
+              boss: sharedState.boss,
+              nodeId: targetNode.id,
+              nodeTitle: targetNode.titre,
+              latencyMs: 0
+            });
+          }
           break;
         }
 
@@ -989,6 +1035,8 @@ export function createTuteurServer(options = {}) {
 
           const firstWeak = weakNodes[0];
           sharedState.boss.active = false;
+          sharedState.mode = 'quiz';
+          syncFreeChatSessionForMode('quiz');
           sharedState.nodeId = firstWeak.id;
           sharedState.emotion = 'serious';
           sharedState.raid = {
@@ -999,22 +1047,65 @@ export function createTuteurServer(options = {}) {
 
           const live = getLiveRaid();
           broadcast({
+            type: 'state_sync',
+            mode: 'quiz',
+            emotion: 'serious',
+            nodeId: firstWeak.id
+          });
+          broadcast({
             type: 'raid_state',
             raid: live,
             emotion: 'serious',
             nodeId: firstWeak.id,
             weakCount: weakNodes.length
           });
-          broadcast({
-            type: 'tutor_reply',
-            text: `RAID POINTS FAIBLES activé (5 min, ${weakNodes.length} cible${weakNodes.length > 1 ? 's' : ''}) ! On attaque "${firstWeak.titre}" tout de suite. Montre-moi ce que tu sais, pas d'excuse !`,
-            emotion: 'serious',
-            strict: true,
-            strictReason: 'raid_weak',
-            nodeId: firstWeak.id,
-            nodeTitle: firstWeak.titre,
-            latencyMs: 0
-          });
+
+          // Lance immédiatement une VRAIE 1re question de défi sur la 1re fiche faible (historique isolé du libre)
+          const raidIntro = `Mode Défi activé (5 min, ${weakNodes.length} fiche${weakNodes.length > 1 ? 's' : ''} à dompter) !`;
+          try {
+            await handleTutorTurn({
+              db,
+              provider,
+              message: `L'élève lance un défi Raid 5 min sur la fiche "${firstWeak.titre}". Pose-lui tout de suite UNE première question courte, claire et concrète sur cette fiche pour tester ses connaissances, avec une petite vanne fun pour mettre de l'ambiance !`,
+              mode: 'quiz',
+              nodeId: firstWeak.id,
+              profileId: sharedState.profileId,
+              history: [],
+              maxRequests,
+              strict: true,
+              pomodoro: getLivePomodoro(),
+              boss: null,
+              raid: live,
+              onReply(reply) {
+                const combinedText = `${raidIntro} ${reply.text}`;
+                pushHistory('assistant', combinedText);
+                broadcast({
+                  type: 'tutor_reply',
+                  text: combinedText,
+                  emotion: 'serious',
+                  mode: 'quiz',
+                  strict: true,
+                  strictReason: 'raid_weak',
+                  nodeId: firstWeak.id,
+                  nodeTitle: firstWeak.titre,
+                  latencyMs: reply.latencyMs,
+                  provider: reply.provider
+                });
+              }
+            });
+          } catch {
+            broadcast({
+              type: 'tutor_reply',
+              text: `${raidIntro} On démarre sur "${firstWeak.titre}" : dis-moi concrètement ce que tu as retenu de cette notion !`,
+              emotion: 'serious',
+              mode: 'quiz',
+              strict: true,
+              strictReason: 'raid_weak',
+              nodeId: firstWeak.id,
+              nodeTitle: firstWeak.titre,
+              latencyMs: 0
+            });
+          }
           break;
         }
 
@@ -1201,7 +1292,10 @@ export function createTuteurServer(options = {}) {
           sharedState.isProcessingTurn = true;
           sharedState.lastProcessingMessage = text;
 
-          let activeMode = normalizeMode(msg.mode || sharedState.mode);
+          let activeMode =
+            sharedState.boss.active || sharedState.raid.active
+              ? 'quiz'
+              : normalizeMode(msg.mode || sharedState.mode);
           const activeStrict = typeof msg.strict === 'boolean' ? msg.strict : sharedState.strict;
           let activeNodeId = msg.nodeId !== undefined ? msg.nodeId : sharedState.nodeId;
 
@@ -1657,15 +1751,17 @@ export function createTuteurServer(options = {}) {
   app.post('/api/tts/speak', async (req, res) => {
     try {
       const saved = getSavedTtsConfig(db);
-      const { text, voiceId, emotion, effect, speed, lowBattery } = req.body || {};
+      const { text, voiceId, emotion, effect, speed, lowBattery, strict } = req.body || {};
       const isTired = lowBattery !== undefined ? Boolean(lowBattery) : sharedState.battery <= 10;
+      const isStrict = strict !== undefined ? Boolean(strict) : (emotion === 'serious' || sharedState.strict || sharedState.boss.active || sharedState.raid.active);
       const audio = await ttsProvider.synthesize({
         text,
         voiceId: voiceId || saved.voiceId,
         emotion: emotion || sharedState.emotion,
         effect: effect || saved.effect || 'peluche',
         speed: speed !== undefined ? speed : (saved.speed ?? 0.9),
-        lowBattery: isTired
+        lowBattery: isTired,
+        strict: isStrict
       });
 
       res.setHeader('Content-Type', audio.contentType);

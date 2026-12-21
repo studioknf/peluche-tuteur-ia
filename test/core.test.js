@@ -1572,5 +1572,38 @@ test('Profils Adolescent (14-18 ans), Adulte (19+) & gestion multi-voix simultan
   assert.equal(crowdTurn.reply.provider, 'crowd-control-guard');
   assert.equal(getDailyUsage(db, 50).requests, 0);
 
+  // 5. Mode Rouge Raid force le mode 'quiz' (jamais bloqué en 'libre') et charge le nœud actif dans le prompt
+  upsertNode(db, {
+    id: 'geo-inegalites',
+    profile_id: 'default',
+    titre: 'Inégalités et espaces urbains',
+    resume: 'Bidonvilles, ségrégation socio-spatiale et seuils de pauvreté.',
+    type: 'notion',
+    score_maitrise: 1
+  });
+  let raidPrompt = '';
+  const raidSpy = {
+    name: 'spy',
+    async generateTutorReply({ systemPrompt }) {
+      raidPrompt = systemPrompt;
+      return { text: 'Allez, c est quoi un bidonville ?', emotion: 'serious', masteryDelta: 0 };
+    }
+  };
+  const raidTurn = await handleTutorTurn({
+    db,
+    provider: raidSpy,
+    message: "j'ai pas compris",
+    mode: 'libre', // même si le client était en mode libre, Raid force 'quiz' !
+    nodeId: 'geo-inegalites',
+    raid: { active: true, remainingSeconds: 280 },
+    maxRequests: 50
+  });
+  await raidTurn.asyncWork;
+  assert.equal(raidTurn.reply.mode, 'quiz');
+  assert.equal(raidTurn.reply.nodeTitle, 'Inégalités et espaces urbains');
+  assert.match(raidPrompt, /Inégalités et espaces urbains/);
+  assert.match(raidPrompt, /Bidonvilles/);
+  assert.match(raidPrompt, /vanne/i);
+
   db.close();
 });

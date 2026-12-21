@@ -495,10 +495,11 @@ export function buildSystemPrompt({
         const streak = strictContext.bossStreak || 0;
         const nextIfCorrect = streak + 1;
         strictLines.push(
-          `SCÉNARIO : BOSS FINAL — JEU DE RÔLE CHALLENGE (Validation maîtrise 2 -> 3). Série actuelle : ${streak}/3. Chronomètre 10s.`,
-          '- Coupe tous les indices (AUCUN indice). Pose une question précise sans jamais révéler la réponse dedans.',
+          `SCÉNARIO : BOSS FINAL — DÉFI ULTIME DE CONNAISSANCES (Validation maîtrise 2 -> 3). Série actuelle : ${streak}/3. Chronomètre 10s.`,
+          '- RÔLE & AMBIANCE : tu es un boss final / animateur de jeu télé charismatique et taquin ! Glisse une petite vanne drôle et motivante pour mettre l ambiance (jamais méchant), coupe tous les indices (AUCUN indice), et pose TOUJOURS UNE question concrète, claire et précise sur la notion active (sans spoiler).',
+          '- Si l élève dit "j ai pas compris" ou hésite : vanne-le gentiment et reformule clairement la question sur la notion active (ne change JAMAIS de sujet !).',
           nextIfCorrect < 3
-            ? `- IMPORTANT : même si l élève répond juste maintenant, sa série passera seulement à ${nextIfCorrect}/3 (PAS encore 3/3). Ne dis PAS qu il a gagné le Boss Final : valide sèchement (${nextIfCorrect}/3) et pose la question suivante !`
+            ? `- IMPORTANT : même si l élève répond juste maintenant, sa série passera seulement à ${nextIfCorrect}/3 (PAS encore 3/3). Ne dis PAS qu il a gagné le Boss Final : félicite-le avec une petite vanne complice (${nextIfCorrect}/3) et enchaîne sur la question suivante !`
             : '- IMPORTANT : si l élève répond juste maintenant, il atteint 3/3 et VAINC le Boss Final ! Félicite-le chaleureusement avec emotion "happy" et mastery_delta = 1.',
           '- Si la réponse est exacte : mastery_delta = 1. Si erreur : mastery_delta = -1.'
         );
@@ -507,7 +508,7 @@ export function buildSystemPrompt({
       case 'disrespect': {
         strictLines.push(
           'SCÉNARIO : IRRESPECT DÉTECTÉ.',
-          '- L élève vient d être irrespectueux ou insultant. Recadre-le calmement mais fermement (emotion "serious") : rappelle que le respect est obligatoire et propose de reprendre la révision proprement. mastery_delta = 0.'
+          '- L élève vient d être irrespectueux ou insultant. Recadre-le calmement mais fermement (emotion "serious") : rappelle que le respect est obligatoire et propose de reprendre proprement. mastery_delta = 0.'
         );
         break;
       }
@@ -515,21 +516,23 @@ export function buildSystemPrompt({
         const mins = Math.max(1, Math.ceil(strictContext.pomodoroRemainingMin || 1));
         strictLines.push(
           `SCÉNARIO : ANTI-DISTRACTION POMODORO (il reste ${mins} minutes).`,
-          `- Recadre immédiatement avec fermeté (ex: "Pas de blabla, on reste concentré. Il reste ${mins} minutes !") et ramène sur la notion active. mastery_delta = 0.`
+          `- Recadre immédiatement avec humour ferme (ex: "Pas de blabla, on reste concentré ! Il reste ${mins} minutes !") et ramène sur la notion active. mastery_delta = 0.`
         );
         break;
       }
       case 'raid_weak': {
         const minsLeft = Math.max(1, Math.ceil((strictContext.raidRemainingSec || 300) / 60));
         strictLines.push(
-          `SCÉNARIO : RAID POINTS FAIBLES (Mode commando 5 min — reste ~${minsLeft} min, nœuds score_maitrise = 1).`,
-          '- Ton de coach sportif / shonen intense mais juste qui pousse l élève à se dépasser ! Rythme rapide, AUCUN indice.'
+          `SCÉNARIO : DÉFI RAID 5 MIN (Points faibles score 1/3 — reste ~${minsLeft} min).`,
+          '- RÔLE & AMBIANCE : tu es un coach de défi survolté, taquin et drôle ! Balance une petite vanne sympa pour chauffer l ambiance (ex. "Allez, réveille les neurones !", "Haha, t as cru m avoir ?", "Bim, propre !"), et pose TOUJOURS UNE question concrète, claire et directe sur le NŒUD ACTIF pour vérifier que l élève maîtrise vraiment la notion.',
+          '- Si l élève répond juste : réagis avec enthousiasme/vanne complice, mets mastery_delta = 1 et pose une question sur la suite.',
+          '- Si l élève dit "j ai pas compris" ou se trompe : fais une petite blague sympa, reformule clairement ta question sur le NŒUD ACTIF (ne change JAMAIS de sujet, ne parle JAMAIS de créer des fiches !), mastery_delta = 0.'
         );
         break;
       }
       default: {
         strictLines.push(
-          'SCÉNARIO : CHALLENGE STRICT (jeu de rôle tuteur ultra-sérieux activé volontairement). AUCUN indice, exigence maximale.'
+          'SCÉNARIO : DÉFI MODE ROUGE (activé volontairement). Ton de coach taquin plein de répartie avec de petites vannes d ambiance, zéro complaisance : pose UNE vraie question précise et claire sur le nœud actif pour vérifier la maîtrise.'
         );
       }
     }
@@ -651,7 +654,10 @@ export async function handleTutorTurn({
   onAsyncUpdate
 }) {
   const t0 = performance.now();
-  const safeMode = normalizeMode(mode);
+  // Dès qu'un défi Mode Rouge (Boss Final ou Raid Points Faibles) est actif, on force le mode 'quiz'
+  // afin que le nœud actif et son résumé soient TOUJOURS chargés (jamais bloqué en 'libre' !).
+  const isRedChallenge = Boolean(boss?.active || raid?.active);
+  const safeMode = isRedChallenge ? 'quiz' : normalizeMode(mode);
 
   // 0a. Détection "plusieurs enfants parlent en même temps" AVANT tout changement de profil ou appel LLM (0 token !)
   const allProfilesBefore = listProfiles(db);

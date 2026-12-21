@@ -9,6 +9,7 @@ import { sanitizeAssistantOutput } from './security.js';
 
 const DEFAULT_ELEVEN_MODEL = 'eleven_flash_v2_5';
 const DEFAULT_VOICE_ID = 'yWJ7hVkexxVG70fCINyw'; // Lola - Kids Adventures (voix française jeune & expressive)
+const RED_MODE_VOICE_ID = '33ritDQDbehrbmfcJgxF'; // Gaspard - Théâtral & Espiègle (voix dramatique Boss / Défi Mode Rouge)
 const VOICES_CACHE_TTL_MS = 5 * 60 * 1000;
 
 const VALID_VOICE_EFFECTS = new Set(['normal', 'peluche', 'monstre', 'mini_monstre', 'robot']);
@@ -184,7 +185,18 @@ export function computeCompensatedElevenSpeed(effect = 'normal', desiredSpeed = 
   return Math.round(Math.max(0.7, Math.min(1.15, target / pitchFactor)) * 100) / 100;
 }
 
-function getVoiceSettingsForEmotion(emotion = 'idle', { effect = 'normal', speed = 0.9, lowBattery = false } = {}) {
+function getVoiceSettingsForEmotion(emotion = 'idle', { effect = 'normal', speed = 0.9, lowBattery = false, strict = false } = {}) {
+  if (strict || emotion === 'serious') {
+    // Voix Mode Rouge (Boss / Coach de défi) : théâtrale, percutante et rythmée
+    // (couplée au léger décalage grave 0.93x côté client -> vitesse perçue ~1.00x dynamique !)
+    return {
+      stability: 0.44,
+      similarity_boost: 0.82,
+      style: 0.48,
+      speed: 1.08,
+      use_speaker_boost: true
+    };
+  }
   const compensatedSpeed = computeCompensatedElevenSpeed(effect, speed);
   if (lowBattery) {
     // Garde la voix et la vitesse normales (pas lourde), juste un ton légèrement plus doux/posé
@@ -197,8 +209,6 @@ function getVoiceSettingsForEmotion(emotion = 'idle', { effect = 'normal', speed
     };
   }
   switch (emotion) {
-    case 'serious':
-      return { stability: 0.72, similarity_boost: 0.8, style: 0.15, speed: compensatedSpeed, use_speaker_boost: true };
     case 'happy':
     case 'surprised':
       return { stability: 0.45, similarity_boost: 0.78, style: 0.3, speed: compensatedSpeed, use_speaker_boost: true };
@@ -331,7 +341,7 @@ export function createElevenLabsProvider(config = {}) {
      * Synthétise un texte court en audio MP3 basse latence via `eleven_flash_v2_5`.
      * Aucun fichier n'est écrit sur disque : retourne un Buffer en mémoire.
      */
-    async synthesize({ text, voiceId, emotion = 'idle', effect = 'normal', speed = 0.9, lowBattery = false }) {
+    async synthesize({ text, voiceId, emotion = 'idle', effect = 'normal', speed = 0.9, lowBattery = false, strict = false }) {
       if (!isConfigured) {
         const err = new Error('ELEVENLABS_API_KEY non configurée dans .env.');
         err.status = 503;
@@ -345,8 +355,11 @@ export function createElevenLabsProvider(config = {}) {
         throw err;
       }
 
-      const safeVoiceId = String(voiceId || process.env.ELEVENLABS_VOICE_ID || DEFAULT_VOICE_ID)
-        .replace(/[^a-zA-Z0-9_-]/g, '');
+      const isRedMode = Boolean(strict || emotion === 'serious');
+      const requestedVoice = isRedMode
+        ? (process.env.ELEVENLABS_RED_VOICE_ID || RED_MODE_VOICE_ID)
+        : (voiceId || process.env.ELEVENLABS_VOICE_ID || DEFAULT_VOICE_ID);
+      const safeVoiceId = String(requestedVoice).replace(/[^a-zA-Z0-9_-]/g, '');
       if (!safeVoiceId) {
         const err = new Error('Identifiant de voix ElevenLabs invalide.');
         err.status = 400;
@@ -372,7 +385,12 @@ export function createElevenLabsProvider(config = {}) {
             text: cleanText,
             model_id: modelId,
             language_code: 'fr',
-            voice_settings: getVoiceSettingsForEmotion(emotion, { effect, speed, lowBattery: Boolean(lowBattery) })
+            voice_settings: getVoiceSettingsForEmotion(emotion, {
+              effect,
+              speed,
+              lowBattery: Boolean(lowBattery),
+              strict: isRedMode
+            })
           }),
           signal: controller.signal
         });

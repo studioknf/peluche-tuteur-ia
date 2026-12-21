@@ -3781,7 +3781,10 @@
             msg.emotion === 'serious' || msg.strict
           );
           if (els.ttsToggle.checked) {
-            speakText(msg.text, { lowBattery: Boolean(msg.lowBattery || appState.battery <= 10) });
+            speakText(msg.text, {
+              lowBattery: Boolean(msg.lowBattery || appState.battery <= 10),
+              redMode: Boolean(msg.strict || msg.emotion === 'serious')
+            });
           }
           break;
 
@@ -4000,7 +4003,56 @@
       }
     }
 
-    function applyAudioVoiceEffect(audio) {
+    // Petit jingle dynamique Mode Rouge (Défi / Boss activé — 2 notes puissantes façon jeu vidéo)
+    let lastRedCueAt = 0;
+    function playRedModeCue() {
+      const nowMs = Date.now();
+      if (nowMs - lastRedCueAt < 4000) return Promise.resolve();
+      lastRedCueAt = nowMs;
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return Promise.resolve();
+        if (!lowBatAudioCtx) lowBatAudioCtx = new AudioCtx();
+        if (lowBatAudioCtx.state === 'suspended') {
+          lowBatAudioCtx.resume().catch(() => {});
+        }
+        const now = lowBatAudioCtx.currentTime;
+        const notes = [
+          { freq: 293.66, start: 0.0, dur: 0.12 },  // Ré4
+          { freq: 440.0, start: 0.13, dur: 0.22 }   // La4 (quinte énergique)
+        ];
+        for (const n of notes) {
+          const osc = lowBatAudioCtx.createOscillator();
+          const filter = lowBatAudioCtx.createBiquadFilter();
+          const gain = lowBatAudioCtx.createGain();
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(n.freq, now + n.start);
+          filter.type = 'lowpass';
+          filter.frequency.setValueAtTime(1200, now + n.start);
+          gain.gain.setValueAtTime(0.001, now + n.start);
+          gain.gain.exponentialRampToValueAtTime(0.11, now + n.start + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + n.start + n.dur);
+          osc.connect(filter);
+          filter.connect(gain);
+          gain.connect(lowBatAudioCtx.destination);
+          osc.start(now + n.start);
+          osc.stop(now + n.start + n.dur + 0.02);
+        }
+        return new Promise((resolve) => setTimeout(resolve, 340));
+      } catch {
+        return Promise.resolve();
+      }
+    }
+
+    function applyAudioVoiceEffect(audio, { redMode = false } = {}) {
+      if (redMode) {
+        // Voix Mode Rouge (Boss / Coach de défi) : timbre plus grave et impactant (vitesse compensée côté serveur à 1.08x)
+        audio.preservesPitch = false;
+        audio.mozPreservesPitch = false;
+        audio.webkitPreservesPitch = false;
+        audio.playbackRate = 0.93;
+        return;
+      }
       const fx = appState.tts.effect || 'normal';
       const preset = VOICE_EFFECT_PITCH[fx] || VOICE_EFFECT_PITCH.normal;
       if (fx === 'normal') {
@@ -4018,7 +4070,7 @@
       audio.playbackRate = preset.rate;
     }
 
-    function speakWithBrowser(text) {
+    function speakWithBrowser(text, { redMode = false } = {}) {
       if (!('speechSynthesis' in window) || !text) return;
       try {
         window.speechSynthesis.cancel();
@@ -4026,8 +4078,8 @@
         const preset = VOICE_EFFECT_PITCH[appState.tts.effect] || VOICE_EFFECT_PITCH.normal;
         const baseSpeed = Number(appState.tts.speed) || 0.9;
         utter.lang = 'fr-FR';
-        utter.rate = appState.emotion === 'serious' ? Math.min(1.05, baseSpeed + 0.08) : baseSpeed;
-        utter.pitch = appState.emotion === 'serious' ? 0.92 : preset.browserPitch;
+        utter.rate = redMode ? 1.06 : baseSpeed;
+        utter.pitch = redMode ? 0.72 : preset.browserPitch;
         utter.addEventListener('end', onTtsPlaybackEnded);
         window.speechSynthesis.speak(utter);
       } catch {
@@ -4038,10 +4090,13 @@
     async function speakText(text, options = {}) {
       if (!text) return;
       stopCurrentTts();
-      const isLowBat = Boolean(options.lowBattery || appState.battery <= 10);
+      const isRedMode = Boolean(options.redMode || appState.emotion === 'serious' || appState.strict || appState.boss.active || appState.raid.active);
+      const isLowBat = Boolean(!isRedMode && (options.lowBattery || appState.battery <= 10));
 
-      // Joue le petit son descendant "bip-bop" de batterie faible avant de parler (voix gardée normale !)
-      if (isLowBat) {
+      if (isRedMode) {
+        await playRedModeCue();
+      } else if (isLowBat) {
+        // Joue le petit son descendant "bip-bop" de batterie faible avant de parler (voix gardée normale !)
         await playLowBatteryCue();
       }
 
@@ -4052,7 +4107,7 @@
         els.voiceSelect.value !== '__browser__';
 
       if (!useEleven) {
-        speakWithBrowser(text);
+        speakWithBrowser(text, { redMode: isRedMode });
         return;
       }
 
@@ -4066,10 +4121,11 @@
           body: JSON.stringify({
             text,
             voiceId: els.voiceSelect.value,
-            emotion: appState.emotion,
+            emotion: isRedMode ? 'serious' : appState.emotion,
             effect: appState.tts.effect || 'peluche',
             speed: appState.tts.speed || 0.9,
-            lowBattery: isLowBat
+            lowBattery: isLowBat,
+            strict: isRedMode
           }),
           signal: controller.signal
         });
@@ -4085,7 +4141,7 @@
         activeTtsUrl = url;
         const audio = new Audio(url);
         activeTtsAudio = audio;
-        applyAudioVoiceEffect(audio);
+        applyAudioVoiceEffect(audio, { redMode: isRedMode });
 
         audio.addEventListener('ended', () => {
           if (activeTtsUrl === url) {
@@ -4273,7 +4329,12 @@
           `${data.emotion} • ${data.nodeTitle || 'Libre'}`,
           data.emotion === 'serious' || data.strict
         );
-        if (els.ttsToggle.checked) speakText(data.text, { lowBattery: Boolean(data.lowBattery || appState.battery <= 10) });
+        if (els.ttsToggle.checked) {
+          speakText(data.text, {
+            lowBattery: Boolean(data.lowBattery || appState.battery <= 10),
+            redMode: Boolean(data.strict || data.emotion === 'serious')
+          });
+        }
         refreshGraph();
       } catch (err) {
         setLocalEmotion('idle');
