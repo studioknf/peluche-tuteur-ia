@@ -34,6 +34,7 @@ import {
 } from '../src/services/graph.js';
 import {
   detectPromptInjection,
+  fixFrenchElisions,
   sanitizeAssistantOutput,
   sanitizeDocumentText
 } from '../src/services/security.js';
@@ -1604,6 +1605,109 @@ test('Profils Adolescent (14-18 ans), Adulte (19+) & gestion multi-voix simultan
   assert.match(raidPrompt, /Inégalités et espaces urbains/);
   assert.match(raidPrompt, /Bidonvilles/);
   assert.match(raidPrompt, /vanne/i);
+
+  db.close();
+});
+
+test('Mode Défi : élisions françaises naturelles, interdiction surnom fictif (Gojo) et score duel Élève vs Boss', async () => {
+  // 1. Réparation automatique des élisions françaises pour des liaisons TTS fluides
+  assert.equal(
+    fixFrenchElisions('L électricité et l eau courante manquent dans les bidonvilles d un pays !'),
+    "L'électricité et l'eau courante manquent dans les bidonvilles d'un pays !"
+  );
+  assert.equal(
+    fixFrenchElisions('C est qu il a raison, j ai bien compris l heure d arrivée.'),
+    "C'est qu'il a raison, j'ai bien compris l'heure d'arrivée."
+  );
+
+  // 2. Prompt : vrai prénom uniquement (jamais Gojo) + zéro question perroquet + score duel
+  const db = initDb(':memory:');
+  updateUserMemory(db, { nom: 'Wissem', centres_interet: ['Hero X Hero', 'Gojo'] }, { profileId: 'default' });
+  upsertNode(db, {
+    id: 'geo-1',
+    profile_id: 'default',
+    titre: 'Inégalités et espaces urbains',
+    resume: 'Bidonvilles, ségrégation socio-spatiale et seuils de pauvreté.',
+    type: 'notion',
+    score_maitrise: 1
+  });
+
+  const prompt = buildSystemPrompt({
+    mode: 'quiz',
+    context: getContextSubgraph(db, 'geo-1', 2),
+    memory: getUserMemory(db, 'default'),
+    strict: true,
+    strictContext: { reason: 'raid_weak', raidRemainingSec: 250, userScore: 2, bossScore: 1, round: 3, maxRounds: 5 }
+  });
+  assert.match(prompt, /vrai prénom « Wissem »/i);
+  assert.match(prompt, /JAMAIS « Gojo »/i);
+  assert.match(prompt, /ZÉRO question perroquet/i);
+  assert.match(prompt, /Wissem 2 — 1 Boss/);
+
+  // 3. Score duel Élève vs Boss en Raid (3 manches) : 2 bonnes réponses élève, 1 erreur -> Victoire élève 2 à 1 !
+  const deltas = [1, -1, 1];
+  let idx = 0;
+  const duelProvider = {
+    name: 'duel-spy',
+    async generateTutorReply() {
+      const d = deltas[idx++];
+      return {
+        text: d > 0 ? 'Bim, bonne réponse sur l eau et l électricité !' : 'Raté, point pour le Boss !',
+        emotion: 'serious',
+        masteryDelta: d
+      };
+    }
+  };
+
+  let raidState = { active: true, remainingSeconds: 260, userScore: 0, bossScore: 0, round: 0, maxRounds: 3 };
+
+  const t1 = await handleTutorTurn({
+    db,
+    provider: duelProvider,
+    message: 'Un bidonville est un quartier informel précaire.',
+    mode: 'quiz',
+    nodeId: 'geo-1',
+    raid: raidState,
+    maxRequests: 50
+  });
+  await t1.asyncWork;
+  assert.equal(t1.reply.text, "Bim, bonne réponse sur l'eau et l'électricité !");
+  assert.equal(t1.reply.raid.userScore, 1);
+  assert.equal(t1.reply.raid.bossScore, 0);
+  assert.equal(t1.reply.raid.active, true);
+
+  raidState = { ...raidState, ...t1.reply.raid };
+  const t2 = await handleTutorTurn({
+    db,
+    provider: duelProvider,
+    message: 'je ne sais pas',
+    mode: 'quiz',
+    nodeId: 'geo-1',
+    raid: raidState,
+    maxRequests: 50
+  });
+  await t2.asyncWork;
+  assert.equal(t2.reply.raid.userScore, 1);
+  assert.equal(t2.reply.raid.bossScore, 1);
+  assert.equal(t2.reply.raid.active, true);
+
+  raidState = { ...raidState, ...t2.reply.raid };
+  const t3 = await handleTutorTurn({
+    db,
+    provider: duelProvider,
+    message: 'Le seuil de pauvreté extrême est autour de 2 euros par jour.',
+    mode: 'quiz',
+    nodeId: 'geo-1',
+    raid: raidState,
+    maxRequests: 50
+  });
+  await t3.asyncWork;
+  assert.equal(t3.reply.raid.userScore, 2);
+  assert.equal(t3.reply.raid.bossScore, 1);
+  assert.equal(t3.reply.raid.active, false);
+  assert.equal(t3.reply.raid.winner, 'user');
+  assert.equal(t3.reply.emotion, 'happy');
+  assert.match(t3.reply.text, /2 à 1/);
 
   db.close();
 });

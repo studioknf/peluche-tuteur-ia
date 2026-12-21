@@ -187,13 +187,12 @@ export function computeCompensatedElevenSpeed(effect = 'normal', desiredSpeed = 
 
 function getVoiceSettingsForEmotion(emotion = 'idle', { effect = 'normal', speed = 0.9, lowBattery = false, strict = false } = {}) {
   if (strict || emotion === 'serious') {
-    // Voix Mode Rouge (Boss / Coach de défi) : théâtrale, percutante et rythmée
-    // (couplée au léger décalage grave 0.93x côté client -> vitesse perçue ~1.00x dynamique !)
+    // Voix Mode Rouge (Boss / Coach de défi) : voix masculine théâtrale 100% naturelle (zéro artefact robotique !)
     return {
-      stability: 0.44,
-      similarity_boost: 0.82,
-      style: 0.48,
-      speed: 1.08,
+      stability: 0.5,
+      similarity_boost: 0.8,
+      style: 0.22,
+      speed: 0.98,
       use_speaker_boost: true
     };
   }
@@ -372,7 +371,7 @@ export function createElevenLabsProvider(config = {}) {
       try {
         const url =
           `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(safeVoiceId)}/stream` +
-          '?optimize_streaming_latency=3&output_format=mp3_44100_128';
+          '?optimize_streaming_latency=1&output_format=mp3_44100_128';
 
         const res = await fetch(url, {
           method: 'POST',

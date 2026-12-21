@@ -141,10 +141,34 @@ export function wrapUntrustedContent(tagName, content) {
 }
 
 /**
+ * Répare automatiquement les élisions françaises cassées par un LLM (ex: "l eau" -> "l'eau",
+ * "L électricité" -> "L'électricité", "d un" -> "d'un", "qu il" -> "qu'il") afin que l'affichage
+ * et la synthèse vocale ElevenLabs fassent des liaisons parfaitement naturelles.
+ */
+export function fixFrenchElisions(text) {
+  let out = String(text ?? '');
+  if (!out) return '';
+  // Normalise les apostrophes courbes/typographiques en apostrophe droite standard
+  out = out.replace(/[’‘`]/g, "'");
+  // Élisions devant une voyelle minuscule (zéro faux positif en français : l, d, c, j, n, s, t, m, qu ne sont jamais des mots isolés devant une voyelle)
+  out = out.replace(
+    /(^|[\s(«"-])([lLdDcCjJnNsStTmM]|[qQ]u)\s+([aàâäeéèêëiîïoôöuùûüœy][a-zà-ÿœæ'-]*)/g,
+    "$1$2'$3"
+  );
+  // Élisions devant un "h" muet courant
+  out = out.replace(
+    /(^|[\s(«"-])([lLdDcCjJnNsStTmM]|[qQ]u)\s+(h(?:eures?|ommes?|istoires?|abitants?|abitudes?|umains?|umaines?|ôpit(?:al|aux)|ôtels?|ivers?|erbes?|uiles?|orizons?|orloges?|armonies?|élicoptères?|ydrogènes?|éliums?|ypothèses?|éritages?|ier)\b)/gi,
+    "$1$2'$3"
+  );
+  // Corrige aussi les doubles espaces accidentels
+  return out.replace(/[ \t]{2,}/g, ' ');
+}
+
+/**
  * Empêche toute fuite accidentelle d'un secret applicatif dans une réponse renvoyée au client.
  */
 export function sanitizeAssistantOutput(text, extraSecrets = []) {
-  let out = stripInvisibleUnicode(text);
+  let out = fixFrenchElisions(stripInvisibleUnicode(text));
   const secrets = [
     process.env.GEMINI_API_KEY,
     process.env.PERPLEXITY_API_KEY,

@@ -2065,9 +2065,12 @@
         active: false,
         nodeId: null,
         streak: 0,
+        userScore: 0,
+        bossScore: 0,
         required: 3,
-        timerSeconds: 10,
-        remainingSeconds: 10,
+        winner: null,
+        timerSeconds: 15,
+        remainingSeconds: 15,
         lastTickMs: performance.now(),
         timeoutNotified: false
       },
@@ -2075,6 +2078,12 @@
         active: false,
         durationSeconds: 300,
         remainingSeconds: 0,
+        userScore: 0,
+        bossScore: 0,
+        round: 0,
+        maxRounds: 5,
+        winner: null,
+        timeoutNotified: false,
         lastTickMs: performance.now()
       },
       mic: {
@@ -2154,16 +2163,22 @@
         }
       }
 
-      // Raid Points Faibles : chronomètre commando 5 min
+      // Raid Points Faibles : chronomètre commando 5 min (proclame le vainqueur au score à la fin !)
       const dtRaid = (now - appState.raid.lastTickMs) / 1000;
       appState.raid.lastTickMs = now;
       if (appState.raid.active) {
         appState.raid.remainingSeconds = Math.max(0, appState.raid.remainingSeconds - dtRaid);
-        if (appState.raid.remainingSeconds <= 0) {
-          appState.raid.active = false;
-          els.raidBtn.classList.remove('active');
-          setLocalEmotion('happy');
-          appendChat('system', '🔥 Raid Points Faibles (5 min) terminé ! Beau travail.');
+        if (appState.raid.remainingSeconds <= 0 && !appState.raid.timeoutNotified) {
+          appState.raid.timeoutNotified = true;
+          if (!sendWs({ type: 'raid_timeout' })) {
+            appState.raid.active = false;
+            els.raidBtn.classList.remove('active');
+            setLocalEmotion('happy');
+            appendChat(
+              'system',
+              `🔥 Mode Défi terminé ! Score final : Toi ${appState.raid.userScore} — ${appState.raid.bossScore} Boss.`
+            );
+          }
         }
       }
 
@@ -2626,17 +2641,20 @@
         ctx.stroke();
 
         ctx.shadowBlur = 0;
-        ctx.fillStyle = '#ff6b74';
-        ctx.font = '700 14px Inter, system-ui, sans-serif';
+        ctx.font = '700 13.5px Inter, system-ui, sans-serif';
         ctx.textAlign = 'center';
+        ctx.fillStyle = '#ffffff';
         ctx.fillText(
-          `⚔️ BOSS ${appState.boss.streak}/${appState.boss.required} • ${Math.ceil(appState.boss.remainingSeconds)}s`,
+          `⚔️ ${appState.boss.userScore} — ${appState.boss.bossScore} 🤖  •  ${Math.ceil(appState.boss.remainingSeconds)}s`,
           180,
-          64
+          60
         );
+        ctx.fillStyle = '#ff6b74';
+        ctx.font = '600 10.5px Inter, system-ui, sans-serif';
+        ctx.fillText(`BOSS FINAL (premier à ${appState.boss.required})`, 180, 76);
         ctx.restore();
       } else if (appState.raid.active) {
-        // Anneau commando 5 min du Raid Points Faibles
+        // Anneau commando 5 min du Mode Défi avec tableau des scores Élève vs Boss
         const p = Math.max(0, Math.min(1, appState.raid.remainingSeconds / appState.raid.durationSeconds));
         ctx.save();
         ctx.strokeStyle = 'rgba(255, 42, 54, 0.22)';
@@ -2655,10 +2673,21 @@
         ctx.stroke();
 
         ctx.shadowBlur = 0;
-        ctx.fillStyle = '#ff6b74';
-        ctx.font = '700 14px Inter, system-ui, sans-serif';
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '700 13.5px Inter, system-ui, sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText(`🔥 RAID ${formatMMSS(appState.raid.remainingSeconds)}`, 180, 64);
+        ctx.fillText(
+          `🔥 ${appState.raid.userScore} — ${appState.raid.bossScore} 🤖  •  ${formatMMSS(appState.raid.remainingSeconds)}`,
+          180,
+          60
+        );
+        ctx.fillStyle = '#ff6b74';
+        ctx.font = '600 10.5px Inter, system-ui, sans-serif';
+        ctx.fillText(
+          `DÉFI MANCHE ${Math.min(appState.raid.round + 1, appState.raid.maxRounds)}/${appState.raid.maxRounds}`,
+          180,
+          76
+        );
         ctx.restore();
       }
     }
@@ -3755,7 +3784,17 @@
             els.activeNodeSelect.value = msg.nodeId;
             renderGraph();
           }
-          if (msg.completed) {
+          if (msg.completed && msg.raid) {
+            const u = Number(msg.raid.userScore ?? 0);
+            const b = Number(msg.raid.bossScore ?? 0);
+            const banner =
+              msg.raid.winner === 'user'
+                ? `🏆 VICTOIRE ! Score final : Toi ${u} — ${b} Boss !`
+                : msg.raid.winner === 'boss'
+                  ? `🤖 Le Boss remporte le défi (${b} — ${u}) ! Dis « recommence » pour ta revanche.`
+                  : `🤝 Égalité parfaite (${u} — ${b}) ! Dis « recommence » pour la belle.`;
+            appendChat('system', banner);
+          } else if (msg.completed) {
             appendChat('system', '🔥 Tous les nœuds faibles (score=1) ont été débloqués ! Raid réussi !');
           }
           break;
@@ -3768,16 +3807,21 @@
           markScreenActivity();
           setLocalEmotion(msg.emotion || 'idle');
           if (msg.boss) syncBossState(msg.boss);
+          if (msg.raid) syncRaidState(msg.raid);
           if (msg.latencyMs !== undefined) {
             els.latencyLabel.textContent = `${msg.latencyMs} ms (SQL ${msg.contextQueryMs ?? 0} ms)`;
           }
           const reasonTag = msg.strictReason ? ` • ${msg.strictReason.toUpperCase()}` : '';
+          const duelSource = msg.boss || msg.raid;
+          const scoreTag = duelSource
+            ? ` • ⚔️ ${Number(duelSource.userScore ?? duelSource.streak ?? 0)} — ${Number(duelSource.bossScore ?? 0)} Boss`
+            : '';
           const webTag = msg.webSearchUsed ? ` • 🌐 Web (${msg.webSearchMs || 0} ms)` : '';
           const batteryTag = msg.lowBattery ? ` • 🪫 Batterie ${appState.battery}%` : '';
           appendChat(
             'tutor',
             msg.text,
-            `${msg.emotion}${reasonTag}${webTag}${batteryTag} • ${msg.nodeTitle || 'Libre'} • ${msg.latencyMs ?? 0} ms`,
+            `${msg.emotion}${reasonTag}${scoreTag}${webTag}${batteryTag} • ${msg.nodeTitle || 'Libre'} • ${msg.latencyMs ?? 0} ms`,
             msg.emotion === 'serious' || msg.strict
           );
           if (els.ttsToggle.checked) {
@@ -3878,14 +3922,17 @@
       appState.boss.active = Boolean(b.active);
       appState.boss.nodeId = b.nodeId || null;
       appState.boss.streak = b.streak || 0;
+      appState.boss.userScore = Number(b.userScore ?? b.streak ?? 0);
+      appState.boss.bossScore = Number(b.bossScore ?? 0);
       appState.boss.required = b.required || 3;
-      appState.boss.timerSeconds = b.timerSeconds || 10;
+      appState.boss.winner = b.winner || null;
+      appState.boss.timerSeconds = b.timerSeconds || 15;
       appState.boss.remainingSeconds = b.active ? appState.boss.timerSeconds : 0;
       appState.boss.lastTickMs = performance.now();
       appState.boss.timeoutNotified = false;
       els.bossBtn.classList.toggle('active', appState.boss.active);
       els.bossBtn.textContent = appState.boss.active
-        ? `⏹ Arrêter Boss (${appState.boss.streak}/3)`
+        ? `⏹ Arrêter Boss (${appState.boss.userScore} — ${appState.boss.bossScore})`
         : '⚔️ Boss Final (2→3)';
     }
 
@@ -3893,10 +3940,16 @@
       appState.raid.active = Boolean(r.active);
       appState.raid.durationSeconds = r.durationSeconds || 300;
       appState.raid.remainingSeconds = r.remainingSeconds || 0;
+      appState.raid.userScore = Number(r.userScore ?? 0);
+      appState.raid.bossScore = Number(r.bossScore ?? 0);
+      appState.raid.round = Number(r.round ?? 0);
+      appState.raid.maxRounds = Number(r.maxRounds ?? 5);
+      appState.raid.winner = r.winner || null;
+      appState.raid.timeoutNotified = false;
       appState.raid.lastTickMs = performance.now();
       els.raidBtn.classList.toggle('active', appState.raid.active);
       els.raidBtn.textContent = appState.raid.active
-        ? '⏹ Arrêter Raid'
+        ? `⏹ Arrêter Défi (${appState.raid.userScore} — ${appState.raid.bossScore})`
         : '🔥 Raid Points Faibles (5m)';
     }
 
@@ -4058,11 +4111,11 @@
 
     function applyAudioVoiceEffect(audio, { redMode = false } = {}) {
       if (redMode) {
-        // Voix Mode Rouge (Boss / Coach de défi) : timbre plus grave et impactant (vitesse compensée côté serveur à 1.08x)
-        audio.preservesPitch = false;
-        audio.mozPreservesPitch = false;
-        audio.webkitPreservesPitch = false;
-        audio.playbackRate = 0.93;
+        // Voix Mode Rouge (Boss / Coach de défi) : voix masculine ElevenLabs 100 % naturelle (aucun resampling robotique !)
+        audio.preservesPitch = true;
+        audio.mozPreservesPitch = true;
+        audio.webkitPreservesPitch = true;
+        audio.playbackRate = 1.0;
         return;
       }
       const fx = appState.tts.effect || 'normal';
