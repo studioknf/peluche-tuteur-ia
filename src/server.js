@@ -49,7 +49,7 @@ const __dirname = path.dirname(__filename);
 const PUBLIC_DIR = path.resolve(__dirname, '..', 'public');
 
 const HEARTBEAT_INTERVAL_MS = 20_000;
-const BOSS_QUESTION_SECONDS = 10;
+const BOSS_QUESTION_SECONDS = 15;
 const RAID_DURATION_SECONDS = 5 * 60;
 const DEFAULT_FREE_CHAT_NUDGE_MS = 5 * 60 * 1000;
 
@@ -263,7 +263,7 @@ export function createTuteurServer(options = {}) {
   }
 
   const STOP_COMMAND_RE = /^(stop|arr[êe]te|stop\s+arr[êe]te|arr[êe]te\s+tout|quitter|pause|annuler?)\b[!.\s]*$/i;
-  const AFFIRMATIVE_RE = /^(oui|ouais|yep|ok|okay|go|vas[- ]?y|c[' ]?est parti|carr[ée]ment|grave|chiche|je suis pr[êe]t|je suis l[àa]|on reprend|on tente|allons[- ]?y|let'?s go)\b/i;
+  const AFFIRMATIVE_RE = /^(oui|ouais|yep|ok|okay|go|vas[- ]?y|c[' ]?est parti|carr[ée]ment|grave|chiche|je suis pr[êe]t|je suis l[àa]|on reprend|on tente|allons[- ]?y|let'?s go|recommence|on recommence|retente|on retente|rejoue|encore|r[ée]essaie|un autre essai)\b/i;
   const KEEP_FOCUS_RE = /^(non|nan|nope|je continue|on continue|finalement non|annule|je reste|pas grave|c[' ]?est bon je continue)\b/i;
   const EXPLICIT_BOSS_RE = /\b(boss final|mode rouge|tuteur s[ée]rieux|mode s[ée]rieux)\b/i;
 
@@ -914,7 +914,7 @@ export function createTuteurServer(options = {}) {
             await handleTutorTurn({
               db,
               provider,
-              message: `L'élève vient de lancer le Boss Final sur la fiche "${targetNode.titre}". Pose directement ta première question courte, claire et concrète sur cette notion (question 1/3) avec une petite vanne taquine d'ambiance, sans indice et sans spoiler.`,
+              message: `L'élève vient de lancer le Boss Final sur la fiche "${targetNode.titre}". Ne répète PAS d'intro ni "Mode rouge activé" (déjà dit) : pose directement ta première question courte (1 phrase), claire et concrète sur cette notion (question 1/3) avec une petite vanne taquine, sans indice et sans spoiler.`,
               mode: 'quiz',
               nodeId: targetNode.id,
               profileId: sharedState.profileId,
@@ -976,8 +976,9 @@ export function createTuteurServer(options = {}) {
 
         case 'boss_timeout': {
           if (!sharedState.boss.active) break;
-          // Arrête proprement le Boss Final au timeout (évite toute boucle infinie toutes les 10s)
+          // Arrête proprement le Boss Final au timeout mais garde la fiche en attente pour "recommence" !
           const failedNodeId = sharedState.boss.nodeId;
+          sharedState.bossOfferPendingNodeId = failedNodeId;
           sharedState.boss = {
             active: false,
             nodeId: null,
@@ -995,7 +996,7 @@ export function createTuteurServer(options = {}) {
           });
           broadcast({
             type: 'tutor_reply',
-            text: 'Temps écoulé (10s) ! Défi Boss Final interrompu (série 0/3). Clique sur ⚔️ Boss Final quand tu es prêt à retenter.',
+            text: `Temps écoulé (${BOSS_QUESTION_SECONDS}s) ! Série remise à 0 sur 3. Dis « recommence » quand tu es prêt à retenter le Boss Final !`,
             emotion: 'serious',
             strict: true,
             strictReason: 'boss_final',

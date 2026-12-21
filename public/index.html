@@ -2143,10 +2143,10 @@
         }
       }
 
-      // Boss Final : chronomètre serré 10s par réponse
+      // Boss Final : chronomètre serré (en PAUSE pendant que la peluche parle ou que l'élève dicte sa réponse !)
       const dtBoss = (now - appState.boss.lastTickMs) / 1000;
       appState.boss.lastTickMs = now;
-      if (appState.boss.active) {
+      if (appState.boss.active && !appState.tts.speaking && !appState.mic.hasSpeech) {
         appState.boss.remainingSeconds = Math.max(0, appState.boss.remainingSeconds - dtBoss);
         if (appState.boss.remainingSeconds <= 0 && !appState.boss.timeoutNotified) {
           appState.boss.timeoutNotified = true;
@@ -3923,18 +3923,26 @@
     let activeTtsAudio = null;
     let activeTtsUrl = null;
     let activeTtsAbort = null;
+    let ttsSequenceId = 0;
 
     function stopCurrentTts() {
+      // Incrémente le compteur de séquence : annule proprement tout appel async en vol (zéro double voix !)
+      ttsSequenceId += 1;
+      appState.tts.speaking = false;
       if (activeTtsAbort) {
         try { activeTtsAbort.abort(); } catch { /* ignore */ }
         activeTtsAbort = null;
       }
       if (activeTtsAudio) {
-        try {
-          activeTtsAudio.pause();
-          activeTtsAudio.src = '';
-        } catch { /* ignore */ }
+        const oldAudio = activeTtsAudio;
         activeTtsAudio = null;
+        try {
+          oldAudio.onended = null;
+          oldAudio.onerror = null;
+          oldAudio.pause();
+          oldAudio.removeAttribute('src');
+          oldAudio.load();
+        } catch { /* ignore */ }
       }
       if (activeTtsUrl) {
         try { URL.revokeObjectURL(activeTtsUrl); } catch { /* ignore */ }
@@ -3946,6 +3954,10 @@
     }
 
     function onTtsPlaybackEnded() {
+      appState.tts.speaking = false;
+      if (appState.boss.active) {
+        appState.boss.lastTickMs = performance.now();
+      }
       if (
         els.handsFreeAutoToggle?.checked &&
         !appState.mic.listening &&
@@ -4070,26 +4082,34 @@
       audio.playbackRate = preset.rate;
     }
 
-    function speakWithBrowser(text, { redMode = false } = {}) {
-      if (!('speechSynthesis' in window) || !text) return;
+    function speakWithBrowser(text, { redMode = false, seq = ttsSequenceId } = {}) {
+      if (!('speechSynthesis' in window) || !text || seq !== ttsSequenceId) return;
       try {
         window.speechSynthesis.cancel();
+        appState.tts.speaking = true;
         const utter = new SpeechSynthesisUtterance(text);
         const preset = VOICE_EFFECT_PITCH[appState.tts.effect] || VOICE_EFFECT_PITCH.normal;
         const baseSpeed = Number(appState.tts.speed) || 0.9;
         utter.lang = 'fr-FR';
         utter.rate = redMode ? 1.06 : baseSpeed;
         utter.pitch = redMode ? 0.72 : preset.browserPitch;
-        utter.addEventListener('end', onTtsPlaybackEnded);
+        utter.addEventListener('end', () => {
+          if (seq === ttsSequenceId) onTtsPlaybackEnded();
+        });
+        utter.addEventListener('error', () => {
+          if (seq === ttsSequenceId) appState.tts.speaking = false;
+        });
         window.speechSynthesis.speak(utter);
       } catch {
-        // Ignorer si bloqué par politique navigateur
+        appState.tts.speaking = false;
       }
     }
 
     async function speakText(text, options = {}) {
       if (!text) return;
       stopCurrentTts();
+      const mySeq = ttsSequenceId;
+      appState.tts.speaking = true;
       const isRedMode = Boolean(options.redMode || appState.emotion === 'serious' || appState.strict || appState.boss.active || appState.raid.active);
       const isLowBat = Boolean(!isRedMode && (options.lowBattery || appState.battery <= 10));
 
@@ -4099,6 +4119,7 @@
         // Joue le petit son descendant "bip-bop" de batterie faible avant de parler (voix gardée normale !)
         await playLowBatteryCue();
       }
+      if (mySeq !== ttsSequenceId) return;
 
       const useEleven =
         appState.tts.elevenEnabled &&
@@ -4107,7 +4128,7 @@
         els.voiceSelect.value !== '__browser__';
 
       if (!useEleven) {
-        speakWithBrowser(text, { redMode: isRedMode });
+        speakWithBrowser(text, { redMode: isRedMode, seq: mySeq });
         return;
       }
 
@@ -4130,12 +4151,13 @@
           signal: controller.signal
         });
 
+        if (mySeq !== ttsSequenceId) return;
         if (!res.ok) {
           throw new Error(`HTTP ${res.status}`);
         }
 
         const blob = await res.blob();
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || mySeq !== ttsSequenceId) return;
 
         const url = URL.createObjectURL(blob);
         activeTtsUrl = url;
@@ -4143,27 +4165,31 @@
         activeTtsAudio = audio;
         applyAudioVoiceEffect(audio, { redMode: isRedMode });
 
-        audio.addEventListener('ended', () => {
+        audio.onended = () => {
           if (activeTtsUrl === url) {
             URL.revokeObjectURL(url);
             activeTtsUrl = null;
           }
           if (activeTtsAudio === audio) activeTtsAudio = null;
-          onTtsPlaybackEnded();
-        });
-        audio.addEventListener('error', () => {
+          if (mySeq === ttsSequenceId) onTtsPlaybackEnded();
+        };
+        audio.onerror = () => {
           if (activeTtsUrl === url) {
             URL.revokeObjectURL(url);
             activeTtsUrl = null;
           }
-          speakWithBrowser(text);
-        });
+          if (activeTtsAudio === audio) activeTtsAudio = null;
+          // Ne bascule sur le navigateur QUE si cet audio n'a pas été volontairement annulé !
+          if (mySeq === ttsSequenceId) {
+            speakWithBrowser(text, { redMode: isRedMode, seq: mySeq });
+          }
+        };
 
         await audio.play();
       } catch (err) {
-        if (err?.name === 'AbortError') return;
+        if (err?.name === 'AbortError' || mySeq !== ttsSequenceId) return;
         console.warn('[ElevenLabs TTS] Bascule sur la voix navigateur :', err.message);
-        speakWithBrowser(text);
+        speakWithBrowser(text, { redMode: isRedMode, seq: mySeq });
       }
     }
 
