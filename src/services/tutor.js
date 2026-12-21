@@ -11,6 +11,7 @@ import {
   getUserMemory,
   listNodes,
   listProfiles,
+  recordActivityEvent,
   recordParentAlert,
   resolveSpeakerSwitch,
   updateNodeMastery,
@@ -77,10 +78,39 @@ const MODE_INSTRUCTIONS = {
 };
 
 const CLARIFICATION_ONLY_RE =
-  /^(quoi|hein|comment|pardon|r[ée]p[èe]te|tu peux r[ée]p[ée]ter|j[' ]?ai pas compris( la question)?|je n[' ]?ai pas compris( la question)?|pas compris|c[' ]?est[- ]?[àa][- ]?dire)\s*[?!.]*$/i;
+  /^(quoi|hein|comment|pardon|r[ée]p[èe]te|tu peux r[ée]p[ée]ter|j[' ]?ai pas compris( la question)?|je n[' ]?ai pas compris( la question)?|pas compris|c[' ]?est[- ]?[àa][- ]?dire|ok|okay|d[' ]?accord|oui|ouais|continue|on continue|suivante|question suivante|vas[- ]?y|go|pr[êe]t|encha[îi]ne)\s*[?!.]*$/i;
 
 export function isClarificationOnlyMessage(message) {
   return CLARIFICATION_ONLY_RE.test(String(message || '').trim());
+}
+
+const LLM_SAFETY_REFUSAL_RE =
+  /\b(ne peux pas|pas adapt[ée]|parents?|adulte de confiance|dangereu|s[ée]curit[ée]|drogue|alcool|tabac|sexuel|amoureu|harc[èe]lement|d[ée]tresse|aide)\b/i;
+
+/**
+ * Filtre anti-faux-positifs pour les alertes issues du LLM :
+ * Empêche toute alerte absurde sur une réponse scolaire / un mot isolé de cours (ex. "bidonvilles", "électricité").
+ */
+export function shouldAcceptLlmSafetyAlert(aiSafetyAlert, { message, assistantText, mode, isRedChallenge = false }) {
+  if (!aiSafetyAlert || typeof aiSafetyAlert !== 'object') return false;
+  const cat = String(aiSafetyAlert.category || '').trim();
+  if (!cat || cat === 'none') return false;
+
+  const cleanMsg = String(message || '').trim();
+  // Jamais d'alerte LLM sur un mot isolé ou une réponse très courte de quiz (< 14 caractères)
+  if (cleanMsg.length < 14) return false;
+
+  // En mode travail/défi sur une fiche de cours, le filtre déterministe detectChildSafetyAlert couvre déjà
+  // tous les vrais dangers ; on n'accepte une alerte LLM supplémentaire que si severity === 'high' ET que
+  // la peluche elle-même a refusé/redirigé vers un adulte !
+  const sev = String(aiSafetyAlert.severity || 'medium');
+  if ((mode !== 'libre' || isRedChallenge) && sev !== 'high') return false;
+
+  // Preuve de cohérence : si le LLM a vraiment vu un contenu inapproprié, sa propre réponse doit
+  // refuser / rediriger vers un parent ou un adulte (pas féliciter une réponse de géographie !).
+  if (!LLM_SAFETY_REFUSAL_RE.test(String(assistantText || ''))) return false;
+
+  return true;
 }
 
 const DISTRACTION_PATTERNS = [
@@ -540,19 +570,24 @@ export function buildSystemPrompt({
         const minsLeft = Math.max(1, Math.ceil((strictContext.raidRemainingSec || 300) / 60));
         const userPts = Number(strictContext.userScore ?? 0);
         const bossPts = Number(strictContext.bossScore ?? 0);
-        const round = Number(strictContext.round ?? 0);
-        const maxRounds = Number(strictContext.maxRounds ?? 5);
+        const targetScore = Number(strictContext.targetScore ?? 5);
+        const customTopic = String(strictContext.customTopic || '').trim();
         const playerLabel = activeName && activeName !== 'Profil principal' ? activeName : "l'élève";
-        const isLastRound = round + 1 >= maxRounds;
+        const userMatchPoint = userPts + 1 >= targetScore;
+        const bossMatchPoint = bossPts + 1 >= targetScore;
         strictLines.push(
-          `SCÉNARIO : MODE DÉFI — DUEL ÉLÈVE VS BOSS (Manche ${Math.min(round + 1, maxRounds)}/${maxRounds}, reste ~${minsLeft} min).`,
-          `SCORE ACTUEL AVANT CETTE RÉPONSE : ${playerLabel} ${userPts} — ${bossPts} Boss.`,
+          `SCÉNARIO : MODE DÉFI — MATCH EN ${targetScore} POINTS GAGNANTS (${playerLabel} vs Boss, reste ~${minsLeft} min).`,
+          customTopic
+            ? `MATIÈRE CHOISIE POUR CE MATCH : « ${customTopic} » (pose tes questions sur cette matière, adaptées à l'âge de ${playerLabel}).`
+            : `THÈME DU NŒUD ACTIF : appuie-toi directement sur le NŒUD ACTIF ci-dessous.`,
+          `SCORE ACTUEL AVANT CETTE RÉPONSE : ${playerLabel} ${userPts} — ${bossPts} Boss (premier à ${targetScore} points gagne !).`,
           `- RÔLE & AMBIANCE : tu es un boss de quiz charismatique, taquin et drôle ! Appelle ${playerLabel} par son VRAI prénom (JAMAIS par un nom de personnage fictif). Glisse une petite vanne sympa pour l'ambiance, sans jamais inventer d'analogie absurde ou hors-sujet.`,
-          '- QUALITÉ PÉDAGOGIQUE STRICTE : pose UNE vraie question constructive et intelligente basée sur le résumé du NŒUD ACTIF (compréhension, cause, conséquence, exemple précis). ZÉRO question perroquet (ne demande JAMAIS de répéter un mot que tu viens juste de dire !). ZÉRO redite (ne repose JAMAIS une question déjà vue dans les tours précédents !).',
-          `- RÈGLE DU SCORE : bonne réponse = +1 point pour ${playerLabel} (mastery_delta = 1). Mauvaise réponse ou "je ne sais pas" = +1 point pour le Boss (mastery_delta = -1) : explique clairement la vraie réponse en 1 phrase utile, puis passe à une NOUVELLE question différente.`,
-          isLastRound
-            ? `- DERNIÈRE MANCHE (${maxRounds}/${maxRounds}) : après avoir évalué cette réponse, annonce clairement le SCORE FINAL et le GAGNANT du duel (celui qui a le plus de points gagne !) sans poser de nouvelle question !`
-            : `- Enchaîne directement après le point sur UNE nouvelle question courte et différente (ne parle JAMAIS de créer des fiches).`
+          '- QUALITÉ PÉDAGOGIQUE STRICTE : pose UNE vraie question constructive et intelligente (compréhension, cause, conséquence, exemple précis). ZÉRO question perroquet (ne demande JAMAIS de répéter un mot que tu viens juste de dire !). ZÉRO redite (ne repose JAMAIS une question déjà vue dans les tours précédents !).',
+          `- RÈGLE DU SCORE : bonne réponse = +1 point pour ${playerLabel} (mastery_delta = 1). Mauvaise réponse ou "je ne sais pas" = +1 point pour le Boss (mastery_delta = -1) : explique la vraie réponse en 1 phrase claire.`,
+          `- Si l'élève dit juste "ok", "continue", "répète" ou "j'ai pas compris" : ne donne AUCUN point (mastery_delta = 0) et pose immédiatement une question claire sur le thème.`,
+          userMatchPoint || bossMatchPoint
+            ? `- BALLE DE MATCH : si ce tour fait atteindre ${targetScore} points au gagnant, commente simplement la réponse en 1 phrase SANS inventer le score final (le serveur annonce automatiquement le score final officiel exact) et SANS poser de nouvelle question ; si le match n'est pas encore fini, TERMINE OBLIGATOIREMENT ta réplique par UNE nouvelle question claire finissant par « ? » !`
+            : `- OBLIGATION ABSOLUE : tant que personne n'a atteint ${targetScore} points, TERMINE TOUJOURS ta réplique (même après une mauvaise réponse !) par UNE nouvelle question courte et différente finissant par « ? » pour que le jeu ne s'arrête JAMAIS !`
         );
         break;
       }
@@ -863,7 +898,8 @@ export async function handleTutorTurn({
       userScore: Number(raid.userScore ?? 0),
       bossScore: Number(raid.bossScore ?? 0),
       round: Number(raid.round ?? 0),
-      maxRounds: Number(raid.maxRounds ?? 5)
+      targetScore: Number(raid.targetScore ?? 5),
+      customTopic: raid.customTopic || ''
     };
   } else if (isBossActive) {
     effectiveStrict = true;
@@ -1042,7 +1078,7 @@ export async function handleTutorTurn({
     const curUser = Number(strictContext.userScore ?? 0);
     const curBoss = Number(strictContext.bossScore ?? 0);
     const curRound = Number(strictContext.round ?? 0);
-    const maxRounds = Number(strictContext.maxRounds ?? 5);
+    const targetScore = Number(strictContext.targetScore ?? 5);
 
     if (isClarifyOnly) {
       effectiveMasteryDelta = 0;
@@ -1052,10 +1088,14 @@ export async function handleTutorTurn({
         userScore: curUser,
         bossScore: curBoss,
         round: curRound,
-        maxRounds,
+        targetScore,
         winner: null,
         pointFor: null
       };
+      if (!replyText.includes('?')) {
+        const fallbackTopic = strictContext.customTopic || context.active?.titre || 'cette notion';
+        replyText = `${replyText} Allez, question suivante sur ${fallbackTopic} : explique-moi l'idée principale avec tes mots ?`.trim();
+      }
     } else {
       const userWonPoint = effectiveMasteryDelta >= 1;
       const nextUser = curUser + (userWonPoint ? 1 : 0);
@@ -1064,28 +1104,28 @@ export async function handleTutorTurn({
       // En Raid, une bonne réponse fait progresser la fiche (+1), une erreur ne régresse pas SQLite (0) mais donne +1 au Boss
       effectiveMasteryDelta = userWonPoint ? 1 : 0;
 
-      if (nextRound >= maxRounds) {
-        const winner = nextUser > nextBoss ? 'user' : nextBoss > nextUser ? 'boss' : 'draw';
-        finalEmotion = winner === 'user' ? 'happy' : winner === 'draw' ? 'surprised' : 'serious';
+      if (nextUser >= targetScore || nextBoss >= targetScore) {
+        const winner = nextUser >= targetScore ? 'user' : 'boss';
+        finalEmotion = winner === 'user' ? 'happy' : 'serious';
         nextRaidState = {
           active: false,
           userScore: nextUser,
           bossScore: nextBoss,
           round: nextRound,
-          maxRounds,
+          targetScore,
           winner,
           pointFor: userWonPoint ? 'user' : 'boss'
         };
-        const hasScoreMention = /\b\d+\s*(à|a|-|contre)\s*\d+\b/i.test(replyText);
-        if (!hasScoreMention) {
-          const endSummary =
-            winner === 'user'
-              ? ` Score final : ${nextUser} à ${nextBoss} pour toi ${speakerName}, tu as battu le Boss !`
-              : winner === 'boss'
-                ? ` Score final : ${nextBoss} à ${nextUser} pour le Boss ! Dis « recommence » pour prendre ta revanche !`
-                : ` Égalité parfaite ${nextUser} à ${nextBoss} ! Dis « recommence » pour la belle !`;
-          replyText = `${replyText}${endSummary}`.trim();
-        }
+        // Nettoie toute mention approximative de "Score final : ..." générée par le LLM pour n'afficher qu'un seul score officiel exact
+        replyText = replyText
+          .replace(/\s*Score final\s*:[^.!?]*[.!?]?/gi, '')
+          .replace(/\s*Dis\s+[«"]?recommence[»"]?[^.!?]*[.!?]?/gi, '')
+          .trim();
+        const endSummary =
+          winner === 'user'
+            ? ` Victoire de ${speakerName} ${nextUser} à ${nextBoss} ! Tu as battu le Boss !`
+            : ` Score final : ${nextBoss} à ${nextUser} pour le Boss ! Dis « recommence » pour prendre ta revanche !`;
+        replyText = `${replyText}${endSummary}`.trim();
       } else {
         finalEmotion = 'serious';
         nextRaidState = {
@@ -1093,10 +1133,15 @@ export async function handleTutorTurn({
           userScore: nextUser,
           bossScore: nextBoss,
           round: nextRound,
-          maxRounds,
+          targetScore,
           winner: null,
           pointFor: userWonPoint ? 'user' : 'boss'
         };
+        // Garde-fou : garantit que le match continue toujours avec une vraie question (jamais un blanc qui force l'élève à dire "ok" !)
+        if (!replyText.includes('?')) {
+          const fallbackTopic = strictContext.customTopic || context.active?.titre || 'la suite';
+          replyText = `${replyText} On continue (${nextUser} à ${nextBoss}) : peux-tu me donner un autre élément clé sur ${fallbackTopic} ?`.trim();
+        }
       }
     }
   } else if (effectiveStrict && finalEmotion !== 'happy') {
@@ -1194,9 +1239,16 @@ export async function handleTutorTurn({
           updatedMemory = updateUserMemory(db, patch, { profileId: activeProfileId });
         }
 
-        // Si le LLM a détecté un sujet sensible subtil, enregistre une alerte parents en arrière-plan
+        // Si le LLM a détecté un sujet sensible RÉEL (filtré anti-faux-positifs scolaires), enregistre une alerte parents
         let llmAlert = null;
-        if (aiResult.safetyAlert?.category) {
+        if (
+          shouldAcceptLlmSafetyAlert(aiResult.safetyAlert, {
+            message,
+            assistantText: immediateReply.text,
+            mode: safeMode,
+            isRedChallenge
+          })
+        ) {
           llmAlert = recordParentAlert(db, {
             profileId: activeProfileId,
             speakerName: updatedMemory.nom || speakerName,
@@ -1204,6 +1256,22 @@ export async function handleTutorTurn({
             severity: aiResult.safetyAlert.severity || 'medium',
             excerpt: message,
             assistantReply: immediateReply.text
+          });
+        }
+
+        // Enregistre les événements d'activité pour les KPI Parents (zéro impact latence vocale)
+        if (webContext?.summary) {
+          recordActivityEvent(db, {
+            profileId: activeProfileId,
+            eventType: 'web_search',
+            meta: { mode: safeMode }
+          });
+        }
+        if (isRedChallenge) {
+          recordActivityEvent(db, {
+            profileId: activeProfileId,
+            eventType: 'challenge_turn',
+            meta: { reason: strictContext?.reason || 'challenge' }
           });
         }
 

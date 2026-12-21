@@ -155,6 +155,11 @@ export function fixFrenchElisions(text) {
     /(^|[\s(«"-])([lLdDcCjJnNsStTmM]|[qQ]u)\s+([aàâäeéèêëiîïoôöuùûüœy][a-zà-ÿœæ'-]*)/g,
     "$1$2'$3"
   );
+  // Élisions devant un sigle en majuscules commençant par une voyelle (ex: "L IDH" -> "L'IDH", "l ONU" -> "l'ONU", "d ATP" -> "d'ATP")
+  out = out.replace(
+    /(^|[\s(«"-])([lLdD]|[qQ]u)\s+([AEIOUY][A-Z0-9]{1,7}\b)/g,
+    "$1$2'$3"
+  );
   // Élisions devant un "h" muet courant
   out = out.replace(
     /(^|[\s(«"-])([lLdDcCjJnNsStTmM]|[qQ]u)\s+(h(?:eures?|ommes?|istoires?|abitants?|abitudes?|umains?|umaines?|ôpit(?:al|aux)|ôtels?|ivers?|erbes?|uiles?|orizons?|orloges?|armonies?|élicoptères?|ydrogènes?|éliums?|ypothèses?|éritages?|ier)\b)/gi,

@@ -19,23 +19,29 @@ import {
   countUnreadAlerts,
   createProfile,
   deleteNode,
+  deleteParentAlert,
   deleteProfile,
   getBossEligibleNodes,
   getContextSubgraph,
   getNextNodeToReview,
   getNodeById,
+  getParentAnalytics,
   getProfileById,
   getRecentChatHistory,
   getUserMemory,
   getWeakNodes,
   ingestCourse,
+  listChallengeHistory,
   listEdges,
   listNodes,
   listParentAlerts,
   listProfiles,
   reassignNodesProfile,
+  recordActivityEvent,
+  recordChallengeResult,
   recordParentAlert,
   resetUserMemory,
+  resolveAllParentAlerts,
   updateParentAlertStatus,
   updateUserMemory,
   upsertEdge,
@@ -158,13 +164,18 @@ export function createTuteurServer(options = {}) {
     },
     raid: {
       active: false,
+      phase: 'idle', // 'idle' | 'choose_topic' | 'playing'
       durationSeconds: RAID_DURATION_SECONDS,
       startedAt: null,
       userScore: 0,
       bossScore: 0,
       round: 0,
-      maxRounds: 5,
+      targetScore: 5,
       winner: null,
+      topic: '',
+      customTopic: '',
+      topicNodeIds: [],
+      choices: [],
       visitedNodeIds: []
     },
     isProcessingTurn: false,
@@ -302,19 +313,33 @@ export function createTuteurServer(options = {}) {
 
   function getLiveRaid() {
     const baseScore = {
+      phase: sharedState.raid.phase || (sharedState.raid.active ? 'playing' : 'idle'),
       userScore: Number(sharedState.raid.userScore || 0),
       bossScore: Number(sharedState.raid.bossScore || 0),
       round: Number(sharedState.raid.round || 0),
-      maxRounds: Number(sharedState.raid.maxRounds || 5),
-      winner: sharedState.raid.winner || null
+      targetScore: Number(sharedState.raid.targetScore || 5),
+      winner: sharedState.raid.winner || null,
+      topic: sharedState.raid.topic || sharedState.raid.customTopic || '',
+      customTopic: sharedState.raid.customTopic || '',
+      choices: Array.isArray(sharedState.raid.choices) ? sharedState.raid.choices : []
     };
-    if (!sharedState.raid.active || !sharedState.raid.startedAt) {
+    if (!sharedState.raid.active) {
       return { active: false, durationSeconds: RAID_DURATION_SECONDS, remainingSeconds: 0, ...baseScore };
+    }
+    if (sharedState.raid.phase === 'choose_topic' || !sharedState.raid.startedAt) {
+      return {
+        active: true,
+        durationSeconds: sharedState.raid.durationSeconds,
+        remainingSeconds: sharedState.raid.durationSeconds,
+        startedAt: null,
+        ...baseScore
+      };
     }
     const elapsedSec = (Date.now() - sharedState.raid.startedAt) / 1000;
     const remainingSeconds = Math.max(0, Math.round(sharedState.raid.durationSeconds - elapsedSec));
     if (remainingSeconds <= 0) {
       sharedState.raid.active = false;
+      sharedState.raid.phase = 'idle';
       sharedState.raid.startedAt = null;
       const w =
         baseScore.userScore > baseScore.bossScore
@@ -328,6 +353,7 @@ export function createTuteurServer(options = {}) {
         durationSeconds: RAID_DURATION_SECONDS,
         remainingSeconds: 0,
         ...baseScore,
+        phase: 'idle',
         winner: w
       };
     }
@@ -340,15 +366,122 @@ export function createTuteurServer(options = {}) {
     };
   }
 
+  function buildRaidTopicChoices(profileId) {
+    const allNodes = listNodes(db, profileId);
+    const byCourse = new Map();
+    for (const n of allNodes) {
+      const course = (n.course_title || (n.type === 'cours' ? n.titre : '') || 'Mes fiches de cours').trim();
+      if (!byCourse.has(course)) byCourse.set(course, []);
+      byCourse.get(course).push(n);
+    }
+    const courseEntries = Array.from(byCourse.entries()).map(([title, nodes]) => ({
+      id: `course:${title}`,
+      label: title,
+      kind: 'course',
+      nodeIds: nodes.map((n) => n.id),
+      weakCount: nodes.filter((n) => n.score_maitrise <= 1).length
+    }));
+    courseEntries.sort((a, b) => b.weakCount - a.weakCount || b.nodeIds.length - a.nodeIds.length);
+
+    if (courseEntries.length >= 2) {
+      return [courseEntries[0], courseEntries[1]];
+    }
+    if (courseEntries.length === 1) {
+      const single = courseEntries[0];
+      const fallbackSubject = /g[ée]o|histoire/i.test(single.label)
+        ? 'Mathématiques & Logique'
+        : 'Culture générale & Sciences';
+      return [
+        single,
+        { id: `custom:${fallbackSubject}`, label: fallbackSubject, kind: 'custom', nodeIds: [] }
+      ];
+    }
+    return [
+      { id: 'custom:Mathématiques & Calcul', label: 'Mathématiques & Calcul', kind: 'custom', nodeIds: [] },
+      { id: 'custom:Culture générale & Sciences', label: 'Culture générale & Sciences', kind: 'custom', nodeIds: [] }
+    ];
+  }
+
+  function resolveRaidTopicChoice(userText, choices = [], profileId = 'default') {
+    const clean = String(userText || '').trim();
+    const norm = clean.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+    if (/^(1|un|num[ée]ro\s*1|choix\s*1|le premier|la premi[èe]re|mes fiches|mes cours)\b/i.test(norm) && choices[0]) {
+      return choices[0];
+    }
+    if (/^(2|deux|num[ée]ro\s*2|choix\s*2|le deuxi[èe]me|la deuxi[èe]me|le second)\b/i.test(norm) && choices[1]) {
+      return choices[1];
+    }
+
+    for (const c of choices) {
+      const cNorm = c.label.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+      const words = cNorm.split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
+      if (words.some((w) => norm.includes(w)) || norm.includes(cNorm)) {
+        return c;
+      }
+    }
+
+    const allNodes = listNodes(db, profileId);
+    const matchingNodes = allNodes.filter((n) => {
+      const blob = `${n.course_title || ''} ${n.titre || ''}`
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase();
+      return norm
+        .split(/[^a-z0-9]+/)
+        .filter((w) => w.length >= 3)
+        .some((w) => blob.includes(w));
+    });
+    if (matchingNodes.length > 0) {
+      const label = matchingNodes[0].course_title || matchingNodes[0].titre;
+      return { id: `course:${label}`, label, kind: 'course', nodeIds: matchingNodes.map((n) => n.id) };
+    }
+
+    const cleanedTopic = clean
+      .replace(/^(je veux|je choisis|on fait|fais[- ]moi|plut[ôo]t|sur|en|la|le|les|du|de la|des)\s+/gi, '')
+      .trim()
+      .slice(0, 80);
+    return {
+      id: `custom:${cleanedTopic || 'Culture générale'}`,
+      label: cleanedTopic || 'Culture générale',
+      kind: 'custom',
+      nodeIds: []
+    };
+  }
+
   function pickNextRaidNode(profileId, currentNodeId = null) {
-    const weakNodes = getWeakNodes(db, profileId);
-    const pool = weakNodes.length > 0 ? weakNodes : listNodes(db, profileId).filter((n) => n.score_maitrise < 3);
+    if (sharedState.raid.customTopic) return null;
+    const allowedIds = Array.isArray(sharedState.raid.topicNodeIds) && sharedState.raid.topicNodeIds.length > 0
+      ? new Set(sharedState.raid.topicNodeIds)
+      : null;
+    const allProfileNodes = listNodes(db, profileId);
+    const scoped = allowedIds ? allProfileNodes.filter((n) => allowedIds.has(n.id)) : allProfileNodes;
+    const weakPool = scoped.filter((n) => n.score_maitrise <= 1);
+    const pool = weakPool.length > 0 ? weakPool : scoped;
     if (pool.length === 0) return null;
     const visited = new Set(sharedState.raid.visitedNodeIds || []);
     const fresh = pool.find((n) => !visited.has(n.id) && n.id !== currentNodeId);
     if (fresh) return fresh;
     const other = pool.find((n) => n.id !== currentNodeId);
     return other || pool[0];
+  }
+
+  function persistChallengeRecord({ challengeType, topic, userScore, bossScore, targetScore, winner, startedAt }) {
+    const pid = sharedState.profileId || 'default';
+    const prof = getProfileById(db, pid);
+    const speakerName = prof?.memory?.nom || prof?.name || 'Enfant';
+    const durationSec = startedAt ? Math.max(1, Math.round((Date.now() - startedAt) / 1000)) : 0;
+    recordChallengeResult(db, {
+      profileId: pid,
+      speakerName,
+      challengeType,
+      topic: topic || 'Révision',
+      userScore,
+      bossScore,
+      targetScore,
+      winner,
+      durationSec
+    });
   }
 
   const server = http.createServer(app);
@@ -686,6 +819,11 @@ export function createTuteurServer(options = {}) {
             const startingFresh = !sharedState.pomodoro.active;
             if (startingFresh) {
               const plan = computeFocusPlan(getUserMemory(db, sharedState.profileId));
+              recordActivityEvent(db, {
+                profileId: sharedState.profileId,
+                eventType: 'focus_start',
+                meta: { workMinutes: plan.workMinutes, totalCycles: plan.totalCycles }
+              });
               sharedState.pomodoro = {
                 active: true,
                 running: true,
@@ -725,6 +863,11 @@ export function createTuteurServer(options = {}) {
             if (sharedState.pomodoro.phase === 'work') {
               if (sharedState.pomodoro.cycle >= sharedState.pomodoro.totalCycles) {
                 // Fin complète de la session Focus -> félicitations + passage automatique en mode LIBRE !
+                recordActivityEvent(db, {
+                  profileId: sharedState.profileId,
+                  eventType: 'focus_complete',
+                  meta: { cycles: sharedState.pomodoro.totalCycles }
+                });
                 const plan = computeFocusPlan(getUserMemory(db, sharedState.profileId));
                 sharedState.pomodoro = {
                   active: false,
@@ -885,6 +1028,13 @@ export function createTuteurServer(options = {}) {
 
         case 'breathing': {
           const active = msg.action === 'start' || Boolean(msg.active);
+          if (active) {
+            recordActivityEvent(db, {
+              profileId: sharedState.profileId,
+              eventType: 'pause_breathing',
+              meta: { source: clientId }
+            });
+          }
           if (active && sharedState.pomodoro.running) {
             // PAUSE met proprement Focus en pause (pas de superposition d'anneaux)
             const live = getLivePomodoro();
@@ -1031,6 +1181,17 @@ export function createTuteurServer(options = {}) {
           const nextBossPts = Number(sharedState.boss.bossScore || 0) + 1;
           const req = Number(sharedState.boss.required || 3);
           const bossWon = nextBossPts >= req;
+          if (bossWon) {
+            persistChallengeRecord({
+              challengeType: 'boss_final',
+              topic: sharedState.boss.nodeTitle || getNodeById(db, failedNodeId)?.titre || 'Boss Final',
+              userScore: prevUser,
+              bossScore: nextBossPts,
+              targetScore: req,
+              winner: 'boss',
+              startedAt: sharedState.boss.questionStartedAt
+            });
+          }
           sharedState.bossOfferPendingNodeId = failedNodeId;
           sharedState.boss = {
             active: false,
@@ -1065,16 +1226,29 @@ export function createTuteurServer(options = {}) {
           break;
         }
 
-        // --- MODE ROUGE #4 : RAID POINTS FAIBLES (5 min commando — Duel Élève vs Boss) ---
+        // --- MODE ROUGE #4 : MODE DÉFI — MATCH EN 5 POINTS AVEC CHOIX DE MATIÈRE ---
         case 'raid_timeout': {
-          if (!sharedState.raid.active) break;
+          if (!sharedState.raid.active || sharedState.raid.phase !== 'playing') break;
           const u = Number(sharedState.raid.userScore || 0);
           const b = Number(sharedState.raid.bossScore || 0);
           const winner = u > b ? 'user' : b > u ? 'boss' : 'draw';
+          const startedAt = sharedState.raid.startedAt;
+          const topic = sharedState.raid.topic || sharedState.raid.customTopic || 'Mode Défi';
+          const targetScore = Number(sharedState.raid.targetScore || 5);
           sharedState.raid.active = false;
+          sharedState.raid.phase = 'idle';
           sharedState.raid.startedAt = null;
           sharedState.raid.winner = winner;
           sharedState.raidOfferPending = true;
+          persistChallengeRecord({
+            challengeType: 'raid_duel',
+            topic,
+            userScore: u,
+            bossScore: b,
+            targetScore,
+            winner,
+            startedAt
+          });
           const finalEmotion = winner === 'user' ? 'happy' : winner === 'draw' ? 'surprised' : 'serious';
           sharedState.emotion = finalEmotion;
           const endLive = getLiveRaid();
@@ -1094,6 +1268,7 @@ export function createTuteurServer(options = {}) {
             strictReason: 'raid_weak',
             raid: endLive,
             nodeId: sharedState.nodeId,
+            nodeTitle: topic,
             latencyMs: 0
           });
           break;
@@ -1104,13 +1279,18 @@ export function createTuteurServer(options = {}) {
           if (action === 'stop') {
             sharedState.raid = {
               active: false,
+              phase: 'idle',
               durationSeconds: RAID_DURATION_SECONDS,
               startedAt: null,
               userScore: 0,
               bossScore: 0,
               round: 0,
-              maxRounds: 5,
+              targetScore: 5,
               winner: null,
+              topic: '',
+              customTopic: '',
+              topicNodeIds: [],
+              choices: [],
               visitedNodeIds: []
             };
             sharedState.raidOfferPending = false;
@@ -1119,38 +1299,31 @@ export function createTuteurServer(options = {}) {
             break;
           }
 
-          const weakNodes = getWeakNodes(db, sharedState.profileId);
-          if (weakNodes.length === 0) {
-            ws.send(
-              JSON.stringify({
-                type: 'error',
-                code: 'NO_WEAK_NODES',
-                message:
-                  'Aucun nœud bloquant (score_maitrise = 1) pour lancer le Raid Points Faibles.'
-              })
-            );
-            break;
-          }
+          const choices = buildRaidTopicChoices(sharedState.profileId);
+          const mem = getUserMemory(db, sharedState.profileId);
+          const childName = mem?.nom && mem.nom !== 'Étudiant' ? ` ${mem.nom}` : '';
 
-          const firstWeak = weakNodes[0];
-          const maxRounds = Math.min(5, Math.max(3, weakNodes.length));
           sharedState.boss.active = false;
           sharedState.bossOfferPendingNodeId = null;
           sharedState.raidOfferPending = false;
           sharedState.mode = 'quiz';
           syncFreeChatSessionForMode('quiz');
-          sharedState.nodeId = firstWeak.id;
           sharedState.emotion = 'serious';
           sharedState.raid = {
             active: true,
+            phase: 'choose_topic',
             durationSeconds: RAID_DURATION_SECONDS,
-            startedAt: Date.now(),
+            startedAt: null,
             userScore: 0,
             bossScore: 0,
             round: 0,
-            maxRounds,
+            targetScore: 5,
             winner: null,
-            visitedNodeIds: [firstWeak.id]
+            topic: '',
+            customTopic: '',
+            topicNodeIds: [],
+            choices,
+            visitedNodeIds: []
           };
 
           const live = getLiveRaid();
@@ -1158,64 +1331,31 @@ export function createTuteurServer(options = {}) {
             type: 'state_sync',
             mode: 'quiz',
             emotion: 'serious',
-            nodeId: firstWeak.id
+            nodeId: sharedState.nodeId
           });
           broadcast({
             type: 'raid_state',
             raid: live,
             emotion: 'serious',
-            nodeId: firstWeak.id,
-            weakCount: weakNodes.length
+            nodeId: sharedState.nodeId
           });
 
-          // Lance immédiatement une VRAIE 1re question de défi sur la 1re fiche faible (historique isolé du libre)
-          const raidIntro = `Mode Défi en ${maxRounds} manches activé : 1 point par bonne réponse, 1 point pour le Boss si tu te trompes !`;
-          try {
-            await handleTutorTurn({
-              db,
-              provider,
-              message: `L'élève lance un Mode Défi en ${maxRounds} manches sur la fiche "${firstWeak.titre}". Ne répète pas les règles (déjà annoncées) : appelle l'élève par son VRAI prénom (jamais un nom de personnage fictif) et pose directement ta première question courte, claire et constructive sur cette fiche avec une petite vanne sympa.`,
-              mode: 'quiz',
-              nodeId: firstWeak.id,
-              profileId: sharedState.profileId,
-              history: [],
-              maxRequests,
-              strict: true,
-              pomodoro: getLivePomodoro(),
-              boss: null,
-              raid: null,
-              onReply(reply) {
-                const combinedText = `${raidIntro} ${reply.text}`;
-                pushHistory('assistant', combinedText);
-                broadcast({
-                  type: 'tutor_reply',
-                  text: combinedText,
-                  emotion: 'serious',
-                  mode: 'quiz',
-                  strict: true,
-                  strictReason: 'raid_weak',
-                  raid: live,
-                  nodeId: firstWeak.id,
-                  nodeTitle: firstWeak.titre,
-                  latencyMs: reply.latencyMs,
-                  provider: reply.provider
-                });
-              }
-            });
-          } catch {
-            broadcast({
-              type: 'tutor_reply',
-              text: `${raidIntro} On démarre sur "${firstWeak.titre}" : explique-moi concrètement l'essentiel de cette notion !`,
-              emotion: 'serious',
-              mode: 'quiz',
-              strict: true,
-              strictReason: 'raid_weak',
-              raid: live,
-              nodeId: firstWeak.id,
-              nodeTitle: firstWeak.titre,
-              latencyMs: 0
-            });
-          }
+          const askTopicText =
+            `Mode Défi en 5 points activé${childName} ! Le premier à 5 points gagne le match ! ` +
+            `Choisis ta matière : 1) « ${choices[0].label} », ou 2) « ${choices[1].label} » — tu peux aussi me donner n'importe quelle autre matière !`;
+          pushHistory('assistant', askTopicText);
+          broadcast({
+            type: 'tutor_reply',
+            text: askTopicText,
+            emotion: 'serious',
+            mode: 'quiz',
+            strict: true,
+            strictReason: 'raid_weak',
+            raid: live,
+            nodeId: sharedState.nodeId,
+            nodeTitle: 'Choix de matière',
+            latencyMs: 0
+          });
           break;
         }
 
@@ -1238,13 +1378,18 @@ export function createTuteurServer(options = {}) {
             };
             sharedState.raid = {
               active: false,
+              phase: 'idle',
               durationSeconds: RAID_DURATION_SECONDS,
               startedAt: null,
               userScore: 0,
               bossScore: 0,
               round: 0,
-              maxRounds: 5,
+              targetScore: 5,
               winner: null,
+              topic: '',
+              customTopic: '',
+              topicNodeIds: [],
+              choices: [],
               visitedNodeIds: []
             };
             sharedState.bossOfferPendingNodeId = null;
@@ -1308,6 +1453,11 @@ export function createTuteurServer(options = {}) {
               severity: 'low',
               excerpt: `Session Focus arrêtée avant la fin (bloc ${pending.cycle}/${pending.totalCycles}, ~${minsLeft} min restantes). Raison : « ${text} »`,
               assistantReply: replyText
+            });
+            recordActivityEvent(db, {
+              profileId: activePid,
+              eventType: 'focus_abandoned',
+              meta: { cycle: pending.cycle, minsLeft }
             });
 
             appendChatHistory(db, {
@@ -1435,7 +1585,84 @@ export function createTuteurServer(options = {}) {
           }
           syncFreeChatSessionForMode(activeMode);
 
-          // Relance vocale d'un Mode Défi (Raid) quand l'élève dit "recommence" / "revanche" après un défi terminé
+          // Phase de choix de matière avant de démarrer le Match en 5 points (0 point compté !)
+          if (sharedState.raid.active && sharedState.raid.phase === 'choose_topic') {
+            const chosen = resolveRaidTopicChoice(text, sharedState.raid.choices, sharedState.profileId);
+            const isCourseChoice = chosen.kind === 'course' && chosen.nodeIds.length > 0;
+            const firstNode = isCourseChoice
+              ? listNodes(db, sharedState.profileId)
+                  .filter((n) => chosen.nodeIds.includes(n.id))
+                  .sort((a, b) => a.score_maitrise - b.score_maitrise)[0] || null
+              : null;
+
+            sharedState.raid.phase = 'playing';
+            sharedState.raid.startedAt = Date.now();
+            sharedState.raid.topic = chosen.label;
+            sharedState.raid.customTopic = isCourseChoice ? '' : chosen.label;
+            sharedState.raid.topicNodeIds = isCourseChoice ? chosen.nodeIds : [];
+            sharedState.raid.visitedNodeIds = firstNode ? [firstNode.id] : [];
+            if (firstNode) sharedState.nodeId = firstNode.id;
+
+            const live = getLiveRaid();
+            broadcast({ type: 'user_echo', text, mode: 'quiz', strict: true, nodeId: sharedState.nodeId, source: clientId });
+            broadcast({ type: 'raid_state', raid: live, emotion: 'serious', nodeId: sharedState.nodeId });
+
+            const matchIntro = `C'est parti pour un match en 5 points sur « ${chosen.label} » !`;
+            try {
+              await handleTutorTurn({
+                db,
+                provider,
+                message: isCourseChoice
+                  ? `L'élève vient de choisir la matière « ${chosen.label} » (fiche active : "${firstNode.titre}"). Ne répète pas les règles : appelle-le par son vrai prénom et pose directement ta première question courte, claire et constructive (avec « ? ») sur cette fiche !`
+                  : `L'élève vient de choisir la matière libre « ${chosen.label} » pour un match en 5 points contre le Boss. Appelle-le par son vrai prénom et pose directement ta première question courte, claire et constructive (adaptée à son âge, avec « ? ») sur « ${chosen.label} » !`,
+                mode: 'quiz',
+                nodeId: firstNode ? firstNode.id : null,
+                profileId: sharedState.profileId,
+                history: [],
+                maxRequests,
+                strict: true,
+                pomodoro: getLivePomodoro(),
+                boss: null,
+                raid: null,
+                onReply(reply) {
+                  const combinedText = `${matchIntro} ${reply.text}`;
+                  pushHistory('user', text);
+                  pushHistory('assistant', combinedText);
+                  broadcast({
+                    type: 'tutor_reply',
+                    text: combinedText,
+                    emotion: 'serious',
+                    mode: 'quiz',
+                    strict: true,
+                    strictReason: 'raid_weak',
+                    raid: live,
+                    nodeId: firstNode ? firstNode.id : null,
+                    nodeTitle: chosen.label,
+                    latencyMs: reply.latencyMs,
+                    provider: reply.provider
+                  });
+                }
+              });
+            } catch {
+              broadcast({
+                type: 'tutor_reply',
+                text: `${matchIntro} Question 1 : qu'est-ce que tu sais déjà d'essentiel sur « ${chosen.label} » ?`,
+                emotion: 'serious',
+                mode: 'quiz',
+                strict: true,
+                strictReason: 'raid_weak',
+                raid: live,
+                nodeId: firstNode ? firstNode.id : null,
+                nodeTitle: chosen.label,
+                latencyMs: 0
+              });
+            } finally {
+              sharedState.isProcessingTurn = false;
+            }
+            break;
+          }
+
+          // Relance vocale d'un Mode Défi (Match 5 points) quand l'élève dit "recommence" / "revanche"
           if (
             !sharedState.raid.active &&
             !sharedState.boss.active &&
@@ -1443,80 +1670,48 @@ export function createTuteurServer(options = {}) {
             AFFIRMATIVE_RE.test(text)
           ) {
             sharedState.raidOfferPending = false;
-            const weakNodes = getWeakNodes(db, sharedState.profileId);
-            const firstWeak = weakNodes[0] || listNodes(db, sharedState.profileId).find((n) => n.score_maitrise < 3);
-            if (firstWeak) {
-              const maxRounds = Math.min(5, Math.max(3, weakNodes.length || 3));
-              sharedState.mode = 'quiz';
-              syncFreeChatSessionForMode('quiz');
-              sharedState.nodeId = firstWeak.id;
-              sharedState.emotion = 'serious';
-              sharedState.raid = {
-                active: true,
-                durationSeconds: RAID_DURATION_SECONDS,
-                startedAt: Date.now(),
-                userScore: 0,
-                bossScore: 0,
-                round: 0,
-                maxRounds,
-                winner: null,
-                visitedNodeIds: [firstWeak.id]
-              };
-              const live = getLiveRaid();
-              broadcast({ type: 'user_echo', text, mode: 'quiz', strict: true, nodeId: firstWeak.id, source: clientId });
-              broadcast({ type: 'raid_state', raid: live, emotion: 'serious', nodeId: firstWeak.id });
-              const intro = `Revanche acceptée ! Score remis à 0 partout (${maxRounds} manches).`;
-              try {
-                await handleTutorTurn({
-                  db,
-                  provider,
-                  message: `L'élève lance sa revanche en Mode Défi sur la fiche "${firstWeak.titre}". Appelle-le par son vrai prénom et pose directement ta première question courte et constructive sur cette fiche avec une petite vanne !`,
-                  mode: 'quiz',
-                  nodeId: firstWeak.id,
-                  profileId: sharedState.profileId,
-                  history: [],
-                  maxRequests,
-                  strict: true,
-                  pomodoro: getLivePomodoro(),
-                  boss: null,
-                  raid: null,
-                  onReply(reply) {
-                    const combinedText = `${intro} ${reply.text}`;
-                    pushHistory('user', text);
-                    pushHistory('assistant', combinedText);
-                    broadcast({
-                      type: 'tutor_reply',
-                      text: combinedText,
-                      emotion: 'serious',
-                      mode: 'quiz',
-                      strict: true,
-                      strictReason: 'raid_weak',
-                      raid: live,
-                      nodeId: firstWeak.id,
-                      nodeTitle: firstWeak.titre,
-                      latencyMs: reply.latencyMs,
-                      provider: reply.provider
-                    });
-                  }
-                });
-              } catch {
-                broadcast({
-                  type: 'tutor_reply',
-                  text: `${intro} On démarre sur "${firstWeak.titre}" : dis-moi l'essentiel de cette notion !`,
-                  emotion: 'serious',
-                  mode: 'quiz',
-                  strict: true,
-                  strictReason: 'raid_weak',
-                  raid: live,
-                  nodeId: firstWeak.id,
-                  nodeTitle: firstWeak.titre,
-                  latencyMs: 0
-                });
-              } finally {
-                sharedState.isProcessingTurn = false;
-              }
-              break;
-            }
+            const choices = buildRaidTopicChoices(sharedState.profileId);
+            const mem = getUserMemory(db, sharedState.profileId);
+            const childName = mem?.nom && mem.nom !== 'Étudiant' ? ` ${mem.nom}` : '';
+            sharedState.mode = 'quiz';
+            syncFreeChatSessionForMode('quiz');
+            sharedState.emotion = 'serious';
+            sharedState.raid = {
+              active: true,
+              phase: 'choose_topic',
+              durationSeconds: RAID_DURATION_SECONDS,
+              startedAt: null,
+              userScore: 0,
+              bossScore: 0,
+              round: 0,
+              targetScore: 5,
+              winner: null,
+              topic: '',
+              customTopic: '',
+              topicNodeIds: [],
+              choices,
+              visitedNodeIds: []
+            };
+            const live = getLiveRaid();
+            const askRevanche =
+              `Revanche acceptée${childName} ! Match en 5 points, score remis à 0 partout ! ` +
+              `Tu veux jouer sur : 1) « ${choices[0].label} », ou 2) « ${choices[1].label} » (ou une autre matière de ton choix) ?`;
+            broadcast({ type: 'user_echo', text, mode: 'quiz', strict: true, nodeId: sharedState.nodeId, source: clientId });
+            broadcast({ type: 'raid_state', raid: live, emotion: 'serious', nodeId: sharedState.nodeId });
+            broadcast({
+              type: 'tutor_reply',
+              text: askRevanche,
+              emotion: 'serious',
+              mode: 'quiz',
+              strict: true,
+              strictReason: 'raid_weak',
+              raid: live,
+              nodeId: sharedState.nodeId,
+              nodeTitle: 'Choix de matière',
+              latencyMs: 0
+            });
+            sharedState.isProcessingTurn = false;
+            break;
           }
           sharedState.raidOfferPending = false;
 
@@ -1647,17 +1842,21 @@ export function createTuteurServer(options = {}) {
           const livePomoNow = getLivePomodoro();
           const liveRaidNow = getLiveRaid();
 
-          // En Raid Points Faibles, on cible uniquement les nœuds score_maitrise = 1 du profil enfant actif
-          if (liveRaidNow.active) {
-            const currentNode = activeNodeId ? getNodeById(db, activeNodeId) : null;
-            if (!currentNode || currentNode.score_maitrise !== 1 || currentNode.profile_id !== sharedState.profileId) {
-              const nextWeak = getWeakNodes(db, sharedState.profileId)[0];
-              if (nextWeak) {
-                activeNodeId = nextWeak.id;
-              } else {
-                sharedState.raid.active = false;
-                sharedState.raid.startedAt = null;
-                broadcast({ type: 'raid_state', raid: getLiveRaid(), emotion: 'happy' });
+          // En Mode Défi (Raid), on reste dans la matière choisie (ou matière libre customTopic)
+          if (liveRaidNow.active && liveRaidNow.phase === 'playing') {
+            if (liveRaidNow.customTopic) {
+              activeNodeId = null;
+            } else {
+              const currentNode = activeNodeId ? getNodeById(db, activeNodeId) : null;
+              const allowedSet =
+                sharedState.raid.topicNodeIds?.length > 0 ? new Set(sharedState.raid.topicNodeIds) : null;
+              if (
+                !currentNode ||
+                currentNode.profile_id !== sharedState.profileId ||
+                (allowedSet && !allowedSet.has(currentNode.id))
+              ) {
+                const nextNode = pickNextRaidNode(sharedState.profileId, activeNodeId);
+                if (nextNode) activeNodeId = nextNode.id;
               }
             }
           }
@@ -1745,13 +1944,25 @@ export function createTuteurServer(options = {}) {
                 pushHistory('assistant', reply.text, reply.profileId || activePid);
 
                 if (reply.boss) {
+                  const prevStartedAt = sharedState.boss.questionStartedAt;
                   sharedState.boss = {
                     ...sharedState.boss,
                     ...reply.boss,
                     questionStartedAt: reply.boss.active ? Date.now() : null
                   };
-                  if (!reply.boss.active && reply.boss.winner === 'boss') {
-                    sharedState.bossOfferPendingNodeId = reply.boss.nodeId || sharedState.nodeId;
+                  if (!reply.boss.active && reply.boss.winner) {
+                    persistChallengeRecord({
+                      challengeType: 'boss_final',
+                      topic: reply.nodeTitle || sharedState.boss.nodeTitle || 'Boss Final',
+                      userScore: Number(reply.boss.userScore ?? reply.boss.streak ?? 0),
+                      bossScore: Number(reply.boss.bossScore ?? 0),
+                      targetScore: Number(reply.boss.required ?? 3),
+                      winner: reply.boss.winner,
+                      startedAt: prevStartedAt
+                    });
+                    if (reply.boss.winner === 'boss') {
+                      sharedState.bossOfferPendingNodeId = reply.boss.nodeId || sharedState.nodeId;
+                    }
                   }
                   broadcast({
                     type: 'boss_state',
@@ -1770,20 +1981,31 @@ export function createTuteurServer(options = {}) {
 
                 let liveRaidPayload = null;
                 if (reply.raid) {
+                  const raidStartedAt = sharedState.raid.startedAt;
+                  const raidTopic = sharedState.raid.topic || sharedState.raid.customTopic || reply.nodeTitle || 'Mode Défi';
                   sharedState.raid = {
                     ...sharedState.raid,
                     active: Boolean(reply.raid.active),
+                    phase: reply.raid.active ? 'playing' : 'idle',
                     userScore: Number(reply.raid.userScore ?? sharedState.raid.userScore ?? 0),
                     bossScore: Number(reply.raid.bossScore ?? sharedState.raid.bossScore ?? 0),
                     round: Number(reply.raid.round ?? sharedState.raid.round ?? 0),
-                    maxRounds: Number(reply.raid.maxRounds ?? sharedState.raid.maxRounds ?? 5),
+                    targetScore: Number(reply.raid.targetScore ?? sharedState.raid.targetScore ?? 5),
                     winner: reply.raid.winner || null,
                     startedAt: reply.raid.active ? sharedState.raid.startedAt : null
                   };
                   if (!reply.raid.active) {
                     sharedState.raidOfferPending = true;
-                  } else if (reply.raid.pointFor) {
-                    // Fait tourner la fiche vers une notion fraîche pour la manche suivante (évite de boucler sur la même notion)
+                    persistChallengeRecord({
+                      challengeType: 'raid_duel',
+                      topic: raidTopic,
+                      userScore: sharedState.raid.userScore,
+                      bossScore: sharedState.raid.bossScore,
+                      targetScore: sharedState.raid.targetScore,
+                      winner: sharedState.raid.winner || 'draw',
+                      startedAt: raidStartedAt
+                    });
+                  } else if (reply.raid.pointFor && !sharedState.raid.customTopic) {
                     const nextNode = pickNextRaidNode(sharedState.profileId, reply.nodeId || sharedState.nodeId);
                     if (nextNode && nextNode.id !== sharedState.nodeId) {
                       sharedState.nodeId = nextNode.id;
@@ -2138,7 +2360,7 @@ export function createTuteurServer(options = {}) {
     }
   });
 
-  // --- API Dashboard Parents (Vue globale + Alertes de sécurité enfant) ---
+  // --- API Dashboard Parents (Vue globale, Analytics/Défis + Alertes de sécurité enfant) ---
   app.get('/api/parent/overview', (req, res) => {
     const filterPid = String(req.query.profileId || 'all');
     const activePid = filterPid === 'all' ? sharedState.profileId : filterPid;
@@ -2152,6 +2374,7 @@ export function createTuteurServer(options = {}) {
       history: getRecentChatHistory(db, 50, filterPid),
       alerts: listParentAlerts(db, { profileId: filterPid, limit: 80 }),
       unreadAlerts: countUnreadAlerts(db),
+      analytics: getParentAnalytics(db, filterPid),
       usage: getDailyUsage(db, maxRequests),
       provider: provider.name
     });
@@ -2173,6 +2396,20 @@ export function createTuteurServer(options = {}) {
       return res.status(404).json({ error: 'ALERT_NOT_FOUND', message: 'Alerte introuvable ou statut invalide.' });
     }
     res.json({ alert: updated, unreadAlerts: countUnreadAlerts(db) });
+  });
+
+  app.delete('/api/parent/alerts/:id', (req, res) => {
+    const deleted = deleteParentAlert(db, req.params.id);
+    if (!deleted) {
+      return res.status(404).json({ error: 'ALERT_NOT_FOUND', message: 'Alerte introuvable.' });
+    }
+    res.json({ deleted: true, unreadAlerts: countUnreadAlerts(db) });
+  });
+
+  app.post('/api/parent/alerts/resolve-all', (req, res) => {
+    const profileId = String(req.body?.profileId || req.query.profileId || 'all');
+    const resolvedCount = resolveAllParentAlerts(db, profileId);
+    res.json({ resolvedCount, unreadAlerts: countUnreadAlerts(db) });
   });
 
   app.get('/api/graph', (req, res) => {

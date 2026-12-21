@@ -650,6 +650,125 @@
       margin-bottom: 5px;
     }
 
+    /* ==================== ANALYTICS, KPIs & CHALLENGES ==================== */
+    .analytics-grid {
+      display: grid;
+      grid-template-columns: 1.05fr 1fr;
+      gap: 16px;
+      margin-bottom: 16px;
+    }
+
+    .insight-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 4px;
+    }
+
+    .insight-pill {
+      padding: 11px 14px;
+      border-radius: 14px;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      font-size: 0.85rem;
+      line-height: 1.48;
+      color: var(--ink);
+    }
+
+    .usage-bars {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      margin-top: 6px;
+    }
+
+    .usage-row-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.83rem;
+      font-weight: 600;
+      margin-bottom: 5px;
+    }
+
+    .usage-track {
+      width: 100%;
+      height: 9px;
+      border-radius: 999px;
+      background: var(--surface-soft);
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+
+    .usage-fill {
+      height: 100%;
+      border-radius: 999px;
+      transition: width 0.35s ease;
+    }
+
+    .usage-fill.libre { background: var(--blue); }
+    .usage-fill.travail { background: var(--purple); }
+    .usage-fill.defis { background: var(--danger); }
+    .usage-fill.focus { background: var(--success); }
+
+    .mini-stats-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+      margin-top: 14px;
+    }
+
+    .mini-stat {
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 11px 12px;
+      text-align: center;
+    }
+
+    .mini-stat strong {
+      display: block;
+      font-size: 1.25rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+    }
+
+    .mini-stat span {
+      font-size: 0.72rem;
+      color: var(--muted);
+      font-weight: 500;
+    }
+
+    .challenge-list {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .challenge-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 12px 14px;
+      border-radius: 15px;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+    }
+
+    .challenge-badge {
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 700;
+    }
+
+    .challenge-badge.win { background: var(--green-soft); color: var(--success); }
+    .challenge-badge.loss { background: var(--red-soft); color: var(--danger); }
+    .challenge-badge.draw { background: var(--amber-soft); color: var(--warn); }
+
     /* ==================== MOBILE BOTTOM TAB BAR ==================== */
     .mobile-nav {
       display: none;
@@ -660,9 +779,17 @@
         grid-template-columns: repeat(2, 1fr);
       }
 
+      .analytics-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .mini-stats-grid {
+        grid-template-columns: repeat(2, 1fr);
+      }
+
       .tabs {
         width: 100%;
-        grid-template-columns: repeat(4, 1fr);
+        grid-template-columns: repeat(5, 1fr);
       }
     }
 
@@ -708,13 +835,13 @@
         left: 0;
         right: 0;
         display: grid;
-        grid-template-columns: repeat(4, 1fr);
-        gap: 4px;
+        grid-template-columns: repeat(5, 1fr);
+        gap: 2px;
         background: rgba(255, 255, 255, 0.88);
         backdrop-filter: saturate(180%) blur(22px);
         -webkit-backdrop-filter: saturate(180%) blur(22px);
         border-top: 1px solid var(--border);
-        padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+        padding: 6px 6px calc(6px + env(safe-area-inset-bottom, 0px));
         z-index: 50;
       }
 
@@ -766,48 +893,113 @@
 
     <!-- Indicateurs clés -->
     <section class="kpi-grid">
-      <div class="kpi-card" id="kpiAlertsCard">
-        <div class="kpi-label">🚨 Alertes non lues</div>
-        <div class="kpi-value" id="kpiAlertsVal">0</div>
-        <div class="kpi-sub" id="kpiAlertsSub">Aucune alerte active</div>
+      <div class="kpi-card">
+        <div class="kpi-label">⚔️ Défis gagnés</div>
+        <div class="kpi-value" id="kpiChallengesVal">0 / 0</div>
+        <div class="kpi-sub" id="kpiChallengesSub">Aucun défi joué</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">🏆 Notions maîtrisées (3/3)</div>
+        <div class="kpi-label">🏆 Notions maîtrisées</div>
         <div class="kpi-value" id="kpiMasteredVal">0</div>
         <div class="kpi-sub" id="kpiNodesSub">Sur 0 notion</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">💬 Échanges enregistrés</div>
-        <div class="kpi-value" id="kpiHistoryVal">0</div>
-        <div class="kpi-sub" id="kpiProfileSub">Tous les enfants</div>
+        <div class="kpi-label">🫧 Pauses &amp; Focus</div>
+        <div class="kpi-value" id="kpiWellbeingVal">0</div>
+        <div class="kpi-sub" id="kpiWellbeingSub">0 Focus • 0 Pause</div>
       </div>
-      <div class="kpi-card">
-        <div class="kpi-label">⚡ Quota IA du jour</div>
-        <div class="kpi-value" id="kpiQuotaVal">0 / 150</div>
-        <div class="kpi-sub" id="kpiProviderSub">—</div>
+      <div class="kpi-card" id="kpiAlertsCard">
+        <div class="kpi-label">🚨 Alertes non lues</div>
+        <div class="kpi-value" id="kpiAlertsVal">0</div>
+        <div class="kpi-sub" id="kpiAlertsSub">Tout est calme</div>
       </div>
     </section>
 
     <!-- Onglets PC / Tablette -->
     <nav class="tabs" id="desktopTabs">
-      <button type="button" class="tab-btn active" data-tab="alerts">
+      <button type="button" class="tab-btn active" data-tab="analytics">📈 Activité &amp; Défis</button>
+      <button type="button" class="tab-btn" data-tab="alerts">
         🚨 Alertes <span id="tabAlertBadge" class="badge-count" style="display: none;">0</span>
       </button>
-      <button type="button" class="tab-btn" data-tab="progress">📊 Avancement</button>
+      <button type="button" class="tab-btn" data-tab="progress">📊 Cours</button>
       <button type="button" class="tab-btn" data-tab="history">💬 Discussions</button>
       <button type="button" class="tab-btn" data-tab="memory">🧠 Mémoire</button>
     </nav>
 
+    <!-- SECTION 0 : ACTIVITÉ, KPIs D'USAGE & HISTORIQUE DES DÉFIS -->
+    <section id="panel-analytics" class="section-panel active">
+      <div class="analytics-grid">
+        <div class="card">
+          <h2>
+            <span>📊 Taux d'usage par mode</span>
+            <small id="usageTotalLabel" style="color: var(--muted); font-weight: 500; font-size: 0.8rem;"></small>
+          </h2>
+          <div id="usageBarsBox" class="usage-bars"></div>
+          <div class="mini-stats-grid">
+            <div class="mini-stat">
+              <strong id="statFocusCount">0</strong>
+              <span>⏱️ Focus lancés</span>
+            </div>
+            <div class="mini-stat">
+              <strong id="statFocusDone">0%</strong>
+              <span>✅ Focus finis</span>
+            </div>
+            <div class="mini-stat">
+              <strong id="statPausesCount">0</strong>
+              <span>🫧 Pauses resp.</span>
+            </div>
+            <div class="mini-stat">
+              <strong id="statWebCount">0</strong>
+              <span>🌐 Questions web</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>
+            <span>💡 Ce qui marche le mieux</span>
+            <small id="kpiQuotaInline" style="color: var(--muted); font-weight: 500; font-size: 0.78rem;"></small>
+          </h2>
+          <div id="insightsBox" class="insight-list"></div>
+          <div class="mini-stats-grid" style="grid-template-columns: repeat(3, 1fr);">
+            <div class="mini-stat">
+              <strong id="statWins" style="color: var(--success);">0</strong>
+              <span>🏆 Victoires</span>
+            </div>
+            <div class="mini-stat">
+              <strong id="statLosses" style="color: var(--danger);">0</strong>
+              <span>🤖 Défaites</span>
+            </div>
+            <div class="mini-stat">
+              <strong id="statWinRate">0%</strong>
+              <span>🎯 Réussite</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>
+          <span>⚔️ Historique des Défis &amp; Boss Final</span>
+          <small id="challengesSummaryLabel" style="color: var(--muted); font-weight: 500; font-size: 0.82rem;"></small>
+        </h2>
+        <div id="challengesList" class="challenge-list"></div>
+      </div>
+    </section>
+
     <!-- SECTION 1 : ALERTES PARENTS -->
-    <section id="panel-alerts" class="section-panel active">
+    <section id="panel-alerts" class="section-panel">
       <div class="card">
         <h2>
           <span>🚨 Alertes Parents (Sécurité &amp; Focus)</span>
-          <select id="alertStatusFilter" style="width: auto;">
-            <option value="all">Toutes les alertes</option>
-            <option value="unread">Non lues uniquement</option>
-            <option value="resolved">Résolues</option>
-          </select>
+          <div class="row">
+            <button id="resolveAllAlertsBtn" type="button" class="success">✅ Tout résoudre</button>
+            <select id="alertStatusFilter" style="width: auto;">
+              <option value="all">Toutes les alertes</option>
+              <option value="unread">Non lues uniquement</option>
+              <option value="resolved">Résolues</option>
+            </select>
+          </div>
         </h2>
         <div id="alertsList" class="alert-list"></div>
       </div>
@@ -918,8 +1110,9 @@
 
   <!-- Barre basse smartphone (iOS frosted) -->
   <nav class="mobile-nav" id="mobileTabs">
-    <button type="button" class="active" data-tab="alerts"><span style="font-size:1.1rem;">🚨</span><span>Alertes</span></button>
-    <button type="button" data-tab="progress"><span style="font-size:1.1rem;">📊</span><span>Progrès</span></button>
+    <button type="button" class="active" data-tab="analytics"><span style="font-size:1.1rem;">📈</span><span>KPIs</span></button>
+    <button type="button" data-tab="alerts"><span style="font-size:1.1rem;">🚨</span><span>Alertes</span></button>
+    <button type="button" data-tab="progress"><span style="font-size:1.1rem;">📊</span><span>Cours</span></button>
     <button type="button" data-tab="history"><span style="font-size:1.1rem;">💬</span><span>Chat</span></button>
     <button type="button" data-tab="memory"><span style="font-size:1.1rem;">🧠</span><span>Mémoire</span></button>
   </nav>
@@ -938,7 +1131,7 @@
     const state = {
       selectedProfileId: 'all',
       activeDeviceProfileId: 'default',
-      activeTab: 'alerts',
+      activeTab: 'analytics',
       data: null
     };
 
@@ -988,6 +1181,7 @@
 
       renderProfilesBar(d.profiles || [], d.activeProfileId);
       renderKpis(d);
+      renderAnalytics(d.analytics || null, d.usage || null, d.profiles || []);
       renderAlerts(d.alerts || []);
       renderProgress(d.nodes || [], d.profiles || []);
       renderHistory(d.history || [], d.profiles || []);
@@ -1041,6 +1235,20 @@
       const nodes = d.nodes || [];
       const mastered = nodes.filter((n) => Number(n.score_maitrise) >= 3).length;
       const inProgress = nodes.filter((n) => n.score_maitrise === 1 || n.score_maitrise === 2).length;
+      const an = d.analytics || {};
+      const ch = an.challenges || { total: 0, wins: 0, losses: 0, winRate: 0 };
+      const focus = an.focus || { started: 0, completed: 0 };
+      const pauses = an.pauses || { count: 0 };
+
+      document.getElementById('kpiChallengesVal').textContent = `${ch.wins} / ${ch.total}`;
+      document.getElementById('kpiChallengesSub').textContent =
+        ch.total > 0 ? `${ch.winRate}% de victoires (${ch.losses} défaite${ch.losses > 1 ? 's' : ''})` : 'Aucun défi joué';
+
+      document.getElementById('kpiMasteredVal').textContent = String(mastered);
+      document.getElementById('kpiNodesSub').textContent = `Sur ${nodes.length} notions (${inProgress} en cours)`;
+
+      document.getElementById('kpiWellbeingVal').textContent = String(focus.started + pauses.count);
+      document.getElementById('kpiWellbeingSub').textContent = `${focus.started} Focus • ${pauses.count} Pause${pauses.count > 1 ? 's' : ''}`;
 
       document.getElementById('kpiAlertsVal').textContent = String(unread);
       document.getElementById('kpiAlertsSub').textContent =
@@ -1050,20 +1258,96 @@
       const badge = document.getElementById('tabAlertBadge');
       badge.textContent = String(unread);
       badge.style.display = unread > 0 ? 'inline-block' : 'none';
+    }
 
-      document.getElementById('kpiMasteredVal').textContent = String(mastered);
-      document.getElementById('kpiNodesSub').textContent = `Sur ${nodes.length} notions (${inProgress} en cours)`;
-      document.getElementById('kpiHistoryVal').textContent = String((d.history || []).length);
+    function renderAnalytics(an, usage, profiles = []) {
+      const usageBox = document.getElementById('usageBarsBox');
+      const insightsBox = document.getElementById('insightsBox');
+      const challengesBox = document.getElementById('challengesList');
+      if (!an) return;
 
-      const selectedProfile = (d.profiles || []).find((p) => p.id === state.selectedProfileId);
-      document.getElementById('kpiProfileSub').textContent = selectedProfile
-        ? `Profil : ${selectedProfile.name}`
-        : 'Tous les enfants';
+      const mu = an.modeUsage || {};
+      const total = mu.totalInteractions || 0;
+      document.getElementById('usageTotalLabel').textContent = `${total} activité${total > 1 ? 's' : ''} suivie${total > 1 ? 's' : ''}`;
 
-      if (d.usage) {
-        document.getElementById('kpiQuotaVal').textContent = `${d.usage.requests} / ${d.usage.limit}`;
+      const rows = [
+        { label: '💬 Discussion libre', pct: mu.libre?.pct || 0, count: mu.libre?.count || 0, cls: 'libre' },
+        { label: '📘 Quiz & Révisions (Quiz / Feynman / Socratique)', pct: mu.travail?.pct || 0, count: mu.travail?.count || 0, cls: 'travail' },
+        { label: '⚔️ Mode Défis & Boss Final', pct: mu.defis?.pct || 0, count: mu.defis?.count || 0, cls: 'defis' },
+        { label: '⏱️ Sessions Focus (Pomodoro)', pct: mu.focus?.pct || 0, count: mu.focus?.count || 0, cls: 'focus' }
+      ];
+
+      usageBox.innerHTML = rows
+        .map(
+          (r) => `
+          <div>
+            <div class="usage-row-head">
+              <span>${escapeHtml(r.label)}</span>
+              <span style="color: var(--muted);">${r.pct}% <small style="font-weight: 400;">(${r.count})</small></span>
+            </div>
+            <div class="usage-track">
+              <div class="usage-fill ${r.cls}" style="width: ${Math.max(0, Math.min(100, r.pct))}%;"></div>
+            </div>
+          </div>
+        `
+        )
+        .join('');
+
+      document.getElementById('statFocusCount').textContent = String(an.focus?.started || 0);
+      document.getElementById('statFocusDone').textContent = `${an.focus?.completionRate || 0}%`;
+      document.getElementById('statPausesCount').textContent = String(an.pauses?.count || 0);
+      document.getElementById('statWebCount').textContent = String(an.webSearches?.count || 0);
+
+      if (usage) {
+        document.getElementById('kpiQuotaInline').textContent = `Quota IA : ${usage.requests} / ${usage.limit}`;
       }
-      document.getElementById('kpiProviderSub').textContent = `Provider : ${d.provider || '—'}`;
+
+      const insights = Array.isArray(an.insights) ? an.insights : [];
+      insightsBox.innerHTML =
+        insights.length > 0
+          ? insights.map((txt) => `<div class="insight-pill">${escapeHtml(txt)}</div>`).join('')
+          : '<div class="empty-state">Les tendances apparaîtront dès les premières sessions.</div>';
+
+      const ch = an.challenges || { total: 0, wins: 0, losses: 0, winRate: 0, totalUserPoints: 0, recent: [] };
+      document.getElementById('statWins').textContent = String(ch.wins);
+      document.getElementById('statLosses').textContent = String(ch.losses);
+      document.getElementById('statWinRate').textContent = `${ch.winRate}%`;
+      document.getElementById('challengesSummaryLabel').textContent =
+        ch.total > 0 ? `${ch.total} match${ch.total > 1 ? 's' : ''} • ${ch.totalUserPoints} pts marqués par l'enfant` : 'Aucun match enregistré';
+
+      if (!ch.recent || ch.recent.length === 0) {
+        challengesBox.innerHTML =
+          '<div class="empty-state">⚔️ Aucun Mode Défi ou Boss Final terminé pour le moment. Les victoires et défaites s\'afficheront ici automatiquement !</div>';
+        return;
+      }
+
+      const profileById = new Map(profiles.map((p) => [p.id, p.name]));
+      challengesBox.innerHTML = ch.recent
+        .map((c) => {
+          const isWin = c.winner === 'user';
+          const isLoss = c.winner === 'boss';
+          const badgeCls = isWin ? 'win' : isLoss ? 'loss' : 'draw';
+          const badgeTxt = isWin ? '🏆 Victoire' : isLoss ? '🤖 Boss gagnant' : '🤝 Égalité';
+          const typeTxt = c.challenge_type === 'boss_final' ? 'Boss Final' : 'Match 5 pts';
+          const who = c.speaker_name || profileById.get(c.profile_id) || c.profile_id;
+          return `
+            <div class="challenge-row">
+              <div>
+                <div style="font-weight: 700; font-size: 0.9rem;">
+                  🧒 ${escapeHtml(who)} &bull; ${escapeHtml(c.topic || 'Révision')}
+                </div>
+                <div style="font-size: 0.76rem; color: var(--muted); margin-top: 2px;">
+                  ${escapeHtml(typeTxt)} &bull; ${escapeHtml(formatDate(c.created_at))}
+                </div>
+              </div>
+              <div class="row">
+                <strong style="font-size: 0.95rem; font-variant-numeric: tabular-nums;">${Number(c.user_score)} — ${Number(c.boss_score)}</strong>
+                <span class="challenge-badge ${badgeCls}">${badgeTxt}</span>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
     }
 
     function renderAlerts(alerts) {
@@ -1097,6 +1381,7 @@
               <div class="row" style="justify-content: flex-end;">
                 ${a.status === 'unread' ? `<button type="button" data-alert-id="${a.id}" data-next-status="read">👁️ Marquer lu</button>` : ''}
                 ${a.status !== 'resolved' ? `<button type="button" class="success" data-alert-id="${a.id}" data-next-status="resolved">✅ Marquer résolu</button>` : ''}
+                <button type="button" class="danger" data-delete-alert="${a.id}" title="Supprimer cette alerte">🗑️ Supprimer</button>
               </div>
             </article>
           `;
@@ -1109,6 +1394,15 @@
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ status: btn.dataset.nextStatus })
+          });
+          await loadOverview();
+        });
+      });
+
+      container.querySelectorAll('[data-delete-alert]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          await fetch(`/api/parent/alerts/${encodeURIComponent(btn.dataset.deleteAlert)}`, {
+            method: 'DELETE'
           });
           await loadOverview();
         });
@@ -1211,6 +1505,15 @@
 
     document.getElementById('alertStatusFilter').addEventListener('change', () => {
       if (state.data) renderAlerts(state.data.alerts || []);
+    });
+
+    document.getElementById('resolveAllAlertsBtn').addEventListener('click', async () => {
+      await fetch('/api/parent/alerts/resolve-all', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ profileId: state.selectedProfileId })
+      });
+      await loadOverview();
     });
 
     document.getElementById('historyModeFilter').addEventListener('change', () => {

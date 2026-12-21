@@ -765,6 +765,22 @@ export function updateParentAlertStatus(db, alertId, status) {
   return db.prepare('SELECT * FROM parent_alerts WHERE id = ?').get(Number(alertId));
 }
 
+export function deleteParentAlert(db, alertId) {
+  const info = db.prepare('DELETE FROM parent_alerts WHERE id = ?').run(Number(alertId));
+  return info.changes > 0;
+}
+
+export function resolveAllParentAlerts(db, profileId = 'all') {
+  if (profileId && profileId !== 'all') {
+    const info = db
+      .prepare("UPDATE parent_alerts SET status = 'resolved' WHERE status != 'resolved' AND profile_id = ?")
+      .run(profileId);
+    return info.changes;
+  }
+  const info = db.prepare("UPDATE parent_alerts SET status = 'resolved' WHERE status != 'resolved'").run();
+  return info.changes;
+}
+
 export function countUnreadAlerts(db, profileId = 'all') {
   if (profileId && profileId !== 'all') {
     return db
@@ -772,6 +788,202 @@ export function countUnreadAlerts(db, profileId = 'all') {
       .get(profileId).cnt;
   }
   return db.prepare("SELECT COUNT(*) AS cnt FROM parent_alerts WHERE status = 'unread'").get().cnt;
+}
+
+/**
+ * ============================================================================
+ * HISTORIQUE DES DÉFIS (Victoires / Défaites) & KPI D'USAGE PARENTS
+ * ============================================================================
+ */
+export function recordChallengeResult(
+  db,
+  {
+    profileId = 'default',
+    speakerName = '',
+    challengeType = 'raid_duel',
+    topic = '',
+    userScore = 0,
+    bossScore = 0,
+    targetScore = 5,
+    winner = 'draw',
+    durationSec = 0
+  }
+) {
+  const safeType = challengeType === 'boss_final' ? 'boss_final' : 'raid_duel';
+  const safeWinner = ['user', 'boss', 'draw', 'abandoned'].includes(winner) ? winner : 'draw';
+  const info = db
+    .prepare(`
+      INSERT INTO challenge_history
+        (profile_id, speaker_name, challenge_type, topic, user_score, boss_score, target_score, winner, duration_sec)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `)
+    .run(
+      profileId || 'default',
+      String(speakerName || '').trim().slice(0, 80),
+      safeType,
+      String(topic || 'Révision générale').trim().slice(0, 140),
+      Math.max(0, Math.trunc(Number(userScore) || 0)),
+      Math.max(0, Math.trunc(Number(bossScore) || 0)),
+      Math.max(1, Math.trunc(Number(targetScore) || 5)),
+      safeWinner,
+      Math.max(0, Math.trunc(Number(durationSec) || 0))
+    );
+  return db.prepare('SELECT * FROM challenge_history WHERE id = ?').get(info.lastInsertRowid);
+}
+
+export function listChallengeHistory(db, { profileId = 'all', limit = 25 } = {}) {
+  const safeLimit = Math.max(1, Math.min(Number(limit) || 25, 100));
+  if (profileId && profileId !== 'all') {
+    return db
+      .prepare('SELECT * FROM challenge_history WHERE profile_id = ? ORDER BY created_at DESC, id DESC LIMIT ?')
+      .all(profileId, safeLimit);
+  }
+  return db
+    .prepare('SELECT * FROM challenge_history ORDER BY created_at DESC, id DESC LIMIT ?')
+    .all(safeLimit);
+}
+
+export function recordActivityEvent(db, { profileId = 'default', eventType, meta = {} }) {
+  const safeType = String(eventType || '').trim().slice(0, 60);
+  if (!safeType) return;
+  db.prepare(`
+    INSERT INTO activity_events (profile_id, event_type, meta)
+    VALUES (?, ?, ?)
+  `).run(profileId || 'default', safeType, JSON.stringify(meta || {}).slice(0, 400));
+}
+
+export function getParentAnalytics(db, profileId = 'all') {
+  const filterByProfile = profileId && profileId !== 'all';
+  const whereClause = filterByProfile ? 'WHERE profile_id = ?' : '';
+  const params = filterByProfile ? [profileId] : [];
+
+  // 1. Défis (victoires, défaites, scores, historique récent)
+  const challengesRows = listChallengeHistory(db, { profileId, limit: 50 });
+  const totalChallenges = challengesRows.length;
+  const wins = challengesRows.filter((c) => c.winner === 'user').length;
+  const losses = challengesRows.filter((c) => c.winner === 'boss').length;
+  const draws = challengesRows.filter((c) => c.winner === 'draw').length;
+  const totalUserPoints = challengesRows.reduce((acc, c) => acc + (Number(c.user_score) || 0), 0);
+  const totalBossPoints = challengesRows.reduce((acc, c) => acc + (Number(c.boss_score) || 0), 0);
+  const winRate = totalChallenges > 0 ? Math.round((wins / totalChallenges) * 100) : 0;
+
+  // 2. Événements d'activité (Focus, Pauses respiration, Modes, Recherches web)
+  const eventRows = db
+    .prepare(`SELECT event_type, COUNT(*) AS cnt FROM activity_events ${whereClause} GROUP BY event_type`)
+    .all(...params);
+  const evtMap = new Map(eventRows.map((r) => [r.event_type, Number(r.cnt) || 0]));
+
+  // 3. Répartition des échanges par mode depuis chat_history (messages élève)
+  const chatWhere = filterByProfile ? "WHERE role = 'user' AND profile_id = ?" : "WHERE role = 'user'";
+  const chatModeRows = db
+    .prepare(`SELECT mode, COUNT(*) AS cnt FROM chat_history ${chatWhere} GROUP BY mode`)
+    .all(...params);
+  const chatMap = new Map(chatModeRows.map((r) => [r.mode, Number(r.cnt) || 0]));
+
+  const libreCount = (chatMap.get('libre') || 0) + (evtMap.get('mode_libre') || 0);
+  const quizCount = chatMap.get('quiz') || 0;
+  const feynmanCount = chatMap.get('feynman') || 0;
+  const socratiqueCount = chatMap.get('socratique') || 0;
+  const defiTurnsCount = evtMap.get('challenge_turn') || totalChallenges;
+  const focusStarted = evtMap.get('focus_start') || 0;
+  const focusCompleted = evtMap.get('focus_complete') || 0;
+  const focusAbandoned = evtMap.get('focus_abandoned') || 0;
+  const pauseCount = evtMap.get('pause_breathing') || 0;
+  const webSearchCount = evtMap.get('web_search') || 0;
+
+  // Pour les pourcentages de modes principaux : Libre vs Travail (Quiz/Feynman/Socratique) vs Défis vs Focus
+  const rawLibre = chatMap.get('libre') || 0;
+  const rawTravail = Math.max(0, quizCount + feynmanCount + socratiqueCount - (evtMap.get('challenge_turn') || 0));
+  const rawDefis = Math.max(evtMap.get('challenge_turn') || 0, totalChallenges);
+  const rawFocus = focusStarted;
+  const totalModeUnits = rawLibre + rawTravail + rawDefis + rawFocus;
+  const pct = (val) => (totalModeUnits > 0 ? Math.round((val / totalModeUnits) * 100) : 0);
+
+  // 4. Maîtrise scolaire des fiches
+  const nodes = listNodes(db, filterByProfile ? profileId : 'all');
+  const totalNodes = nodes.length;
+  const mastered = nodes.filter((n) => Number(n.score_maitrise) >= 3).length;
+  const inProgress = nodes.filter((n) => Number(n.score_maitrise) === 1 || Number(n.score_maitrise) === 2).length;
+  const todo = nodes.filter((n) => Number(n.score_maitrise) === 0).length;
+  const avgScore =
+    totalNodes > 0
+      ? Math.round((nodes.reduce((sum, n) => sum + (Number(n.score_maitrise) || 0), 0) / totalNodes) * 10) / 10
+      : 0;
+  const masteryPct = totalNodes > 0 ? Math.round((mastered / totalNodes) * 100) : 0;
+
+  // 5. Insights pédagogiques automatiques pour les parents ("ce qui marche")
+  const insights = [];
+  if (totalChallenges > 0) {
+    insights.push(
+      winRate >= 60
+        ? `🏆 Le Mode Défi motive beaucoup : ${wins} victoire${wins > 1 ? 's' : ''} sur ${totalChallenges} (${winRate}% de réussite, ${totalUserPoints} pts marqués).`
+        : `⚔️ ${totalChallenges} défi${totalChallenges > 1 ? 's' : ''} lancé${totalChallenges > 1 ? 's' : ''} (${wins} victoire${wins > 1 ? 's' : ''}, ${losses} défaite${losses > 1 ? 's' : ''}) : encouragez une revanche sur les fiches fragiles !`
+    );
+  } else {
+    insights.push('⚔️ Aucun Mode Défi (match en 5 points) encore joué : c’est un excellent levier ludique pour ancrer les cours.');
+  }
+
+  if (totalModeUnits > 0) {
+    const libreP = pct(rawLibre);
+    const workP = pct(rawTravail + rawDefis + rawFocus);
+    if (libreP >= 70) {
+      insights.push(`💬 ${libreP}% d'échanges en Discussion libre : la relation avec la peluche fonctionne bien — proposez 1 petit défi de 5 points pour équilibrer avec les révisions.`);
+    } else if (workP >= 45) {
+      insights.push(`📘 Bon équilibre apprentissage/jeu : ${workP}% des activités sont consacrées aux révisions, défis ou sessions Focus.`);
+    }
+  }
+
+  if (focusStarted > 0) {
+    const compRate = Math.round((focusCompleted / focusStarted) * 100);
+    insights.push(`⏱️ Sessions Focus : ${focusCompleted}/${focusStarted} menées au bout (${compRate}%)${pauseCount > 0 ? ` et ${pauseCount} pause${pauseCount > 1 ? 's' : ''} respiration utilisée${pauseCount > 1 ? 's' : ''}` : ''}.`);
+  } else if (pauseCount > 0) {
+    insights.push(`🫧 ${pauseCount} session${pauseCount > 1 ? 's' : ''} de respiration/pause utilisée${pauseCount > 1 ? 's' : ''} pour se recentrer.`);
+  }
+
+  return {
+    challenges: {
+      total: totalChallenges,
+      wins,
+      losses,
+      draws,
+      winRate,
+      totalUserPoints,
+      totalBossPoints,
+      recent: challengesRows.slice(0, 15)
+    },
+    modeUsage: {
+      totalInteractions: totalModeUnits,
+      libre: { count: rawLibre, pct: pct(rawLibre) },
+      travail: { count: rawTravail, pct: pct(rawTravail) },
+      quiz: { count: quizCount, pct: totalModeUnits > 0 ? Math.round((quizCount / totalModeUnits) * 100) : 0 },
+      feynman: { count: feynmanCount },
+      socratique: { count: socratiqueCount },
+      defis: { count: rawDefis, pct: pct(rawDefis), turns: defiTurnsCount },
+      focus: { count: rawFocus, pct: pct(rawFocus) },
+      libreEvents: libreCount
+    },
+    focus: {
+      started: focusStarted,
+      completed: focusCompleted,
+      abandoned: focusAbandoned,
+      completionRate: focusStarted > 0 ? Math.round((focusCompleted / focusStarted) * 100) : 0
+    },
+    pauses: {
+      count: pauseCount
+    },
+    webSearches: {
+      count: webSearchCount
+    },
+    mastery: {
+      totalNodes,
+      mastered,
+      inProgress,
+      todo,
+      avgScore,
+      masteryPct
+    },
+    insights
+  };
 }
 
 /**

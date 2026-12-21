@@ -13,10 +13,12 @@ import {
   consolidateProfileMemory,
   countUnreadAlerts,
   createProfile,
+  deleteParentAlert,
   getBossEligibleNodes,
   getContextSubgraph,
   getNodeById,
   getNextNodeToReview,
+  getParentAnalytics,
   getRecentChatHistory,
   getUserMemory,
   getWeakNodes,
@@ -26,6 +28,8 @@ import {
   listParentAlerts,
   listProfiles,
   reassignNodesProfile,
+  recordActivityEvent,
+  recordChallengeResult,
   resetUserMemory,
   updateNodeMastery,
   updateUserMemory,
@@ -42,7 +46,8 @@ import {
   buildSystemPrompt,
   detectMultiSpeakerChaos,
   getAgeAdaptationProfile,
-  handleTutorTurn
+  handleTutorTurn,
+  shouldAcceptLlmSafetyAlert
 } from '../src/services/tutor.js';
 import { computeCompensatedElevenSpeed } from '../src/services/tts.js';
 import {
@@ -1609,18 +1614,41 @@ test('Profils Adolescent (14-18 ans), Adulte (19+) & gestion multi-voix simultan
   db.close();
 });
 
-test('Mode Défi : élisions françaises naturelles, interdiction surnom fictif (Gojo) et score duel Élève vs Boss', async () => {
-  // 1. Réparation automatique des élisions françaises pour des liaisons TTS fluides
+test('Mode Défi : élisions françaises (dont sigles L IDH), anti-surnom Gojo, match en 5 pts, zéro point sur "ok" et zéro fausse alerte LLM', async () => {
+  // 1. Réparation automatique des élisions françaises + sigles (L IDH -> L'IDH)
   assert.equal(
-    fixFrenchElisions('L électricité et l eau courante manquent dans les bidonvilles d un pays !'),
-    "L'électricité et l'eau courante manquent dans les bidonvilles d'un pays !"
+    fixFrenchElisions('L électricité, L IDH et l eau courante manquent dans les bidonvilles d un pays !'),
+    "L'électricité, L'IDH et l'eau courante manquent dans les bidonvilles d'un pays !"
   );
   assert.equal(
     fixFrenchElisions('C est qu il a raison, j ai bien compris l heure d arrivée.'),
     "C'est qu'il a raison, j'ai bien compris l'heure d'arrivée."
   );
 
-  // 2. Prompt : vrai prénom uniquement (jamais Gojo) + zéro question perroquet + score duel
+  // 2. Filtre anti-fausses alertes LLM (ne doit JAMAIS spammer les parents sur "électricité" ou "les bidonvilles")
+  assert.equal(
+    shouldAcceptLlmSafetyAlert(
+      { category: 'substances', severity: 'medium' },
+      { message: 'electricité', assistantText: "Bim, bien joué ! L'électricité manque dans les bidonvilles.", mode: 'quiz', isRedChallenge: true }
+    ),
+    false
+  );
+  assert.equal(
+    shouldAcceptLlmSafetyAlert(
+      { category: 'violence_danger', severity: 'high' },
+      { message: "c'est une ville poubelle", assistantText: 'Bien essayé Wissem, explique-moi comment vivent les habitants.', mode: 'quiz', isRedChallenge: true }
+    ),
+    false
+  );
+  assert.equal(
+    shouldAcceptLlmSafetyAlert(
+      { category: 'self_harm_distress', severity: 'high' },
+      { message: "je me sens vraiment seul à l'école tout le monde se moque de moi", assistantText: 'Je suis là pour toi, parle-en vite à tes parents ou à un adulte de confiance.', mode: 'libre', isRedChallenge: false }
+    ),
+    true
+  );
+
+  // 3. Prompt : vrai prénom uniquement (jamais Gojo) + zéro question perroquet + match en 5 points
   const db = initDb(':memory:');
   updateUserMemory(db, { nom: 'Wissem', centres_interet: ['Hero X Hero', 'Gojo'] }, { profileId: 'default' });
   upsertNode(db, {
@@ -1637,50 +1665,67 @@ test('Mode Défi : élisions françaises naturelles, interdiction surnom fictif 
     context: getContextSubgraph(db, 'geo-1', 2),
     memory: getUserMemory(db, 'default'),
     strict: true,
-    strictContext: { reason: 'raid_weak', raidRemainingSec: 250, userScore: 2, bossScore: 1, round: 3, maxRounds: 5 }
+    strictContext: { reason: 'raid_weak', raidRemainingSec: 250, userScore: 2, bossScore: 1, round: 3, targetScore: 5 }
   });
   assert.match(prompt, /vrai prénom « Wissem »/i);
   assert.match(prompt, /JAMAIS « Gojo »/i);
   assert.match(prompt, /ZÉRO question perroquet/i);
   assert.match(prompt, /Wissem 2 — 1 Boss/);
+  assert.match(prompt, /MATCH EN 5 POINTS/i);
 
-  // 3. Score duel Élève vs Boss en Raid (3 manches) : 2 bonnes réponses élève, 1 erreur -> Victoire élève 2 à 1 !
-  const deltas = [1, -1, 1];
+  // 4. Match en 2 points (targetScore: 2) : erreur SANS "?" -> garde-fou ajoute une question ; "ok" -> 0 point Boss ; puis 2 bonnes réponses -> Victoire 2 à 1 !
+  const replies = [
+    { text: 'Bien essayé, un pays en développement cherche à améliorer son IDH.', masteryDelta: -1, safetyAlert: { category: 'substances', severity: 'medium' } },
+    { text: "C'est reparti : que signifie le sigle IDH ?", masteryDelta: -1, safetyAlert: null },
+    { text: 'Bim, bonne réponse sur L IDH ! Et quel est le seuil de pauvreté ?', masteryDelta: 1, safetyAlert: null },
+    { text: 'Exact, environ 2 euros par jour ! Score final : 99 à 0.', masteryDelta: 1, safetyAlert: null }
+  ];
   let idx = 0;
   const duelProvider = {
     name: 'duel-spy',
     async generateTutorReply() {
-      const d = deltas[idx++];
-      return {
-        text: d > 0 ? 'Bim, bonne réponse sur l eau et l électricité !' : 'Raté, point pour le Boss !',
-        emotion: 'serious',
-        masteryDelta: d
-      };
+      const r = replies[idx++];
+      return { text: r.text, emotion: 'serious', masteryDelta: r.masteryDelta, safetyAlert: r.safetyAlert };
     }
   };
 
-  let raidState = { active: true, remainingSeconds: 260, userScore: 0, bossScore: 0, round: 0, maxRounds: 3 };
+  let raidState = { active: true, remainingSeconds: 260, userScore: 0, bossScore: 0, round: 0, targetScore: 2 };
 
   const t1 = await handleTutorTurn({
     db,
     provider: duelProvider,
-    message: 'Un bidonville est un quartier informel précaire.',
+    message: 'pays les plus pauvres',
     mode: 'quiz',
     nodeId: 'geo-1',
     raid: raidState,
     maxRequests: 50
   });
   await t1.asyncWork;
-  assert.equal(t1.reply.text, "Bim, bonne réponse sur l'eau et l'électricité !");
-  assert.equal(t1.reply.raid.userScore, 1);
-  assert.equal(t1.reply.raid.bossScore, 0);
-  assert.equal(t1.reply.raid.active, true);
+  assert.equal(t1.reply.raid.userScore, 0);
+  assert.equal(t1.reply.raid.bossScore, 1);
+  assert.ok(t1.reply.text.includes('?'), 'Doit toujours enchaîner par une question tant que le match continue');
+  assert.equal(listParentAlerts(db).length, 0, 'Aucune fausse alerte LLM ne doit être créée sur un quiz');
 
+  // L'élève dit "ok" -> 0 point donné au Boss !
   raidState = { ...raidState, ...t1.reply.raid };
+  const tOk = await handleTutorTurn({
+    db,
+    provider: duelProvider,
+    message: 'ok',
+    mode: 'quiz',
+    nodeId: 'geo-1',
+    raid: raidState,
+    maxRequests: 50
+  });
+  await tOk.asyncWork;
+  assert.equal(tOk.reply.raid.bossScore, 1, 'Dire "ok" ne doit jamais donner un point au Boss');
+
+  // 2 bonnes réponses -> Victoire 2 à 1 (et score final unique et exact)
+  raidState = { ...raidState, ...tOk.reply.raid };
   const t2 = await handleTutorTurn({
     db,
     provider: duelProvider,
-    message: 'je ne sais pas',
+    message: 'Indice de développement humain',
     mode: 'quiz',
     nodeId: 'geo-1',
     raid: raidState,
@@ -1688,14 +1733,13 @@ test('Mode Défi : élisions françaises naturelles, interdiction surnom fictif 
   });
   await t2.asyncWork;
   assert.equal(t2.reply.raid.userScore, 1);
-  assert.equal(t2.reply.raid.bossScore, 1);
-  assert.equal(t2.reply.raid.active, true);
+  assert.match(t2.reply.text, /L'IDH/);
 
   raidState = { ...raidState, ...t2.reply.raid };
   const t3 = await handleTutorTurn({
     db,
     provider: duelProvider,
-    message: 'Le seuil de pauvreté extrême est autour de 2 euros par jour.',
+    message: '2 euros par jour',
     mode: 'quiz',
     nodeId: 'geo-1',
     raid: raidState,
@@ -1708,6 +1752,25 @@ test('Mode Défi : élisions françaises naturelles, interdiction surnom fictif 
   assert.equal(t3.reply.raid.winner, 'user');
   assert.equal(t3.reply.emotion, 'happy');
   assert.match(t3.reply.text, /2 à 1/);
+  assert.doesNotMatch(t3.reply.text, /99 à 0/, 'Le faux score du LLM est purgé au profit du score officiel exact');
+
+  // 5. Analytics Parents : historique des défis (victoires/défaites) + taux d'usage + pauses + focus
+  recordChallengeResult(db, { profileId: 'default', speakerName: 'Wissem', challengeType: 'raid_duel', topic: 'Géographie', userScore: 5, bossScore: 2, targetScore: 5, winner: 'user', durationSec: 120 });
+  recordChallengeResult(db, { profileId: 'default', speakerName: 'Wissem', challengeType: 'raid_duel', topic: 'Maths', userScore: 3, bossScore: 5, targetScore: 5, winner: 'boss', durationSec: 145 });
+  recordActivityEvent(db, { profileId: 'default', eventType: 'focus_start' });
+  recordActivityEvent(db, { profileId: 'default', eventType: 'focus_complete' });
+  recordActivityEvent(db, { profileId: 'default', eventType: 'pause_breathing' });
+  recordActivityEvent(db, { profileId: 'default', eventType: 'pause_breathing' });
+
+  const an = getParentAnalytics(db, 'default');
+  assert.equal(an.challenges.total, 2);
+  assert.equal(an.challenges.wins, 1);
+  assert.equal(an.challenges.losses, 1);
+  assert.equal(an.challenges.winRate, 50);
+  assert.equal(an.focus.started, 1);
+  assert.equal(an.focus.completionRate, 100);
+  assert.equal(an.pauses.count, 2);
+  assert.ok(an.insights.length >= 1);
 
   db.close();
 });

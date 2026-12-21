@@ -114,11 +114,35 @@ export function initDb(dbPath = process.env.DB_PATH || './data/tuteur.db') {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS challenge_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      profile_id TEXT NOT NULL DEFAULT 'default',
+      speaker_name TEXT NOT NULL DEFAULT '',
+      challenge_type TEXT NOT NULL DEFAULT 'raid_duel' CHECK (challenge_type IN ('raid_duel', 'boss_final')),
+      topic TEXT NOT NULL DEFAULT '',
+      user_score INTEGER NOT NULL DEFAULT 0,
+      boss_score INTEGER NOT NULL DEFAULT 0,
+      target_score INTEGER NOT NULL DEFAULT 5,
+      winner TEXT NOT NULL DEFAULT 'draw' CHECK (winner IN ('user', 'boss', 'draw', 'abandoned')),
+      duration_sec INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS activity_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      profile_id TEXT NOT NULL DEFAULT 'default',
+      event_type TEXT NOT NULL,
+      meta TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     CREATE INDEX IF NOT EXISTS idx_edges_target_rel ON edges(target_id, relation);
     CREATE INDEX IF NOT EXISTS idx_edges_source_rel ON edges(source_id, relation);
     CREATE INDEX IF NOT EXISTS idx_nodes_review ON nodes(score_maitrise ASC, last_seen ASC);
     CREATE INDEX IF NOT EXISTS idx_chat_history_id ON chat_history(id DESC);
     CREATE INDEX IF NOT EXISTS idx_parent_alerts_status ON parent_alerts(status, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_challenge_history_profile ON challenge_history(profile_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_activity_events_profile ON activity_events(profile_id, event_type, created_at DESC);
   `);
 
   // Migration douce de parent_alerts si la base existante n'inclut pas encore 'focus_abandoned'

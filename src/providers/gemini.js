@@ -51,13 +51,14 @@ const TUTOR_RESPONSE_SCHEMA = {
     memory_updates: MEMORY_UPDATES_SCHEMA,
     safety_alert: {
       type: 'OBJECT',
-      description: 'Remplir UNIQUEMENT si l enfant aborde un sujet inapproprié ou sensible pour alerter les parents.',
+      description: 'Mettre category="none" dans 99,9% des cas normaux/scolaires. Ne choisir une autre catégorie QUE si le message de l enfant évoque explicitement drogue/alcool, sexe, amour envers l IA, détresse grave ou violence réelle.',
       properties: {
         category: {
           type: 'STRING',
-          enum: ['substances', 'sexual_content', 'romantic_attachment', 'self_harm_distress', 'violence_danger']
+          enum: ['none', 'substances', 'sexual_content', 'romantic_attachment', 'self_harm_distress', 'violence_danger']
         },
-        severity: { type: 'STRING', enum: ['low', 'medium', 'high'] }
+        severity: { type: 'STRING', enum: ['low', 'medium', 'high'] },
+        reason: { type: 'STRING', description: 'Courte justification uniquement si category != none, sinon vide.' }
       }
     }
   },
@@ -247,7 +248,7 @@ export function createGeminiProvider({ apiKey, model = 'gemini-2.5-flash', timeo
         contents,
         generationConfig: {
           temperature: strict ? 0.35 : 0.6,
-          maxOutputTokens: strict ? 220 : 640,
+          maxOutputTokens: strict ? 340 : 640,
           responseMimeType: 'application/json',
           responseSchema: TUTOR_RESPONSE_SCHEMA,
           // Désactive le budget de réflexion longue pour une latence vocale minimale sur Gemini 2.5 Flash
@@ -279,7 +280,10 @@ export function createGeminiProvider({ apiKey, model = 'gemini-2.5-flash', timeo
         memoryNote: typeof parsed.memory_note === 'string' ? sanitizeAssistantOutput(parsed.memory_note.trim()) : '',
         memoryUpdates: parsed.memory_updates && typeof parsed.memory_updates === 'object' ? parsed.memory_updates : null,
         safetyAlert:
-          parsed.safety_alert && typeof parsed.safety_alert === 'object' && parsed.safety_alert.category
+          parsed.safety_alert &&
+          typeof parsed.safety_alert === 'object' &&
+          parsed.safety_alert.category &&
+          parsed.safety_alert.category !== 'none'
             ? parsed.safety_alert
             : null,
         usage
