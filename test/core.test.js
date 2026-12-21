@@ -1772,5 +1772,49 @@ test('Mode Défi : élisions françaises (dont sigles L IDH), anti-surnom Gojo, 
   assert.equal(an.pauses.count, 2);
   assert.ok(an.insights.length >= 1);
 
+  // 6. Boss Final anti-complaisance : une réponse approximative (strictVerdict='approximate') est REFUSÉE même si masteryDelta=1
+  upsertNode(db, {
+    id: 'geo-boss',
+    profile_id: 'default',
+    titre: 'Définitions de géographie',
+    resume: 'IDH (santé, éducation, revenu), PIB (richesse économique), pays émergents (croissance rapide).',
+    type: 'cours',
+    score_maitrise: 2
+  });
+  const bossPrompt = buildSystemPrompt({
+    mode: 'quiz',
+    context: getContextSubgraph(db, 'geo-boss', 2),
+    memory: getUserMemory(db, 'default'),
+    strict: true,
+    strictContext: { reason: 'boss_final', userScore: 0, bossScore: 0, required: 3 }
+  });
+  assert.match(bossPrompt, /VOCABULAIRE EXACT/i);
+  assert.match(bossPrompt, /strict_verdict = "approximate"/i);
+
+  const lenientBossProvider = {
+    name: 'lenient-spy',
+    async generateTutorReply() {
+      return {
+        text: "Trop imprécis ! Le PIB ne mesure que la richesse économique : il fallait dire l'IDH !",
+        emotion: 'serious',
+        masteryDelta: 1, // même si le LLM met 1 par politesse, strictVerdict='approximate' doit bloquer le point !
+        strictVerdict: 'approximate'
+      };
+    }
+  };
+  const approxTurn = await handleTutorTurn({
+    db,
+    provider: lenientBossProvider,
+    message: 'le PIB',
+    mode: 'quiz',
+    nodeId: 'geo-boss',
+    boss: { active: true, nodeId: 'geo-boss', userScore: 0, bossScore: 0, required: 3 },
+    maxRequests: 50
+  });
+  await approxTurn.asyncWork;
+  assert.equal(approxTurn.reply.boss.userScore, 0, 'Une réponse approximative ne doit JAMAIS donner un point en Boss Final');
+  assert.equal(approxTurn.reply.boss.bossScore, 1, 'Le Boss marque +1 point sur une réponse approximative');
+  assert.ok(approxTurn.reply.text.includes('?'), 'Le Boss Final enchaîne automatiquement par une nouvelle question');
+
   db.close();
 });

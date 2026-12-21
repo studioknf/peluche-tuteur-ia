@@ -31,6 +31,15 @@ const MEMORY_UPDATES_SCHEMA = {
 const TUTOR_RESPONSE_SCHEMA = {
   type: 'OBJECT',
   properties: {
+    expected_terms: {
+      type: 'STRING',
+      description: 'En mode Boss Final ou Défi uniquement : les 2 à 5 mots-clés ou termes de vocabulaire précis attendus pour la question posée (sinon vide "").'
+    },
+    strict_verdict: {
+      type: 'STRING',
+      enum: ['na', 'exact', 'approximate', 'wrong'],
+      description: 'Évaluation rigoureuse avant de rédiger text : "exact" UNIQUEMENT si la réponse de l élève est complète et utilise le bon vocabulaire précis ; "approximate" si elle est vague, partielle, trop courte ou confond deux notions (ex: PIB au lieu d IDH) ; "wrong" si fausse/je ne sais pas ; "na" hors évaluation.'
+    },
     text: {
       type: 'STRING',
       description: 'Réponse vocale naturelle en français (1 à 3 phrases courtes en échange normal, ou énumération complète et fluide si une liste précise est demandée, ex. équipes et scores de plusieurs matchs).'
@@ -223,7 +232,7 @@ export function createGeminiProvider({ apiKey, model = 'gemini-2.5-flash', timeo
     /**
      * Génère une réponse pédagogique structurée à très faible latence.
      */
-    async generateTutorReply({ systemPrompt, userMessage, history = [], strict = false }) {
+    async generateTutorReply({ systemPrompt, userMessage, history = [], strict = false, strictContext = null }) {
       const contents = [];
 
       // Conserve uniquement les 6 derniers échanges pour minimiser latence et coût tokens
@@ -247,8 +256,8 @@ export function createGeminiProvider({ apiKey, model = 'gemini-2.5-flash', timeo
         },
         contents,
         generationConfig: {
-          temperature: strict ? 0.35 : 0.6,
-          maxOutputTokens: strict ? 340 : 640,
+          temperature: strictContext?.reason === 'boss_final' ? 0.15 : strict ? 0.25 : 0.6,
+          maxOutputTokens: strict ? 380 : 640,
           responseMimeType: 'application/json',
           responseSchema: TUTOR_RESPONSE_SCHEMA,
           // Désactive le budget de réflexion longue pour une latence vocale minimale sur Gemini 2.5 Flash
@@ -277,6 +286,10 @@ export function createGeminiProvider({ apiKey, model = 'gemini-2.5-flash', timeo
         text: sanitizeAssistantOutput(parsed.text.trim()),
         emotion: strict ? (parsed.emotion === 'happy' ? 'happy' : 'serious') : sanitizeEmotion(parsed.emotion),
         masteryDelta: clampDelta(parsed.mastery_delta),
+        strictVerdict: ['exact', 'approximate', 'wrong', 'na'].includes(parsed.strict_verdict)
+          ? parsed.strict_verdict
+          : null,
+        expectedTerms: typeof parsed.expected_terms === 'string' ? parsed.expected_terms.trim() : '',
         memoryNote: typeof parsed.memory_note === 'string' ? sanitizeAssistantOutput(parsed.memory_note.trim()) : '',
         memoryUpdates: parsed.memory_updates && typeof parsed.memory_updates === 'object' ? parsed.memory_updates : null,
         safetyAlert:

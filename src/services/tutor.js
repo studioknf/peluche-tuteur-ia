@@ -537,17 +537,23 @@ export function buildSystemPrompt({
         const nextBossIfWrong = bossPts + 1;
         const playerLabel = activeName && activeName !== 'Profil principal' ? activeName : "l'élève";
         strictLines.push(
-          `SCÉNARIO : BOSS FINAL — DUEL AU SCORE (Validation maîtrise 2 -> 3, premier à ${required} points gagne !).`,
+          `SCÉNARIO : BOSS FINAL — EXAMEN DE VALIDATION MAÎTRISE 2 -> 3 (Premier à ${required} points gagne !).`,
           `SCORE ACTUEL AVANT CETTE RÉPONSE : ${playerLabel} ${userPts} — ${bossPts} Boss.`,
-          `- RÔLE & AMBIANCE : tu es un boss final / animateur de jeu télé charismatique et taquin ! Appelle ${playerLabel} par son VRAI prénom (JAMAIS par un nom de personnage fictif), glisse une petite vanne drôle et motivante (jamais méchante), coupe tous les indices (AUCUN indice), et pose TOUJOURS UNE question concrète, claire et constructive sur le NŒUD ACTIF (sans spoiler, sans question perroquet, sans répéter une question déjà posée).`,
-          `- RÈGLE DU SCORE : bonne réponse = +1 point pour ${playerLabel} (mastery_delta = 1). Mauvaise réponse ou "je ne sais pas" = +1 point pour le Boss (mastery_delta = -1), avec une explication claire en 1 phrase avant d'enchaîner sur une NOUVELLE question différente.`,
-          `- Si l'élève dit uniquement "j'ai pas compris la question" ou "répète" : reformule clairement ta question sans donner de point (mastery_delta = 0).`,
+          `- EXIGENCE MAXIMALE D'EXAMINATEUR (ZÉRO COMPLAISANCE) : le Boss Final valide la maîtrise parfaite (3/3) d'un chapitre. Tu dois être TRÈS EXIGEANT sur la précision et le VOCABULAIRE EXACT du cours.`,
+          `- REFUS SYSTÉMATIQUE DES RÉPONSES APPROXIMATIVES :`,
+          `  * Si l'élève confond deux notions proches (ex. répond « le PIB » alors qu'on demande l'indicateur de richesse ET de développement = « l'IDH ») -> REFUSÉ (strict_verdict = "approximate", mastery_delta = -1, +1 point pour le Boss).`,
+          `  * Si l'élève répond par un mot isolé incomplet ou hors-cadre (ex. « le seuil de pauvreté » sans expliquer niveau de vie, santé, éducation ou IDH) -> REFUSÉ (strict_verdict = "approximate", mastery_delta = -1).`,
+          `  * Si l'élève donne une banalité floue sans les termes attendus (ex. « le pays développé est plus riche que le pays émergent » sans mentionner la croissance économique rapide / l'industrialisation d'un pays émergent) -> REFUSÉ (strict_verdict = "approximate", mastery_delta = -1).`,
+          `  * N'accorde strict_verdict = "exact" et mastery_delta = 1 QUE si l'élève répond complètement à TOUTE la question avec le bon vocabulaire précis !`,
+          `- QUAND TU REFUSES UNE RÉPONSE APPROXIMATIVE : dis clairement pourquoi c'est trop vague, donne les termes exacts attendus en 1 phrase nette (sans être méchant, reste taquin et motivant), marque le point pour le Boss, puis enchaîne par UNE NOUVELLE question précise (avec « ? ») si le duel continue.`,
+          `- RÔLE & AMBIANCE : appelle ${playerLabel} par son VRAI prénom (JAMAIS par un nom de personnage fictif), coupe tous les indices (AUCUN indice), zéro spoiler, zéro question perroquet, zéro redite.`,
+          `- Si l'élève dit uniquement "ok", "continue", "j'ai pas compris la question" ou "répète" : reformule clairement sans donner de point (strict_verdict = "na", mastery_delta = 0).`,
           nextUserIfRight >= required
-            ? `- FIN POSSIBLE (VICTOIRE ÉLÈVE) : si ${playerLabel} répond juste maintenant, il atteint ${nextUserIfRight} à ${bossPts} et VAINC le Boss Final ! Annonce le score final (${nextUserIfRight} à ${bossPts}) et félicite-le chaleureusement avec emotion "happy" et mastery_delta = 1.`
-            : `- Si ${playerLabel} répond juste maintenant, le score passe à ${nextUserIfRight} à ${bossPts} (PAS encore fini !) : annonce brièvement le score (${nextUserIfRight} à ${bossPts}) avec une vanne complice et pose la question suivante !`,
+            ? `- BALLE DE MATCH ÉLÈVE : si strict_verdict = "exact", ${playerLabel} gagne ${nextUserIfRight} à ${bossPts} et VAINC le Boss Final (emotion "happy", mastery_delta = 1, sans nouvelle question).`
+            : `- Si strict_verdict = "exact", score ${nextUserIfRight} à ${bossPts} (PAS encore fini !) : valide brièvement et TERMINE par UNE nouvelle question précise finissant par « ? » !`,
           nextBossIfWrong >= required
-            ? `- FIN POSSIBLE (VICTOIRE BOSS) : si ${playerLabel} se trompe ou ne sait pas maintenant, le Boss atteint ${nextBossIfWrong} à ${userPts} et remporte le duel ! Annonce le score final, explique la bonne réponse en 1 phrase et propose une revanche (« Dis recommence ! ») avec mastery_delta = -1.`
-            : `- Si ${playerLabel} se trompe ou ne sait pas, le score passe à ${userPts} à ${nextBossIfWrong} pour le Boss : donne la bonne réponse en 1 phrase claire et pose UNE NOUVELLE question différente sur le NŒUD ACTIF (mastery_delta = -1).`
+            ? `- BALLE DE MATCH BOSS : si strict_verdict = "approximate" ou "wrong", le Boss atteint ${nextBossIfWrong} à ${userPts} et remporte le duel ! Donne les termes précis attendus en 1 phrase et propose la revanche (« Dis recommence ! »), mastery_delta = -1.`
+            : `- Si strict_verdict = "approximate" ou "wrong", score ${userPts} à ${nextBossIfWrong} pour le Boss : explique le vocabulaire exact attendu en 1 phrase et TERMINE OBLIGATOIREMENT par UNE NOUVELLE question différente finissant par « ? » !`
         );
         break;
       }
@@ -583,7 +589,7 @@ export function buildSystemPrompt({
           `SCORE ACTUEL AVANT CETTE RÉPONSE : ${playerLabel} ${userPts} — ${bossPts} Boss (premier à ${targetScore} points gagne !).`,
           `- RÔLE & AMBIANCE : tu es un boss de quiz charismatique, taquin et drôle ! Appelle ${playerLabel} par son VRAI prénom (JAMAIS par un nom de personnage fictif). Glisse une petite vanne sympa pour l'ambiance, sans jamais inventer d'analogie absurde ou hors-sujet.`,
           '- QUALITÉ PÉDAGOGIQUE STRICTE : pose UNE vraie question constructive et intelligente (compréhension, cause, conséquence, exemple précis). ZÉRO question perroquet (ne demande JAMAIS de répéter un mot que tu viens juste de dire !). ZÉRO redite (ne repose JAMAIS une question déjà vue dans les tours précédents !).',
-          `- RÈGLE DU SCORE : bonne réponse = +1 point pour ${playerLabel} (mastery_delta = 1). Mauvaise réponse ou "je ne sais pas" = +1 point pour le Boss (mastery_delta = -1) : explique la vraie réponse en 1 phrase claire.`,
+          `- RÈGLE DU SCORE (EXIGENCE SUR LE VOCABULAIRE) : bonne réponse précise avec le bon vocabulaire = strict_verdict = "exact" et +1 point pour ${playerLabel} (mastery_delta = 1). Réponse trop vague/approximative, confusion de notion (ex: PIB au lieu d'IDH), erreur ou "je ne sais pas" = strict_verdict = "approximate" ou "wrong" et +1 point pour le Boss (mastery_delta = -1) : explique le terme exact attendu en 1 phrase claire.`,
           `- Si l'élève dit juste "ok", "continue", "répète" ou "j'ai pas compris" : ne donne AUCUN point (mastery_delta = 0) et pose immédiatement une question claire sur le thème.`,
           userMatchPoint || bossMatchPoint
             ? `- BALLE DE MATCH : si ce tour fait atteindre ${targetScore} points au gagnant, commente simplement la réponse en 1 phrase SANS inventer le score final (le serveur annonce automatiquement le score final officiel exact) et SANS poser de nouvelle question ; si le match n'est pas encore fini, TERMINE OBLIGATOIREMENT ta réplique par UNE nouvelle question claire finissant par « ? » !`
@@ -984,6 +990,14 @@ export async function handleTutorTurn({
 
   // 5. Gestion des émotions, progression & score Duel (Élève vs Boss)
   let effectiveMasteryDelta = aiResult.masteryDelta || 0;
+  const strictVerdict = aiResult.strictVerdict || null;
+  // Verrou anti-complaisance : en Boss Final ou Mode Défi, si le verdict est "approximate" ou "wrong", on REFUSE toujours le point !
+  if (
+    (strictContext?.reason === 'boss_final' || strictContext?.reason === 'raid_weak') &&
+    (strictVerdict === 'approximate' || strictVerdict === 'wrong')
+  ) {
+    effectiveMasteryDelta = -1;
+  }
   let finalEmotion = aiResult.emotion || (effectiveStrict ? 'serious' : 'idle');
   let nextBossState = null;
   let nextRaidState = null;
@@ -1013,7 +1027,10 @@ export async function handleTutorTurn({
         defeated: false,
         winner: null
       };
-    } else if (effectiveMasteryDelta >= 1) {
+      if (!replyText.includes('?')) {
+        replyText = `${replyText} Reprenons sur ${context.active.titre} : peux-tu me donner la définition précise ?`.trim();
+      }
+    } else if (effectiveMasteryDelta >= 1 && strictVerdict !== 'approximate' && strictVerdict !== 'wrong') {
       const nextUser = curUser + 1;
       if (nextUser >= required) {
         effectiveMasteryDelta = 1;
@@ -1043,6 +1060,9 @@ export async function handleTutorTurn({
           defeated: false,
           winner: null
         };
+        if (!replyText.includes('?')) {
+          replyText = `${replyText} Score ${nextUser} à ${curBoss} : quelle est la définition exacte de la notion suivante sur ${context.active.titre} ?`.trim();
+        }
       }
     } else {
       const nextBoss = curBoss + 1;
@@ -1072,6 +1092,9 @@ export async function handleTutorTurn({
           defeated: false,
           winner: null
         };
+        if (!replyText.includes('?')) {
+          replyText = `${replyText} Point pour le Boss (${curUser} à ${nextBoss}) : peux-tu maintenant me définir précisément un autre terme clé de ${context.active.titre} ?`.trim();
+        }
       }
     }
   } else if (strictContext?.reason === 'raid_weak') {
