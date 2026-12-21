@@ -1,0 +1,54 @@
+services:
+  app:
+    build: .
+    container_name: tuteur-ia-app
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - DB_PATH=/app/data/tuteur.db
+    expose:
+      - "3000"
+    volumes:
+      - ./data:/app/data
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - tuteur_net
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: tuteur-ia-caddy
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - tuteur_net
+
+volumes:
+  caddy_data:
+  caddy_config:
+
+networks:
+  tuteur_net:
+    driver: bridge

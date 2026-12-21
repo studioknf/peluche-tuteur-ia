@@ -1,0 +1,1338 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#f5f5f7" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <title>Espace Parents — Peluche Tuteur IA</title>
+  <style>
+    :root {
+      --bg: #f5f5f7;
+      --surface: #ffffff;
+      --surface-soft: #f5f5f7;
+      --surface-hover: #ececf0;
+      --border: rgba(0, 0, 0, 0.08);
+      --border-strong: rgba(0, 0, 0, 0.14);
+      --ink: #1d1d1f;
+      --muted: #6e6e73;
+      --subtle: #86868b;
+      --blue: #0071e3;
+      --blue-hover: #0077ed;
+      --blue-soft: rgba(0, 113, 227, 0.1);
+      --accent: #0071e3;
+      --purple: #7c3aed;
+      --purple-soft: rgba(124, 58, 237, 0.1);
+      --success: #16a34a;
+      --green-soft: rgba(22, 163, 74, 0.11);
+      --warn: #d97706;
+      --amber-soft: rgba(217, 119, 6, 0.12);
+      --danger: #e11d48;
+      --red-soft: rgba(225, 29, 72, 0.09);
+      --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.04);
+      --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.04), 0 1px 2px rgba(0, 0, 0, 0.03);
+      --shadow-md: 0 10px 30px rgba(15, 23, 42, 0.06), 0 2px 8px rgba(15, 23, 42, 0.03);
+      --radius-xl: 24px;
+      --radius-lg: 18px;
+      --radius-md: 13px;
+      --nav-h: 60px;
+    }
+
+    [data-theme="dark"] {
+      --bg: #000000;
+      --surface: #161618;
+      --surface-soft: #222226;
+      --surface-hover: #2c2c32;
+      --border: rgba(255, 255, 255, 0.1);
+      --border-strong: rgba(255, 255, 255, 0.18);
+      --ink: #f5f5f7;
+      --muted: #a1a1a6;
+      --subtle: #8e8e93;
+      --blue: #0a84ff;
+      --blue-hover: #409cff;
+      --blue-soft: rgba(10, 132, 255, 0.18);
+      --accent: #0a84ff;
+      --purple: #bf5af2;
+      --purple-soft: rgba(191, 90, 242, 0.18);
+      --success: #30d158;
+      --green-soft: rgba(48, 209, 88, 0.16);
+      --warn: #ffd60a;
+      --amber-soft: rgba(255, 214, 10, 0.16);
+      --danger: #ff453a;
+      --red-soft: rgba(255, 69, 58, 0.16);
+      --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
+      --shadow-sm: 0 4px 16px rgba(0, 0, 0, 0.42);
+      --shadow-md: 0 14px 36px rgba(0, 0, 0, 0.55);
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      overflow-x: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif;
+      background:
+        radial-gradient(900px 420px at 50% -140px, rgba(0, 113, 227, 0.07), transparent 70%),
+        var(--bg);
+      color: var(--ink);
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    [data-theme="dark"] body {
+      background:
+        radial-gradient(900px 420px at 50% -140px, rgba(10, 132, 255, 0.14), transparent 70%),
+        var(--bg);
+    }
+
+    /* ==================== TOP FROSTED NAVBAR ==================== */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      height: var(--nav-h);
+      background: rgba(255, 255, 255, 0.82);
+      backdrop-filter: saturate(180%) blur(22px);
+      -webkit-backdrop-filter: saturate(180%) blur(22px);
+      border-bottom: 1px solid var(--border);
+      padding: 0 24px;
+      display: flex;
+      align-items: center;
+    }
+
+    [data-theme="dark"] header,
+    [data-theme="dark"] .mobile-nav {
+      background: rgba(22, 22, 24, 0.84);
+    }
+
+    .header-inner {
+      width: 100%;
+      max-width: 1200px;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .brand-mark {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 30%, #262934 0%, #05070c 80%);
+      box-shadow: 0 3px 10px rgba(0, 0, 0, 0.2), inset 0 1px 1px rgba(255, 255, 255, 0.2);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+
+    .brand-eyes {
+      display: flex;
+      gap: 5px;
+      align-items: center;
+    }
+
+    .brand-eyes i {
+      display: block;
+      width: 4.5px;
+      height: 7.5px;
+      border-radius: 999px;
+      background: #ffffff;
+      box-shadow: 0 0 6px rgba(255, 255, 255, 0.8);
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 1rem;
+      font-weight: 700;
+      letter-spacing: -0.025em;
+      color: var(--ink);
+    }
+
+    .brand small {
+      display: block;
+      font-size: 0.7rem;
+      color: var(--subtle);
+      font-weight: 500;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    /* ==================== BUTTONS & INPUTS ==================== */
+    button, .btn {
+      font: inherit;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      color: var(--ink);
+      border-radius: 999px;
+      padding: 8px 14px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      white-space: nowrap;
+      transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+    }
+
+    button:hover:not(:disabled),
+    .btn:hover {
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
+    }
+
+    button:active:not(:disabled),
+    .btn:active {
+      transform: scale(0.98);
+    }
+
+    button.primary,
+    .btn.primary {
+      background: var(--blue);
+      border-color: transparent;
+      color: #ffffff;
+      box-shadow: 0 2px 8px rgba(0, 113, 227, 0.24);
+    }
+
+    button.primary:hover:not(:disabled),
+    .btn.primary:hover {
+      background: var(--blue-hover);
+    }
+
+    button.success {
+      background: var(--green-soft);
+      border-color: rgba(22, 163, 74, 0.25);
+      color: #15803d;
+    }
+
+    [data-theme="dark"] button.success {
+      color: #4ade80;
+    }
+
+    button.danger {
+      background: var(--red-soft);
+      border-color: rgba(225, 29, 72, 0.24);
+      color: #be123c;
+    }
+
+    [data-theme="dark"] button.danger {
+      color: #ff6961;
+    }
+
+    input[type="text"],
+    select,
+    textarea {
+      font: inherit;
+      width: 100%;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      color: var(--ink);
+      border-radius: var(--radius-md);
+      padding: 9px 12px;
+      font-size: 0.88rem;
+      outline: none;
+      transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    input[type="text"]:focus,
+    select:focus,
+    textarea:focus {
+      background: var(--surface);
+      border-color: var(--blue);
+      box-shadow: 0 0 0 3px rgba(0, 113, 227, 0.14);
+    }
+
+    textarea {
+      min-height: 76px;
+      resize: vertical;
+      line-height: 1.45;
+    }
+
+    /* ==================== MAIN CONTAINER ==================== */
+    main {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 22px 24px 40px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    /* ==================== PROFILES BAR ==================== */
+    .profiles-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .profile-pill {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--ink);
+      padding: 8px 14px;
+      border-radius: 999px;
+      font-size: 0.83rem;
+      font-weight: 600;
+      box-shadow: var(--shadow-xs);
+    }
+
+    .profile-pill.active {
+      background: var(--ink);
+      border-color: var(--ink);
+      color: var(--surface);
+    }
+
+    .live-dot {
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #22c55e;
+      box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.22);
+    }
+
+    /* ==================== KPI GRID ==================== */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 14px;
+    }
+
+    .kpi-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-xl);
+      padding: 18px 20px;
+      box-shadow: var(--shadow-sm);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .kpi-card.alert-hot {
+      background: #fff5f6;
+      border-color: rgba(225, 29, 72, 0.25);
+    }
+
+    [data-theme="dark"] .kpi-card.alert-hot {
+      background: rgba(255, 69, 58, 0.14);
+      border-color: rgba(255, 69, 58, 0.35);
+    }
+
+    .kpi-label {
+      font-size: 0.74rem;
+      font-weight: 600;
+      color: var(--muted);
+    }
+
+    .kpi-value {
+      font-size: 1.75rem;
+      font-weight: 750;
+      letter-spacing: -0.03em;
+      color: var(--ink);
+      line-height: 1.15;
+      margin: 2px 0;
+    }
+
+    .kpi-card.alert-hot .kpi-value {
+      color: var(--danger);
+    }
+
+    .kpi-sub {
+      font-size: 0.74rem;
+      color: var(--subtle);
+    }
+
+    /* ==================== APPLE SEGMENTED TABS ==================== */
+    .tabs {
+      display: inline-grid;
+      grid-template-columns: repeat(4, minmax(140px, 1fr));
+      gap: 4px;
+      background: rgba(0, 0, 0, 0.055);
+      padding: 4px;
+      border-radius: 16px;
+      align-self: flex-start;
+      max-width: 100%;
+    }
+
+    [data-theme="dark"] .tabs {
+      background: rgba(255, 255, 255, 0.08);
+    }
+
+    .tab-btn {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      border-radius: 12px;
+      padding: 9px 14px;
+      font-size: 0.83rem;
+      font-weight: 600;
+    }
+
+    .tab-btn:hover:not(:disabled) {
+      background: rgba(255, 255, 255, 0.55);
+      color: var(--ink);
+      border-color: transparent;
+    }
+
+    [data-theme="dark"] .tab-btn:hover:not(:disabled) {
+      background: rgba(255, 255, 255, 0.08);
+    }
+
+    .tab-btn.active {
+      background: var(--surface);
+      color: var(--ink);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+    }
+
+    [data-theme="dark"] .tab-btn.active {
+      background: #2c2c32;
+      color: #ffffff;
+    }
+
+    .badge-count {
+      background: var(--danger);
+      color: #ffffff;
+      font-size: 0.68rem;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 999px;
+    }
+
+    /* ==================== SECTION PANELS & CARDS ==================== */
+    .section-panel {
+      display: none;
+    }
+
+    .section-panel.active {
+      display: block;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-xl);
+      padding: 22px;
+      box-shadow: var(--shadow-md);
+    }
+
+    .card h2 {
+      margin: 0 0 16px;
+      font-size: 1.05rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .empty-state {
+      text-align: center;
+      padding: 36px 18px;
+      color: var(--muted);
+      font-size: 0.88rem;
+      background: var(--surface-soft);
+      border: 1px dashed var(--border-strong);
+      border-radius: 16px;
+    }
+
+    /* ==================== ALERTS ==================== */
+    .alert-list {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .alert-item {
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--warn);
+      border-radius: 16px;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .alert-item.high {
+      border-left-color: var(--danger);
+      background: #fff5f6;
+    }
+
+    [data-theme="dark"] .alert-item.high {
+      background: rgba(255, 69, 58, 0.1);
+    }
+
+    .alert-item.low {
+      border-left-color: var(--blue);
+    }
+
+    .alert-item.resolved {
+      opacity: 0.65;
+      border-left-color: var(--success);
+    }
+
+    .alert-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 0.82rem;
+    }
+
+    .cat-pill {
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 0.74rem;
+      font-weight: 700;
+      background: var(--amber-soft);
+      color: #b45309;
+    }
+
+    .cat-pill.high {
+      background: var(--red-soft);
+      color: #be123c;
+    }
+
+    .cat-pill.low {
+      background: var(--blue-soft);
+      color: var(--blue);
+    }
+
+    [data-theme="dark"] .cat-pill { color: #fde047; }
+    [data-theme="dark"] .cat-pill.high { color: #ff6961; }
+    [data-theme="dark"] .cat-pill.low { color: #60a5fa; }
+
+    .quote-box,
+    .reply-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 12px;
+      font-size: 0.84rem;
+      line-height: 1.48;
+      color: var(--ink);
+    }
+
+    .reply-box {
+      color: var(--muted);
+    }
+
+    /* ==================== PROGRESS NODES ==================== */
+    .nodes-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(265px, 1fr));
+      gap: 12px;
+    }
+
+    .node-item {
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .progress-segs {
+      display: flex;
+      gap: 5px;
+      margin-top: 2px;
+    }
+
+    .seg {
+      flex: 1;
+      height: 6px;
+      border-radius: 999px;
+      background: #e5e7eb;
+    }
+
+    [data-theme="dark"] .seg {
+      background: #32323a;
+    }
+
+    .seg.s1 { background: #f43f5e; }
+    .seg.s2 { background: #f59e0b; }
+    .seg.s3 { background: #22c55e; }
+
+    /* ==================== HISTORY FEED ==================== */
+    .history-feed {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      max-height: 580px;
+      overflow-y: auto;
+      padding: 4px;
+    }
+
+    .bubble {
+      padding: 12px 15px;
+      border-radius: 18px;
+      font-size: 0.89rem;
+      line-height: 1.5;
+      max-width: 82%;
+    }
+
+    .bubble.user {
+      align-self: flex-end;
+      background: var(--blue);
+      color: #ffffff;
+      border-bottom-right-radius: 6px;
+    }
+
+    .bubble.user .bubble-meta {
+      color: rgba(255, 255, 255, 0.78);
+    }
+
+    .bubble.assistant {
+      align-self: flex-start;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      color: var(--ink);
+      border-bottom-left-radius: 6px;
+    }
+
+    .bubble-meta {
+      font-size: 0.7rem;
+      color: var(--subtle);
+      margin-top: 5px;
+      font-weight: 500;
+    }
+
+    /* ==================== MEMORY FORM ==================== */
+    .form-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+
+    .form-grid .full {
+      grid-column: 1 / -1;
+    }
+
+    .field-label {
+      display: block;
+      font-size: 0.71rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--subtle);
+      font-weight: 650;
+      margin-bottom: 5px;
+    }
+
+    /* ==================== MOBILE BOTTOM TAB BAR ==================== */
+    .mobile-nav {
+      display: none;
+    }
+
+    @media (max-width: 900px) {
+      .kpi-grid {
+        grid-template-columns: repeat(2, 1fr);
+      }
+
+      .tabs {
+        width: 100%;
+        grid-template-columns: repeat(4, 1fr);
+      }
+    }
+
+    @media (max-width: 700px) {
+      header {
+        height: 56px;
+        padding: 0 12px;
+      }
+
+      .brand small {
+        display: none;
+      }
+
+      main {
+        padding: 14px 12px calc(86px + env(safe-area-inset-bottom, 0px));
+      }
+
+      .card {
+        padding: 16px;
+      }
+
+      .tabs {
+        display: none;
+      }
+
+      .form-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .bubble {
+        max-width: 92%;
+      }
+
+      input[type="text"],
+      select,
+      textarea {
+        font-size: 16px;
+      }
+
+      .mobile-nav {
+        position: fixed;
+        bottom: 0;
+        left: 0;
+        right: 0;
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 4px;
+        background: rgba(255, 255, 255, 0.88);
+        backdrop-filter: saturate(180%) blur(22px);
+        -webkit-backdrop-filter: saturate(180%) blur(22px);
+        border-top: 1px solid var(--border);
+        padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+        z-index: 50;
+      }
+
+      .mobile-nav button {
+        flex-direction: column;
+        gap: 2px;
+        padding: 6px 4px;
+        font-size: 0.68rem;
+        background: transparent;
+        border: none;
+        border-radius: 14px;
+        color: var(--subtle);
+        min-height: 48px;
+      }
+
+      .mobile-nav button.active {
+        background: var(--blue-soft);
+        color: var(--blue);
+      }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="header-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <div class="brand-eyes"><i></i><i></i></div>
+        </div>
+        <div>
+          <h1>Espace Parents</h1>
+          <small>Suivi scolaire, alertes sécurité, historique &amp; mémoire par enfant</small>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <button id="themeToggleBtn" type="button" title="Basculer entre le mode clair et le mode sombre" aria-label="Changer de thème">
+          <span id="themeToggleIcon">🌙</span>
+        </button>
+        <button id="refreshBtn" type="button" title="Actualiser les données">↻</button>
+        <a href="/" class="btn primary">🧸 Compagnon</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- Barre de sélection / création des profils enfants -->
+    <section class="profiles-bar" id="profilesBar"></section>
+
+    <!-- Indicateurs clés -->
+    <section class="kpi-grid">
+      <div class="kpi-card" id="kpiAlertsCard">
+        <div class="kpi-label">🚨 Alertes non lues</div>
+        <div class="kpi-value" id="kpiAlertsVal">0</div>
+        <div class="kpi-sub" id="kpiAlertsSub">Aucune alerte active</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">🏆 Notions maîtrisées (3/3)</div>
+        <div class="kpi-value" id="kpiMasteredVal">0</div>
+        <div class="kpi-sub" id="kpiNodesSub">Sur 0 notion</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">💬 Échanges enregistrés</div>
+        <div class="kpi-value" id="kpiHistoryVal">0</div>
+        <div class="kpi-sub" id="kpiProfileSub">Tous les enfants</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">⚡ Quota IA du jour</div>
+        <div class="kpi-value" id="kpiQuotaVal">0 / 150</div>
+        <div class="kpi-sub" id="kpiProviderSub">—</div>
+      </div>
+    </section>
+
+    <!-- Onglets PC / Tablette -->
+    <nav class="tabs" id="desktopTabs">
+      <button type="button" class="tab-btn active" data-tab="alerts">
+        🚨 Alertes <span id="tabAlertBadge" class="badge-count" style="display: none;">0</span>
+      </button>
+      <button type="button" class="tab-btn" data-tab="progress">📊 Avancement</button>
+      <button type="button" class="tab-btn" data-tab="history">💬 Discussions</button>
+      <button type="button" class="tab-btn" data-tab="memory">🧠 Mémoire</button>
+    </nav>
+
+    <!-- SECTION 1 : ALERTES PARENTS -->
+    <section id="panel-alerts" class="section-panel active">
+      <div class="card">
+        <h2>
+          <span>🚨 Alertes Parents (Sécurité &amp; Focus)</span>
+          <select id="alertStatusFilter" style="width: auto;">
+            <option value="all">Toutes les alertes</option>
+            <option value="unread">Non lues uniquement</option>
+            <option value="resolved">Résolues</option>
+          </select>
+        </h2>
+        <div id="alertsList" class="alert-list"></div>
+      </div>
+    </section>
+
+    <!-- SECTION 2 : AVANCEMENT SCOLAIRE -->
+    <section id="panel-progress" class="section-panel">
+      <div class="card">
+        <h2>
+          <span>📊 Avancement des révisions</span>
+          <small id="progressSummary" style="color: var(--muted); font-weight: 500; font-size: 0.82rem;"></small>
+        </h2>
+        <div id="nodesList" class="nodes-list"></div>
+      </div>
+    </section>
+
+    <!-- SECTION 3 : HISTORIQUE DES CONVERSATIONS -->
+    <section id="panel-history" class="section-panel">
+      <div class="card">
+        <h2>
+          <span>💬 Historique des conversations</span>
+          <select id="historyModeFilter" style="width: auto;">
+            <option value="all">Tous les modes</option>
+            <option value="libre">Discussion libre</option>
+            <option value="quiz">Quiz</option>
+            <option value="feynman">Feynman</option>
+            <option value="socratique">Socratique</option>
+          </select>
+        </h2>
+        <div id="historyFeed" class="history-feed"></div>
+      </div>
+    </section>
+
+    <!-- SECTION 4 : MÉMOIRE IA & GESTION PROFILS -->
+    <section id="panel-memory" class="section-panel">
+      <div class="card">
+        <h2>
+          <span>🧠 Mémoire IA de l'enfant sélectionné</span>
+          <div class="row">
+            <button id="consolidateMemBtn" type="button" class="primary" title="Résout les contradictions, supprime les doublons et sépare la fratrie">✨ Organiser</button>
+            <button id="setActiveDeviceBtn" type="button" class="success">✓ Activer sur la peluche</button>
+            <button id="deleteProfileBtn" type="button" class="danger" style="display: none;">Supprimer profil</button>
+            <button id="resetMemBtn" type="button" class="danger">🗑️ Effacer</button>
+          </div>
+        </h2>
+
+        <form id="parentMemoryForm" class="form-grid">
+          <div>
+            <label class="field-label">Prénom / Nom</label>
+            <input id="pmNom" type="text" placeholder="Ex: Wissem" />
+          </div>
+          <div>
+            <label class="field-label">Âge</label>
+            <input id="pmAge" type="text" placeholder="Ex: 13 ans" />
+          </div>
+          <div>
+            <label class="field-label">Classe / Situation familiale</label>
+            <input id="pmSituation" type="text" placeholder="Ex: 5ème, frère de Jessim" />
+          </div>
+          <div>
+            <label class="field-label">Personnalité</label>
+            <input id="pmPersonnalite" type="text" placeholder="Ex: Curieux, dynamique" />
+          </div>
+          <div class="full">
+            <label class="field-label">Style social</label>
+            <input id="pmStyleSocial" type="text" placeholder="Ex: Aime l'humour, aime les défis" />
+          </div>
+          <div class="full">
+            <label class="field-label">Besoins émotionnels (virgules)</label>
+            <input id="pmEmotionnel" type="text" placeholder="Ex: Encouragements, patience" />
+          </div>
+          <div>
+            <label class="field-label">Animaux à la maison</label>
+            <input id="pmAnimaux" type="text" placeholder="Ex: Chat Mochi" />
+          </div>
+          <div>
+            <label class="field-label">Amis</label>
+            <input id="pmAmis" type="text" placeholder="Ex: Amjad, Ismael" />
+          </div>
+          <div class="full">
+            <label class="field-label">Centres d'intérêt</label>
+            <input id="pmInterets" type="text" placeholder="Ex: Foot, VR, dinosaures" />
+          </div>
+          <div class="full">
+            <label class="field-label">Objectifs &amp; souhaits</label>
+            <input id="pmObjectifs" type="text" placeholder="Ex: Progresser en maths" />
+          </div>
+          <div class="full">
+            <label class="field-label">Préférences alimentaires</label>
+            <input id="pmAlimentation" type="text" placeholder="Ex: Sans arachides" />
+          </div>
+          <div class="full">
+            <label class="field-label">Résumé global</label>
+            <textarea id="pmResume" placeholder="Synthèse globale mémorisée par l'IA..."></textarea>
+          </div>
+          <div class="full">
+            <label class="field-label">Souvenirs récents enregistrés</label>
+            <div id="pmNotesBox" class="quote-box" style="color: var(--muted);">Aucun souvenir enregistré.</div>
+          </div>
+          <div class="full row" style="justify-content: space-between;">
+            <span id="pmStatus" style="font-size: 0.82rem; color: var(--success); font-weight: 600;"></span>
+            <button type="submit" class="primary">Enregistrer la mémoire</button>
+          </div>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <!-- Barre basse smartphone (iOS frosted) -->
+  <nav class="mobile-nav" id="mobileTabs">
+    <button type="button" class="active" data-tab="alerts"><span style="font-size:1.1rem;">🚨</span><span>Alertes</span></button>
+    <button type="button" data-tab="progress"><span style="font-size:1.1rem;">📊</span><span>Progrès</span></button>
+    <button type="button" data-tab="history"><span style="font-size:1.1rem;">💬</span><span>Chat</span></button>
+    <button type="button" data-tab="memory"><span style="font-size:1.1rem;">🧠</span><span>Mémoire</span></button>
+  </nav>
+
+<script>
+    const CATEGORY_LABELS = {
+      substances: '🚫 Drogues / Alcool / Tabac',
+      sexual_content: '🔞 Contenu sexuel inapproprié',
+      romantic_attachment: '💘 Attachement amoureux envers l’IA',
+      self_harm_distress: '🆘 Détresse / Harcèlement / Danger',
+      violence_danger: '⚠️ Violence / Objets dangereux',
+      prompt_injection: '🛡️ Tentative de contournement IA',
+      focus_abandoned: '⏱️ Session Focus arrêtée tôt'
+    };
+
+    const state = {
+      selectedProfileId: 'all',
+      activeDeviceProfileId: 'default',
+      activeTab: 'alerts',
+      data: null
+    };
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;');
+    }
+
+    function formatDate(iso) {
+      if (!iso) return '—';
+      const normalized = iso.includes('T') ? iso : `${iso.replace(' ', 'T')}Z`;
+      const d = new Date(normalized);
+      return Number.isNaN(d.getTime())
+        ? iso
+        : d.toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
+    }
+
+    function switchTab(tabName) {
+      state.activeTab = tabName;
+      document.querySelectorAll('.section-panel').forEach((el) => {
+        el.classList.toggle('active', el.id === `panel-${tabName}`);
+      });
+      document.querySelectorAll('[data-tab]').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.tab === tabName);
+      });
+    }
+
+    document.querySelectorAll('[data-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+    });
+
+    async function loadOverview() {
+      const res = await fetch(
+        `/api/parent/overview?profileId=${encodeURIComponent(state.selectedProfileId)}`
+      );
+      if (!res.ok) return;
+      state.data = await res.json();
+      state.activeDeviceProfileId = state.data.activeProfileId || 'default';
+      renderAll();
+    }
+
+    function renderAll() {
+      const d = state.data;
+      if (!d) return;
+
+      renderProfilesBar(d.profiles || [], d.activeProfileId);
+      renderKpis(d);
+      renderAlerts(d.alerts || []);
+      renderProgress(d.nodes || [], d.profiles || []);
+      renderHistory(d.history || [], d.profiles || []);
+      renderMemoryForm(d);
+    }
+
+    function renderProfilesBar(profiles, activeDeviceId) {
+      const bar = document.getElementById('profilesBar');
+      const pills = [
+        `<button type="button" class="profile-pill ${state.selectedProfileId === 'all' ? 'active' : ''}" data-pid="all">👨‍👩‍👧‍👦 Tous les enfants</button>`
+      ];
+
+      for (const p of profiles) {
+        const isLive = p.id === activeDeviceId;
+        const isSelected = p.id === state.selectedProfileId;
+        pills.push(
+          `<button type="button" class="profile-pill ${isSelected ? 'active' : ''}" data-pid="${escapeHtml(p.id)}">` +
+            `${isLive ? '<span class="live-dot" title="Actif sur la peluche"></span>' : ''}` +
+            `<span>${escapeHtml(p.avatar || '🧒')} ${escapeHtml(p.name)}</span>` +
+          `</button>`
+        );
+      }
+      pills.push('<button type="button" class="profile-pill" id="addChildBtn">＋ Ajouter un enfant</button>');
+      bar.innerHTML = pills.join('');
+
+      bar.querySelectorAll('[data-pid]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.selectedProfileId = btn.dataset.pid;
+          loadOverview();
+        });
+      });
+
+      document.getElementById('addChildBtn').addEventListener('click', async () => {
+        const name = prompt('Prénom du nouvel enfant (ex: Wissem, Jessim...) :');
+        if (!name || !name.trim()) return;
+        const res = await fetch('/api/profiles', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: name.trim(), avatar: '🧒' })
+        });
+        if (res.ok) {
+          const created = await res.json();
+          state.selectedProfileId = created.id;
+          await loadOverview();
+        }
+      });
+    }
+
+    function renderKpis(d) {
+      const unread = d.unreadAlerts || 0;
+      const nodes = d.nodes || [];
+      const mastered = nodes.filter((n) => Number(n.score_maitrise) >= 3).length;
+      const inProgress = nodes.filter((n) => n.score_maitrise === 1 || n.score_maitrise === 2).length;
+
+      document.getElementById('kpiAlertsVal').textContent = String(unread);
+      document.getElementById('kpiAlertsSub').textContent =
+        unread > 0 ? 'Vérification parentale recommandée' : 'Tout est calme';
+      document.getElementById('kpiAlertsCard').classList.toggle('alert-hot', unread > 0);
+
+      const badge = document.getElementById('tabAlertBadge');
+      badge.textContent = String(unread);
+      badge.style.display = unread > 0 ? 'inline-block' : 'none';
+
+      document.getElementById('kpiMasteredVal').textContent = String(mastered);
+      document.getElementById('kpiNodesSub').textContent = `Sur ${nodes.length} notions (${inProgress} en cours)`;
+      document.getElementById('kpiHistoryVal').textContent = String((d.history || []).length);
+
+      const selectedProfile = (d.profiles || []).find((p) => p.id === state.selectedProfileId);
+      document.getElementById('kpiProfileSub').textContent = selectedProfile
+        ? `Profil : ${selectedProfile.name}`
+        : 'Tous les enfants';
+
+      if (d.usage) {
+        document.getElementById('kpiQuotaVal').textContent = `${d.usage.requests} / ${d.usage.limit}`;
+      }
+      document.getElementById('kpiProviderSub').textContent = `Provider : ${d.provider || '—'}`;
+    }
+
+    function renderAlerts(alerts) {
+      const filter = document.getElementById('alertStatusFilter').value;
+      const filtered = filter === 'all' ? alerts : alerts.filter((a) => a.status === filter);
+      const container = document.getElementById('alertsList');
+
+      if (filtered.length === 0) {
+        container.innerHTML =
+          '<div class="empty-state">✅ Aucune alerte à afficher pour cette sélection.</div>';
+        return;
+      }
+
+      container.innerHTML = filtered
+        .map((a) => {
+          const catLabel = CATEGORY_LABELS[a.category] || a.category;
+          const statusLabel =
+            a.status === 'unread' ? '🔴 Non lue' : a.status === 'read' ? '👁️ Lue' : '✅ Résolue';
+          return `
+            <article class="alert-item ${escapeHtml(a.severity)} ${a.status === 'resolved' ? 'resolved' : ''}">
+              <div class="alert-head">
+                <div class="row">
+                  <span class="cat-pill ${escapeHtml(a.severity)}">${escapeHtml(catLabel)}</span>
+                  <strong>🧒 ${escapeHtml(a.speaker_name || a.profile_id)}</strong>
+                  <span style="color: var(--muted);">${statusLabel}</span>
+                </div>
+                <span style="color: var(--muted);">${escapeHtml(formatDate(a.created_at))}</span>
+              </div>
+              <div class="quote-box"><strong>Propos détecté :</strong> « ${escapeHtml(a.excerpt)} »</div>
+              ${a.assistant_reply ? `<div class="reply-box"><strong>Réponse de la peluche :</strong> ${escapeHtml(a.assistant_reply)}</div>` : ''}
+              <div class="row" style="justify-content: flex-end;">
+                ${a.status === 'unread' ? `<button type="button" data-alert-id="${a.id}" data-next-status="read">👁️ Marquer lu</button>` : ''}
+                ${a.status !== 'resolved' ? `<button type="button" class="success" data-alert-id="${a.id}" data-next-status="resolved">✅ Marquer résolu</button>` : ''}
+              </div>
+            </article>
+          `;
+        })
+        .join('');
+
+      container.querySelectorAll('[data-alert-id]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          await fetch(`/api/parent/alerts/${encodeURIComponent(btn.dataset.alertId)}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ status: btn.dataset.nextStatus })
+          });
+          await loadOverview();
+        });
+      });
+    }
+
+    function renderProgress(nodes, profiles = []) {
+      const container = document.getElementById('nodesList');
+      const profileById = new Map(profiles.map((p) => [p.id, p]));
+      const mastered = nodes.filter((n) => n.score_maitrise === 3).length;
+      document.getElementById('progressSummary').textContent =
+        nodes.length > 0 ? `${Math.round((mastered / nodes.length) * 100)}% maîtrisé` : 'Aucun cours importé';
+
+      if (nodes.length === 0) {
+        container.innerHTML =
+          '<div class="empty-state">Aucun cours importé pour ce profil pour le moment. Importez un cours depuis le simulateur.</div>';
+        return;
+      }
+
+      container.innerHTML = nodes
+        .map((n) => {
+          const s = Number(n.score_maitrise) || 0;
+          const segs = [1, 2, 3].map((lvl) => `<div class="seg ${s >= lvl ? `s${s}` : ''}"></div>`).join('');
+          const owner = profileById.get(n.profile_id || 'default');
+          const ownerTag = owner ? `${owner.avatar || '🧒'} ${owner.name}` : '';
+          const courseSub = [ownerTag, n.course_title].filter(Boolean).join(' • ');
+          return `
+            <div class="node-item">
+              <div class="row" style="justify-content: space-between;">
+                <strong style="font-size: 0.88rem;">${escapeHtml(n.titre)}</strong>
+                <span style="font-size: 0.7rem; color: var(--accent); text-transform: uppercase;">${escapeHtml(n.type)}</span>
+              </div>
+              ${courseSub ? `<div style="font-size: 0.72rem; color: var(--blue);">📘 ${escapeHtml(courseSub)}</div>` : ''}
+              <div style="font-size: 0.78rem; color: var(--muted);">${escapeHtml(n.resume || '—')}</div>
+              <div class="progress-segs">${segs}</div>
+              <div class="row" style="justify-content: space-between; font-size: 0.73rem; color: var(--muted);">
+                <span>Maîtrise ${s}/3</span>
+                <span>Dernière révision : ${n.last_seen ? escapeHtml(formatDate(n.last_seen)) : 'Jamais'}</span>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+    }
+
+    function renderHistory(history, profiles) {
+      const modeFilter = document.getElementById('historyModeFilter').value;
+      const filtered = modeFilter === 'all' ? history : history.filter((h) => h.mode === modeFilter);
+      const container = document.getElementById('historyFeed');
+      const nameById = new Map(profiles.map((p) => [p.id, p.name]));
+
+      if (filtered.length === 0) {
+        container.innerHTML = '<div class="empty-state">Aucun échange enregistré pour ce filtre.</div>';
+        return;
+      }
+
+      container.innerHTML = filtered
+        .map((h) => {
+          const who = h.role === 'user' ? `🧒 ${nameById.get(h.profile_id) || h.profile_id}` : '🧸 Peluche IA';
+          return `
+            <div class="bubble ${escapeHtml(h.role)}">
+              <div>${escapeHtml(h.content)}</div>
+              <div class="bubble-meta">${escapeHtml(who)} &bull; mode ${escapeHtml(h.mode)} &bull; ${escapeHtml(formatDate(h.created_at))}</div>
+            </div>
+          `;
+        })
+        .join('');
+      container.scrollTop = container.scrollHeight;
+    }
+
+    function getEditableProfileId() {
+      return state.selectedProfileId === 'all' ? state.activeDeviceProfileId : state.selectedProfileId;
+    }
+
+    function renderMemoryForm(d) {
+      const pid = getEditableProfileId();
+      const profile = (d.profiles || []).find((p) => p.id === pid);
+      const m = profile?.memory || d.activeMemory || {};
+
+      document.getElementById('deleteProfileBtn').style.display = pid !== 'default' ? 'inline-flex' : 'none';
+      document.getElementById('pmNom').value = m.nom || '';
+      document.getElementById('pmAge').value = m.age || '';
+      document.getElementById('pmSituation').value = m.situation_familiale || '';
+      document.getElementById('pmPersonnalite').value = m.personnalite || '';
+      document.getElementById('pmStyleSocial').value = m.style_social || '';
+      document.getElementById('pmEmotionnel').value = (m.besoins_emotionnels || []).join(', ');
+      document.getElementById('pmAnimaux').value = (m.animaux || []).join(', ');
+      document.getElementById('pmAmis').value = (m.amis || []).join(', ');
+      document.getElementById('pmInterets').value = (m.centres_interet || []).join(', ');
+      document.getElementById('pmObjectifs').value = (m.objectifs_souhaits || []).join(', ');
+      document.getElementById('pmAlimentation').value = (m.preferences_alimentaires || []).join(', ');
+      document.getElementById('pmResume').value = m.resume_global || '';
+
+      const notes = Array.isArray(m.notes) ? m.notes : [];
+      document.getElementById('pmNotesBox').innerHTML =
+        notes.length > 0
+          ? notes.map((n) => `• ${escapeHtml(n)}`).join('<br />')
+          : 'Aucun souvenir marquant enregistré.';
+    }
+
+    document.getElementById('alertStatusFilter').addEventListener('change', () => {
+      if (state.data) renderAlerts(state.data.alerts || []);
+    });
+
+    document.getElementById('historyModeFilter').addEventListener('change', () => {
+      if (state.data) renderHistory(state.data.history || [], state.data.profiles || []);
+    });
+
+    document.getElementById('refreshBtn').addEventListener('click', loadOverview);
+
+    document.getElementById('consolidateMemBtn').addEventListener('click', async () => {
+      const btn = document.getElementById('consolidateMemBtn');
+      const statusEl = document.getElementById('pmStatus');
+      const pid = getEditableProfileId();
+      btn.disabled = true;
+      btn.textContent = '⏳ Consolidation...';
+      statusEl.textContent = 'Tri des souvenirs, résolution des contradictions et séparation fratrie...';
+      try {
+        const res = await fetch(`/api/memory/consolidate?profileId=${encodeURIComponent(pid)}`, {
+          method: 'POST'
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.message || 'Erreur lors de la consolidation');
+        const sibNote = data.transferredSiblings?.length
+          ? ` — Faits transférés vers : ${data.transferredSiblings.map((s) => s.name).join(', ')}`
+          : '';
+        statusEl.textContent = `✨ Mémoire nettoyée : ${data.beforeNotesCount} → ${data.afterNotesCount} souvenirs${sibNote}.`;
+        await loadOverview();
+      } catch (err) {
+        statusEl.textContent = `⚠️ ${err.message}`;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '✨ Organiser la mémoire';
+      }
+    });
+
+    document.getElementById('setActiveDeviceBtn').addEventListener('click', async () => {
+      const pid = getEditableProfileId();
+      await fetch(`/api/profiles/${encodeURIComponent(pid)}/select`, { method: 'POST' });
+      await loadOverview();
+      document.getElementById('pmStatus').textContent = '✓ Profil activé sur la peluche.';
+    });
+
+    document.getElementById('deleteProfileBtn').addEventListener('click', async () => {
+      const pid = getEditableProfileId();
+      if (pid === 'default') return;
+      if (!confirm('Supprimer définitivement ce profil enfant, sa mémoire et son historique ?')) return;
+      await fetch(`/api/profiles/${encodeURIComponent(pid)}`, { method: 'DELETE' });
+      state.selectedProfileId = 'all';
+      await loadOverview();
+    });
+
+    document.getElementById('resetMemBtn').addEventListener('click', async () => {
+      const pid = getEditableProfileId();
+      if (!confirm('Effacer la mémoire personnelle et l’historique de cet enfant ?')) return;
+      await fetch(`/api/memory?profileId=${encodeURIComponent(pid)}`, { method: 'DELETE' });
+      await loadOverview();
+      document.getElementById('pmStatus').textContent = 'Mémoire réinitialisée.';
+    });
+
+    document.getElementById('parentMemoryForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const pid = getEditableProfileId();
+      const payload = {
+        nom: document.getElementById('pmNom').value.trim(),
+        age: document.getElementById('pmAge').value.trim(),
+        situation_familiale: document.getElementById('pmSituation').value.trim(),
+        personnalite: document.getElementById('pmPersonnalite').value.trim(),
+        style_social: document.getElementById('pmStyleSocial').value.trim(),
+        besoins_emotionnels: document.getElementById('pmEmotionnel').value,
+        animaux: document.getElementById('pmAnimaux').value,
+        amis: document.getElementById('pmAmis').value,
+        centres_interet: document.getElementById('pmInterets').value,
+        objectifs_souhaits: document.getElementById('pmObjectifs').value,
+        preferences_alimentaires: document.getElementById('pmAlimentation').value,
+        resume_global: document.getElementById('pmResume').value.trim()
+      };
+      const res = await fetch(`/api/memory?profileId=${encodeURIComponent(pid)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (res.ok) {
+        document.getElementById('pmStatus').textContent = '✓ Mémoire enregistrée.';
+        await loadOverview();
+      }
+    });
+
+    loadOverview();
+    setInterval(loadOverview, 10000);
+
+    // Thème Clair / Sombre synchronisé avec le simulateur (localStorage: peluche_theme)
+    const themeToggleBtn = document.getElementById('themeToggleBtn');
+    const themeToggleIcon = document.getElementById('themeToggleIcon');
+    const metaThemeColor = document.querySelector('meta[name="theme-color"]');
+
+    function applyTheme(theme) {
+      const next = theme === 'dark' ? 'dark' : 'light';
+      document.documentElement.dataset.theme = next;
+      try { localStorage.setItem('peluche_theme', next); } catch { /* ignore */ }
+      if (themeToggleIcon) themeToggleIcon.textContent = next === 'dark' ? '☀️' : '🌙';
+      if (metaThemeColor) metaThemeColor.setAttribute('content', next === 'dark' ? '#000000' : '#f5f5f7');
+    }
+
+    const savedTheme = (() => {
+      try {
+        return localStorage.getItem('peluche_theme') ||
+          (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      } catch {
+        return 'light';
+      }
+    })();
+    applyTheme(savedTheme);
+
+    themeToggleBtn?.addEventListener('click', () => {
+      const current = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+      applyTheme(current === 'dark' ? 'light' : 'dark');
+    });
+
+    window.addEventListener('storage', (e) => {
+      if (e.key === 'peluche_theme' && e.newValue) {
+        applyTheme(e.newValue);
+      }
+    });
+  </script>
+</body>
+</html>

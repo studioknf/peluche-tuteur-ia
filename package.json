@@ -1,0 +1,23 @@
+{
+  "name": "tuteur-ia",
+  "version": "1.0.0",
+  "description": "Backend temps réel léger, simulateur 360x360 et infrastructure Docker pour Compagnon d'Étude IA en Peluche (ESP32-S3)",
+  "type": "module",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "dev": "node --watch-path=src src/server.js",
+    "start": "node src/server.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.7.0",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "fflate": "^0.8.4",
+    "multer": "^2.5.0",
+    "ws": "^8.18.0"
+  }
+}

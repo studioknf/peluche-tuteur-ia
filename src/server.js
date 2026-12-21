@@ -1,0 +1,2217 @@
+import 'dotenv/config';
+import crypto from 'node:crypto';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import express from 'express';
+import multer from 'multer';
+import { WebSocket, WebSocketServer } from 'ws';
+
+import { initDb } from './db.js';
+import { createAIProvider } from './providers/index.js';
+import { MAX_FILE_SIZE_BYTES, parseUploadedCourseFile } from './services/files.js';
+import { computeFocusPlan } from './services/focus.js';
+import { createPerplexitySearchProvider } from './services/search.js';
+import { createElevenLabsProvider, getSavedTtsConfig, saveTtsConfig } from './services/tts.js';
+import {
+  appendChatHistory,
+  consolidateProfileMemory,
+  countUnreadAlerts,
+  createProfile,
+  deleteNode,
+  deleteProfile,
+  getBossEligibleNodes,
+  getContextSubgraph,
+  getNextNodeToReview,
+  getNodeById,
+  getProfileById,
+  getRecentChatHistory,
+  getUserMemory,
+  getWeakNodes,
+  ingestCourse,
+  listEdges,
+  listNodes,
+  listParentAlerts,
+  listProfiles,
+  reassignNodesProfile,
+  recordParentAlert,
+  resetUserMemory,
+  updateParentAlertStatus,
+  updateUserMemory,
+  upsertEdge,
+  upsertNode
+} from './services/graph.js';
+import { handleTutorTurn, normalizeMode, pickCrowdControlReply } from './services/tutor.js';
+import { createUsageQuotaMiddleware, getDailyUsage, recordUsage } from './services/usage.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const PUBLIC_DIR = path.resolve(__dirname, '..', 'public');
+
+const HEARTBEAT_INTERVAL_MS = 20_000;
+const BOSS_QUESTION_SECONDS = 10;
+const RAID_DURATION_SECONDS = 5 * 60;
+const DEFAULT_FREE_CHAT_NUDGE_MS = 5 * 60 * 1000;
+
+const BOSS_HYPE_INTROS = [
+  "J'espère pour toi que tu es prêt car moi je rigole pas !",
+  "Mode Rouge activé ! J'espère pour toi que tu es prêt car moi je rigole pas !",
+  "Finie la rigolade, je passe en Mode Rouge ! Accroche-toi, zéro indice !",
+  "Transformation en tuteur ultra-sérieux ! Prépare-toi, je ne vais rien laisser passer !"
+];
+
+function pickBossHypeIntro() {
+  return BOSS_HYPE_INTROS[Math.floor(Math.random() * BOSS_HYPE_INTROS.length)];
+}
+
+/**
+ * Comparaison en temps constant du DEVICE_TOKEN pour prévenir les attaques temporelles.
+ */
+export function verifyDeviceToken(providedToken, expectedToken) {
+  if (!expectedToken || !providedToken) return false;
+  const a = Buffer.from(String(providedToken));
+  const b = Buffer.from(String(expectedToken));
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+/**
+ * Extrait le jeton d'authentification depuis :
+ * 1) Header HTTP `Authorization: Bearer <DEVICE_TOKEN>` (prioritaire, utilisé par l'ESP32-S3)
+ * 2) Query param `?token=<DEVICE_TOKEN>` (utilisé par les clients WebSocket navigateur)
+ */
+export function extractWsToken(req) {
+  const authHeader = req.headers?.authorization || '';
+  if (authHeader.startsWith('Bearer ')) {
+    return authHeader.slice(7).trim();
+  }
+  try {
+    const parsedUrl = new URL(req.url || '/', 'http://localhost');
+    return parsedUrl.searchParams.get('token') || '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Construit et câble l'application Express + serveur HTTP + WebSocket (/ws).
+ */
+export function createTuteurServer(options = {}) {
+  const db = options.db || initDb(options.dbPath || process.env.DB_PATH || './data/tuteur.db');
+  const provider = options.provider || createAIProvider(options.aiConfig);
+  const searchProvider = options.searchProvider || createPerplexitySearchProvider(options.searchConfig);
+  const ttsProvider = options.ttsProvider || createElevenLabsProvider(options.ttsConfig);
+  const deviceToken = options.deviceToken ?? process.env.DEVICE_TOKEN ?? 'dev-local-token';
+  const maxRequests = options.maxRequests ?? undefined;
+  const freeChatNudgeMs =
+    Number.isFinite(options.freeChatNudgeMs) && options.freeChatNudgeMs > 0
+      ? options.freeChatNudgeMs
+      : DEFAULT_FREE_CHAT_NUDGE_MS;
+
+  if (!process.env.DEVICE_TOKEN && !options.deviceToken) {
+    console.warn(
+      '[Sécurité] DEVICE_TOKEN absent de .env : utilisation du token de développement "dev-local-token".'
+    );
+  }
+
+  const app = express();
+  app.use(express.json({ limit: '1mb' }));
+  app.use(express.static(PUBLIC_DIR));
+
+  // État temps réel partagé (synchronisé en miroir entre ESP32-S3 et simulateur 360x360)
+  const sharedState = {
+    emotion: 'idle',
+    mode: 'libre',
+    strict: false,
+    profileId: 'default',
+    nodeId: getNextNodeToReview(db, 'default')?.id || null,
+    battery: 85,
+    lowBatteryAlerted: false,
+    pomodoro: {
+      active: false,
+      running: false,
+      phase: 'work',
+      cycle: 1,
+      totalCycles: 2,
+      workMinutes: 25,
+      breakMinutes: 5,
+      profileTag: 'Standard',
+      totalSeconds: 25 * 60,
+      remainingSeconds: 25 * 60,
+      updatedAt: Date.now()
+    },
+    breathing: {
+      active: false,
+      durationSeconds: 60,
+      startedAt: null
+    },
+    boss: {
+      active: false,
+      nodeId: null,
+      streak: 0,
+      required: 3,
+      timerSeconds: BOSS_QUESTION_SECONDS,
+      questionStartedAt: null
+    },
+    raid: {
+      active: false,
+      durationSeconds: RAID_DURATION_SECONDS,
+      startedAt: null
+    },
+    isProcessingTurn: false,
+    lastProcessingMessage: '',
+    lastCrowdWarningAt: 0,
+    bossOfferPendingNodeId: null,
+    pendingFocusExit: null,
+    freeChatSession: {
+      startedAt: null,
+      lastMessageAt: null,
+      messageCount: 0,
+      lastNudgeAt: null,
+      nudgeCount: 0,
+      pendingOfferActive: false,
+      pendingOfferNodeId: null
+    },
+    // Historique en RAM par profil enfant (chargé depuis SQLite pour éviter tout mélange Wissem/Jessim)
+    historyByProfile: new Map()
+  };
+
+  const FREE_CHAT_IDLE_RESET_MS = 15 * 60 * 1000;
+
+  function resetFreeChatSession() {
+    sharedState.freeChatSession = {
+      startedAt: null,
+      lastMessageAt: null,
+      messageCount: 0,
+      lastNudgeAt: null,
+      nudgeCount: 0,
+      pendingOfferActive: false,
+      pendingOfferNodeId: null
+    };
+  }
+
+  function syncFreeChatSessionForMode(nextMode) {
+    if (nextMode !== 'libre') {
+      resetFreeChatSession();
+    }
+    // En mode libre, le chrono des 5 min ne démarre qu'au 1er vrai message échangé (pas pendant l'attente à vide)
+  }
+
+  function computeFreeChatNudge(mode, profileId = sharedState.profileId) {
+    if (
+      mode !== 'libre' ||
+      sharedState.pomodoro.active ||
+      sharedState.boss.active ||
+      sharedState.raid.active
+    ) {
+      return null;
+    }
+    const now = Date.now();
+    const s = sharedState.freeChatSession;
+
+    // Si aucun message encore échangé, ou longue pause > 15 min : on démarre une nouvelle session libre
+    if (!s.startedAt || (s.lastMessageAt && now - s.lastMessageAt > FREE_CHAT_IDLE_RESET_MS)) {
+      s.startedAt = now;
+      s.lastMessageAt = now;
+      s.messageCount = 1;
+      s.lastNudgeAt = null;
+      return null;
+    }
+
+    s.lastMessageAt = now;
+    s.messageCount += 1;
+
+    const elapsedMs = now - s.startedAt;
+    const sinceLastNudgeMs = s.lastNudgeAt ? now - s.lastNudgeAt : elapsedMs;
+
+    if (s.messageCount >= 2 && elapsedMs >= freeChatNudgeMs && sinceLastNudgeMs >= freeChatNudgeMs) {
+      return {
+        shouldNudge: true,
+        elapsedMinutes: Math.max(5, Math.floor(elapsedMs / 60_000)),
+        suggestedNode: getNextNodeToReview(db, profileId) || null
+      };
+    }
+    return null;
+  }
+
+  function markFreeChatNudgeDelivered(nudgeInfo) {
+    if (!nudgeInfo?.triggered) return;
+    sharedState.freeChatSession.lastNudgeAt = Date.now();
+    sharedState.freeChatSession.nudgeCount += 1;
+    sharedState.freeChatSession.pendingOfferActive = true;
+    sharedState.freeChatSession.pendingOfferNodeId = nudgeInfo.suggestedNodeId || null;
+  }
+
+  function getProfileHistory(profileId = sharedState.profileId) {
+    const pid = profileId || 'default';
+    if (!sharedState.historyByProfile.has(pid)) {
+      const loaded = getRecentChatHistory(db, 10, pid).map((h) => ({
+        role: h.role,
+        content: h.content
+      }));
+      sharedState.historyByProfile.set(pid, loaded);
+    }
+    return sharedState.historyByProfile.get(pid);
+  }
+
+  function pushProfileHistory(profileId, role, content) {
+    const hist = getProfileHistory(profileId);
+    hist.push({ role, content: String(content).slice(0, 600) });
+    if (hist.length > 10) {
+      sharedState.historyByProfile.set(profileId || 'default', hist.slice(-10));
+    }
+  }
+
+  const STOP_COMMAND_RE = /^(stop|arr[êe]te|stop\s+arr[êe]te|arr[êe]te\s+tout|quitter|pause|annuler?)\b[!.\s]*$/i;
+  const AFFIRMATIVE_RE = /^(oui|ouais|yep|ok|okay|go|vas[- ]?y|c[' ]?est parti|carr[ée]ment|grave|chiche|je suis pr[êe]t|je suis l[àa]|on reprend|on tente|allons[- ]?y|let'?s go)\b/i;
+  const KEEP_FOCUS_RE = /^(non|nan|nope|je continue|on continue|finalement non|annule|je reste|pas grave|c[' ]?est bon je continue)\b/i;
+  const EXPLICIT_BOSS_RE = /\b(boss final|mode rouge|tuteur s[ée]rieux|mode s[ée]rieux)\b/i;
+
+  function getLivePomodoro() {
+    if (!sharedState.pomodoro.running) {
+      return {
+        active: Boolean(sharedState.pomodoro.active),
+        running: false,
+        phase: sharedState.pomodoro.phase || 'work',
+        remainingSeconds: sharedState.pomodoro.remainingSeconds,
+        remainingMinutes: sharedState.pomodoro.remainingSeconds / 60
+      };
+    }
+    const elapsedSec = (Date.now() - sharedState.pomodoro.updatedAt) / 1000;
+    const remainingSeconds = Math.max(0, Math.round(sharedState.pomodoro.remainingSeconds - elapsedSec));
+    const isWorkGuardActive = remainingSeconds > 0 && sharedState.pomodoro.phase === 'work';
+    return {
+      active: Boolean(sharedState.pomodoro.active),
+      // La garde anti-distraction ne s'applique QUE pendant la phase 'work' (jamais pendant la pause !)
+      running: isWorkGuardActive,
+      phase: sharedState.pomodoro.phase || 'work',
+      remainingSeconds,
+      remainingMinutes: remainingSeconds / 60
+    };
+  }
+
+  function getLiveRaid() {
+    if (!sharedState.raid.active || !sharedState.raid.startedAt) {
+      return { active: false, durationSeconds: RAID_DURATION_SECONDS, remainingSeconds: 0 };
+    }
+    const elapsedSec = (Date.now() - sharedState.raid.startedAt) / 1000;
+    const remainingSeconds = Math.max(0, Math.round(sharedState.raid.durationSeconds - elapsedSec));
+    if (remainingSeconds <= 0) {
+      sharedState.raid.active = false;
+      sharedState.raid.startedAt = null;
+      return { active: false, durationSeconds: RAID_DURATION_SECONDS, remainingSeconds: 0 };
+    }
+    return {
+      active: true,
+      durationSeconds: sharedState.raid.durationSeconds,
+      remainingSeconds,
+      startedAt: sharedState.raid.startedAt
+    };
+  }
+
+  const server = http.createServer(app);
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 512 * 1024 });
+
+  function broadcast(payload, excludeWs = null) {
+    const serialized = JSON.stringify(payload);
+    for (const client of wss.clients) {
+      if (client !== excludeWs && client.readyState === WebSocket.OPEN) {
+        client.send(serialized);
+      }
+    }
+  }
+
+  function pushHistory(role, content, profileId = sharedState.profileId) {
+    pushProfileHistory(profileId, role, content);
+  }
+
+  // --- Authentification stricte lors de l'upgrade WebSocket sur /ws ---
+  server.on('upgrade', (req, socket, head) => {
+    let pathname = '/';
+    try {
+      pathname = new URL(req.url || '/', 'http://localhost').pathname;
+    } catch {
+      socket.write('HTTP/1.1 400 Bad Request\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+
+    if (pathname !== '/ws' && !pathname.startsWith('/ws/')) {
+      socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+
+    const token = extractWsToken(req);
+    if (!verifyDeviceToken(token, deviceToken)) {
+      socket.write('HTTP/1.1 401 Unauthorized\r\nContent-Type: text/plain\r\n\r\nInvalid DEVICE_TOKEN');
+      socket.destroy();
+      return;
+    }
+
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      wss.emit('connection', ws, req);
+    });
+  });
+
+  // --- Heartbeat Ping/Pong toutes les 20s (détection rapide des coupures Wi-Fi ESP32) ---
+  const heartbeatInterval = setInterval(() => {
+    for (const ws of wss.clients) {
+      if (ws.isAlive === false) {
+        ws.terminate();
+        continue;
+      }
+      ws.isAlive = false;
+      try {
+        ws.ping();
+      } catch {
+        ws.terminate();
+      }
+    }
+  }, HEARTBEAT_INTERVAL_MS);
+  heartbeatInterval.unref?.();
+
+  // --- Gestion des connexions WebSocket (/ws) ---
+  wss.on('connection', (ws) => {
+    const clientId = crypto.randomBytes(4).toString('hex');
+    ws.clientId = clientId;
+    ws.isAlive = true;
+    ws.audioSession = null;
+
+    ws.on('pong', () => {
+      ws.isAlive = true;
+    });
+
+    const livePomo = getLivePomodoro();
+    const liveRaid = getLiveRaid();
+
+    // Envoi immédiat de l'état courant au client qui vient de se connecter
+    ws.send(
+      JSON.stringify({
+        type: 'connected',
+        clientId,
+        provider: provider.name,
+        model: provider.model,
+        webSearch: {
+          enabled: Boolean(searchProvider.isConfigured),
+          provider: searchProvider.name,
+          model: searchProvider.model
+        },
+        tts: {
+          enabled: Boolean(ttsProvider.isConfigured),
+          provider: ttsProvider.name,
+          modelId: ttsProvider.modelId,
+          ...getSavedTtsConfig(db)
+        },
+        state: {
+          emotion: sharedState.emotion,
+          mode: sharedState.mode,
+          strict: sharedState.strict,
+          profileId: sharedState.profileId,
+          nodeId: sharedState.nodeId,
+          battery: sharedState.battery,
+          pomodoro: {
+            ...sharedState.pomodoro,
+            running: livePomo.running,
+            remainingSeconds: livePomo.remainingSeconds
+          },
+          breathing: sharedState.breathing,
+          boss: sharedState.boss,
+          raid: liveRaid
+        },
+        profiles: listProfiles(db),
+        focusPlan: computeFocusPlan(getUserMemory(db, sharedState.profileId)),
+        unreadAlerts: countUnreadAlerts(db),
+        usage: getDailyUsage(db, maxRequests)
+      })
+    );
+
+    ws.on('message', async (data, isBinary) => {
+      // =======================================================================
+      // 1. HANDLER FRAMES BINAIRES (Flux Audio Opus Xiaozhi-ESP32)
+      //    Règle sécurité : JAMAIS d'écriture audio brute sur disque.
+      // =======================================================================
+      if (isBinary) {
+        const frameBuffer = Buffer.isBuffer(data) ? data : Buffer.from(data);
+        if (!ws.audioSession) {
+          ws.audioSession = provider.createAudioStreamSession({
+            clientId,
+            mode: sharedState.mode,
+            nodeId: sharedState.nodeId
+          });
+          sharedState.emotion = 'listening';
+          broadcast({
+            type: 'state_sync',
+            emotion: 'listening',
+            source: 'esp32_audio',
+            codec: 'opus'
+          });
+        }
+
+        const frameStatus = provider.handleOpusFrame(ws.audioSession, frameBuffer);
+        if (frameStatus.framesReceived % 10 === 1) {
+          broadcast(
+            {
+              type: 'audio_activity',
+              clientId,
+              codec: 'opus',
+              framesReceived: frameStatus.framesReceived,
+              bytesReceived: frameStatus.bytesReceived
+            },
+            ws
+          );
+        }
+        return;
+      }
+
+      // =======================================================================
+      // 2. HANDLER MESSAGES JSON TEMPS RÉEL
+      // =======================================================================
+      let msg;
+      try {
+        msg = JSON.parse(data.toString('utf8'));
+      } catch {
+        ws.send(JSON.stringify({ type: 'error', message: 'Message JSON invalide.' }));
+        return;
+      }
+
+      switch (msg.type) {
+        case 'ping': {
+          ws.send(JSON.stringify({ type: 'pong', ts: Date.now() }));
+          break;
+        }
+
+        case 'audio_start': {
+          ws.audioSession = provider.createAudioStreamSession({
+            clientId,
+            mode: sharedState.mode,
+            nodeId: sharedState.nodeId
+          });
+          sharedState.emotion = 'listening';
+          broadcast({ type: 'state_sync', emotion: 'listening', source: clientId });
+          break;
+        }
+
+        case 'audio_end': {
+          const summary = provider.closeAudioStreamSession(ws.audioSession);
+          ws.audioSession = null;
+          sharedState.emotion = sharedState.strict ? 'serious' : 'thinking';
+          broadcast({ type: 'state_sync', emotion: sharedState.emotion, audioSummary: summary });
+          break;
+        }
+
+        case 'tap': {
+          // Si la peluche attend le retour de l'enfant après une pause Focus, un tap lance le bloc suivant !
+          if (sharedState.pomodoro.active && sharedState.pomodoro.phase === 'waiting_resume') {
+            sharedState.pomodoro.phase = 'work';
+            sharedState.pomodoro.running = true;
+            sharedState.pomodoro.totalSeconds = sharedState.pomodoro.workMinutes * 60;
+            sharedState.pomodoro.remainingSeconds = sharedState.pomodoro.workMinutes * 60;
+            sharedState.pomodoro.updatedAt = Date.now();
+            sharedState.emotion = 'happy';
+
+            broadcast({ type: 'pomodoro', pomodoro: sharedState.pomodoro, source: clientId });
+            broadcast({
+              type: 'tutor_reply',
+              text: `Top, tu es de retour ! C'est parti pour le bloc ${sharedState.pomodoro.cycle} sur ${sharedState.pomodoro.totalCycles} (${sharedState.pomodoro.workMinutes} min) !`,
+              emotion: 'happy',
+              mode: sharedState.mode,
+              latencyMs: 0
+            });
+            break;
+          }
+
+          sharedState.emotion = 'surprised';
+          broadcast({
+            type: 'tap',
+            x: Number(msg.x) || 180,
+            y: Number(msg.y) || 180,
+            emotion: 'surprised',
+            source: clientId,
+            ts: Date.now()
+          });
+          break;
+        }
+
+        case 'set_state': {
+          if (msg.emotion) sharedState.emotion = String(msg.emotion);
+          if (msg.mode) {
+            sharedState.mode = normalizeMode(msg.mode);
+            syncFreeChatSessionForMode(sharedState.mode);
+          }
+          if (typeof msg.strict === 'boolean') {
+            sharedState.strict = msg.strict;
+            if (msg.strict && !msg.emotion) sharedState.emotion = 'serious';
+          }
+          if (msg.nodeId !== undefined) sharedState.nodeId = msg.nodeId || null;
+          if (msg.profileId && getProfileById(db, msg.profileId)) {
+            if (msg.profileId !== sharedState.profileId) {
+              resetFreeChatSession();
+              sharedState.profileId = msg.profileId;
+              sharedState.nodeId = getNextNodeToReview(db, msg.profileId)?.id || null;
+            }
+          }
+
+          broadcast({
+            type: 'state_sync',
+            emotion: sharedState.emotion,
+            mode: sharedState.mode,
+            strict: sharedState.strict,
+            profileId: sharedState.profileId,
+            nodeId: sharedState.nodeId,
+            source: clientId
+          });
+          break;
+        }
+
+        case 'set_profile': {
+          const target = msg.profileId ? getProfileById(db, msg.profileId) : null;
+          if (!target) break;
+          if (target.id !== sharedState.profileId) {
+            resetFreeChatSession();
+          }
+          sharedState.profileId = target.id;
+          sharedState.nodeId = getNextNodeToReview(db, target.id)?.id || null;
+          broadcast({
+            type: 'profile_changed',
+            profileId: target.id,
+            nodeId: sharedState.nodeId,
+            profile: target,
+            profiles: listProfiles(db),
+            memory: target.memory
+          });
+          break;
+        }
+
+        case 'device_telemetry': {
+          if (Number.isFinite(Number(msg.battery))) {
+            sharedState.battery = Math.max(0, Math.min(100, Math.round(Number(msg.battery))));
+          }
+          broadcast({
+            type: 'device_telemetry',
+            battery: sharedState.battery,
+            source: clientId
+          });
+
+          // Alerte vocale fatiguée automatique dès que la batterie descend à <= 10 % (hystérésis à > 15 %)
+          if (sharedState.battery <= 10 && !sharedState.lowBatteryAlerted) {
+            sharedState.lowBatteryAlerted = true;
+            sharedState.emotion = 'idle';
+            const mem = getUserMemory(db, sharedState.profileId);
+            const childName = mem?.nom && mem.nom !== 'Étudiant' ? ` ${mem.nom}` : '';
+            const tiredText = `Ouaaah... bip-bip ! Oh là là${childName}, je viens de bâiller, il ne me reste plus que ${sharedState.battery} pour cent de batterie ! Tu peux me brancher pour me recharger s'il te plaît ?`;
+
+            broadcast({
+              type: 'state_sync',
+              emotion: 'idle',
+              mode: sharedState.mode,
+              source: 'battery_guard'
+            });
+            broadcast({
+              type: 'tutor_reply',
+              text: tiredText,
+              emotion: 'idle',
+              mode: sharedState.mode,
+              lowBattery: true,
+              strict: false,
+              nodeId: sharedState.nodeId,
+              latencyMs: 0
+            });
+          } else if (sharedState.battery > 15 && sharedState.lowBatteryAlerted) {
+            sharedState.lowBatteryAlerted = false;
+          }
+          break;
+        }
+
+        case 'pomodoro': {
+          const action = msg.action || 'toggle';
+          if (action === 'start') {
+            // Mode FOCUS complet adapté à l'âge & aux objectifs de l'enfant actif
+            if (sharedState.breathing.active) {
+              sharedState.breathing = { active: false, durationSeconds: 60, startedAt: null };
+              broadcast({ type: 'breathing', breathing: sharedState.breathing });
+            }
+            if (sharedState.boss.active) {
+              sharedState.boss.active = false;
+              broadcast({ type: 'boss_state', boss: sharedState.boss });
+            }
+            if (sharedState.raid.active) {
+              sharedState.raid.active = false;
+              sharedState.raid.startedAt = null;
+              broadcast({ type: 'raid_state', raid: getLiveRaid() });
+            }
+
+            const startingFresh = !sharedState.pomodoro.active;
+            if (startingFresh) {
+              const plan = computeFocusPlan(getUserMemory(db, sharedState.profileId));
+              sharedState.pomodoro = {
+                active: true,
+                running: true,
+                phase: 'work',
+                cycle: 1,
+                totalCycles: plan.totalCycles,
+                workMinutes: plan.workMinutes,
+                breakMinutes: plan.breakMinutes,
+                profileTag: plan.profileTag,
+                totalSeconds: plan.workMinutes * 60,
+                remainingSeconds: plan.workMinutes * 60,
+                updatedAt: Date.now()
+              };
+              if (sharedState.mode === 'libre') {
+                sharedState.mode = 'quiz';
+                syncFreeChatSessionForMode('quiz');
+                broadcast({ type: 'state_sync', mode: sharedState.mode, emotion: 'idle' });
+              }
+              broadcast({
+                type: 'tutor_reply',
+                text: `Session Focus adaptée lancée (${plan.workMinutes} min de travail, ${plan.breakMinutes} min de pause, ${plan.totalCycles} cycles) ! Tu peux me poser tes questions de cours ou réviser pendant le bloc 1 sur ${plan.totalCycles}.`,
+                emotion: 'happy',
+                mode: sharedState.mode,
+                latencyMs: 0
+              });
+            } else {
+              sharedState.pomodoro.running = true;
+              if (Number.isFinite(msg.remainingSeconds)) {
+                sharedState.pomodoro.remainingSeconds = Math.max(0, Math.trunc(msg.remainingSeconds));
+              }
+              sharedState.pomodoro.updatedAt = Date.now();
+            }
+            broadcast({ type: 'pomodoro', pomodoro: sharedState.pomodoro, source: clientId });
+          } else if (action === 'next_phase') {
+            if (!sharedState.pomodoro.active) break;
+
+            if (sharedState.pomodoro.phase === 'work') {
+              if (sharedState.pomodoro.cycle >= sharedState.pomodoro.totalCycles) {
+                // Fin complète de la session Focus -> félicitations + passage automatique en mode LIBRE !
+                const plan = computeFocusPlan(getUserMemory(db, sharedState.profileId));
+                sharedState.pomodoro = {
+                  active: false,
+                  running: false,
+                  phase: 'work',
+                  cycle: 1,
+                  totalCycles: plan.totalCycles,
+                  workMinutes: plan.workMinutes,
+                  breakMinutes: plan.breakMinutes,
+                  profileTag: plan.profileTag,
+                  totalSeconds: plan.workMinutes * 60,
+                  remainingSeconds: plan.workMinutes * 60,
+                  updatedAt: Date.now()
+                };
+                sharedState.mode = 'libre';
+                syncFreeChatSessionForMode('libre');
+                sharedState.emotion = 'happy';
+                broadcast({ type: 'pomodoro', pomodoro: sharedState.pomodoro, completed: true });
+                broadcast({ type: 'state_sync', mode: 'libre', emotion: 'happy' });
+                broadcast({
+                  type: 'tutor_reply',
+                  text: "Bravo, ta session Focus complète est terminée ! Tu as assuré, je passe en mode Discussion libre pour te détendre !",
+                  emotion: 'happy',
+                  mode: 'libre',
+                  latencyMs: 0
+                });
+              } else {
+                // Transition Travail -> Pause Pomodoro intégrée (commence par 60 s de respiration guidée)
+                sharedState.pomodoro.phase = 'break';
+                sharedState.pomodoro.running = true;
+                sharedState.pomodoro.totalSeconds = sharedState.pomodoro.breakMinutes * 60;
+                sharedState.pomodoro.remainingSeconds = sharedState.pomodoro.breakMinutes * 60;
+                sharedState.pomodoro.updatedAt = Date.now();
+
+                sharedState.breathing = { active: true, durationSeconds: 60, startedAt: Date.now() };
+                sharedState.emotion = 'happy';
+
+                broadcast({ type: 'pomodoro', pomodoro: sharedState.pomodoro });
+                broadcast({ type: 'breathing', breathing: sharedState.breathing });
+                broadcast({
+                  type: 'tutor_reply',
+                  text: `Super travail ! Bloc ${sharedState.pomodoro.cycle} terminé : c'est l'heure de ta pause de ${sharedState.pomodoro.breakMinutes} minutes. On commence par 60 secondes de respiration calme !`,
+                  emotion: 'happy',
+                  mode: sharedState.mode,
+                  latencyMs: 0
+                });
+              }
+            } else if (sharedState.pomodoro.phase === 'break') {
+              // Fin de pause -> attend le retour de l'enfant ("c'est parti" ou tap écran) avant de lancer le chrono !
+              sharedState.breathing = { active: false, durationSeconds: 60, startedAt: null };
+              sharedState.pomodoro.phase = 'waiting_resume';
+              sharedState.pomodoro.cycle += 1;
+              sharedState.pomodoro.running = false;
+              sharedState.pomodoro.totalSeconds = sharedState.pomodoro.workMinutes * 60;
+              sharedState.pomodoro.remainingSeconds = sharedState.pomodoro.workMinutes * 60;
+              sharedState.pomodoro.updatedAt = Date.now();
+              sharedState.emotion = 'surprised';
+
+              broadcast({ type: 'breathing', breathing: sharedState.breathing });
+              broadcast({ type: 'pomodoro', pomodoro: sharedState.pomodoro });
+              broadcast({
+                type: 'tutor_reply',
+                text: `Pause terminée, on reprend ! Dis-moi « c'est parti » ou touche mon écran quand tu es prêt pour le bloc ${sharedState.pomodoro.cycle} sur ${sharedState.pomodoro.totalCycles} !`,
+                emotion: 'surprised',
+                mode: sharedState.mode,
+                latencyMs: 0
+              });
+            } else if (sharedState.pomodoro.phase === 'waiting_resume') {
+              // Confirmation explicite de reprise (bouton Phase suiv. ou Focus)
+              sharedState.pomodoro.phase = 'work';
+              sharedState.pomodoro.running = true;
+              sharedState.pomodoro.totalSeconds = sharedState.pomodoro.workMinutes * 60;
+              sharedState.pomodoro.remainingSeconds = sharedState.pomodoro.workMinutes * 60;
+              sharedState.pomodoro.updatedAt = Date.now();
+              sharedState.emotion = 'happy';
+
+              broadcast({ type: 'pomodoro', pomodoro: sharedState.pomodoro });
+              broadcast({
+                type: 'tutor_reply',
+                text: `C'est parti pour le bloc ${sharedState.pomodoro.cycle} sur ${sharedState.pomodoro.totalCycles} (${sharedState.pomodoro.workMinutes} min) ! Je suis là si tu as besoin.`,
+                emotion: 'happy',
+                mode: sharedState.mode,
+                latencyMs: 0
+              });
+            }
+          } else if (action === 'resume_confirm') {
+            if (sharedState.pomodoro.active && sharedState.pomodoro.phase === 'waiting_resume') {
+              sharedState.pomodoro.phase = 'work';
+              sharedState.pomodoro.running = true;
+              sharedState.pomodoro.totalSeconds = sharedState.pomodoro.workMinutes * 60;
+              sharedState.pomodoro.remainingSeconds = sharedState.pomodoro.workMinutes * 60;
+              sharedState.pomodoro.updatedAt = Date.now();
+              sharedState.emotion = 'happy';
+
+              broadcast({ type: 'pomodoro', pomodoro: sharedState.pomodoro, source: clientId });
+              broadcast({
+                type: 'tutor_reply',
+                text: `Top, tu es de retour ! C'est parti pour le bloc ${sharedState.pomodoro.cycle} sur ${sharedState.pomodoro.totalCycles} (${sharedState.pomodoro.workMinutes} min) !`,
+                emotion: 'happy',
+                mode: sharedState.mode,
+                latencyMs: 0
+              });
+            }
+          } else if (action === 'request_exit') {
+            if (!sharedState.pomodoro.active) break;
+            const live = getLivePomodoro();
+            const minsLeft = Math.max(1, Math.ceil(live.remainingSeconds / 60));
+            sharedState.pomodoro.running = false;
+            sharedState.pomodoro.remainingSeconds = live.remainingSeconds;
+            sharedState.pomodoro.updatedAt = Date.now();
+            sharedState.pendingFocusExit = {
+              requestedAt: Date.now(),
+              targetMode: msg.targetMode || 'libre',
+              cycle: sharedState.pomodoro.cycle,
+              totalCycles: sharedState.pomodoro.totalCycles,
+              remainingSeconds: live.remainingSeconds
+            };
+            sharedState.emotion = 'thinking';
+
+            const askText = `Attends ! Ta session Focus n'est pas terminée (bloc ${sharedState.pomodoro.cycle}/${sharedState.pomodoro.totalCycles}, il reste ${minsLeft} min). Tu es sûr de vouloir l'arrêter maintenant ? Dis-moi pourquoi, ou dis « non, je continue » !`;
+            broadcast({ type: 'pomodoro', pomodoro: sharedState.pomodoro });
+            broadcast({ type: 'state_sync', emotion: 'thinking', mode: sharedState.mode });
+            broadcast({
+              type: 'tutor_reply',
+              text: askText,
+              emotion: 'thinking',
+              mode: sharedState.mode,
+              latencyMs: 0
+            });
+          } else if (action === 'pause') {
+            const live = getLivePomodoro();
+            sharedState.pomodoro.running = false;
+            sharedState.pomodoro.remainingSeconds = Number.isFinite(msg.remainingSeconds)
+              ? Math.max(0, Math.trunc(msg.remainingSeconds))
+              : live.remainingSeconds;
+            sharedState.pomodoro.updatedAt = Date.now();
+            broadcast({ type: 'pomodoro', pomodoro: sharedState.pomodoro, source: clientId });
+          } else if (action === 'reset' || action === 'stop') {
+            sharedState.pendingFocusExit = null;
+            const plan = computeFocusPlan(getUserMemory(db, sharedState.profileId));
+            sharedState.pomodoro = {
+              active: false,
+              running: false,
+              phase: 'work',
+              cycle: 1,
+              totalCycles: plan.totalCycles,
+              workMinutes: plan.workMinutes,
+              breakMinutes: plan.breakMinutes,
+              profileTag: plan.profileTag,
+              totalSeconds: plan.workMinutes * 60,
+              remainingSeconds: plan.workMinutes * 60,
+              updatedAt: Date.now()
+            };
+            broadcast({ type: 'pomodoro', pomodoro: sharedState.pomodoro, source: clientId });
+          }
+          break;
+        }
+
+        case 'breathing': {
+          const active = msg.action === 'start' || Boolean(msg.active);
+          if (active && sharedState.pomodoro.running) {
+            // PAUSE met proprement Focus en pause (pas de superposition d'anneaux)
+            const live = getLivePomodoro();
+            sharedState.pomodoro.running = false;
+            sharedState.pomodoro.remainingSeconds = live.remainingSeconds;
+            sharedState.pomodoro.updatedAt = Date.now();
+            broadcast({ type: 'pomodoro', pomodoro: sharedState.pomodoro });
+          }
+          sharedState.breathing = {
+            active,
+            durationSeconds: 60,
+            startedAt: active ? Date.now() : null
+          };
+          broadcast({ type: 'breathing', breathing: sharedState.breathing, source: clientId });
+          break;
+        }
+
+        // --- MODE ROUGE #1 : BOSS FINAL (score_maitrise 2 -> 3) ---
+        case 'boss_start': {
+          let targetNode = msg.nodeId ? getNodeById(db, msg.nodeId) : null;
+          if (!targetNode || targetNode.score_maitrise !== 2 || targetNode.profile_id !== sharedState.profileId) {
+            targetNode = getBossEligibleNodes(db, sharedState.profileId)[0] || null;
+          }
+          if (!targetNode) {
+            ws.send(
+              JSON.stringify({
+                type: 'error',
+                code: 'NO_BOSS_NODE',
+                message:
+                  'Aucun nœud au niveau 2/3 pour le Boss Final. Faites monter une notion à 2/3 (ou utilisez le bouton + score sur une carte).'
+              })
+            );
+            break;
+          }
+
+          sharedState.raid.active = false;
+          sharedState.raid.startedAt = null;
+          sharedState.bossOfferPendingNodeId = null;
+          sharedState.nodeId = targetNode.id;
+          sharedState.emotion = 'serious';
+          sharedState.boss = {
+            active: true,
+            nodeId: targetNode.id,
+            nodeTitle: targetNode.titre,
+            streak: 0,
+            required: 3,
+            timerSeconds: BOSS_QUESTION_SECONDS,
+            questionStartedAt: Date.now()
+          };
+
+          const hype = pickBossHypeIntro();
+          broadcast({
+            type: 'boss_state',
+            boss: sharedState.boss,
+            emotion: 'serious',
+            nodeId: targetNode.id
+          });
+          broadcast({
+            type: 'tutor_reply',
+            text: `${hype} Boss Final sur "${targetNode.titre}" : zéro indice, 10 secondes par réponse, 3 bonnes réponses d'affilée pour valider 3/3. Donne-moi le principe exact maintenant !`,
+            emotion: 'serious',
+            strict: true,
+            strictReason: 'boss_final',
+            boss: sharedState.boss,
+            nodeId: targetNode.id,
+            nodeTitle: targetNode.titre,
+            latencyMs: 0
+          });
+          break;
+        }
+
+        case 'boss_stop': {
+          sharedState.boss = {
+            active: false,
+            nodeId: null,
+            streak: 0,
+            required: 3,
+            timerSeconds: BOSS_QUESTION_SECONDS,
+            questionStartedAt: null
+          };
+          sharedState.emotion = sharedState.strict ? 'serious' : 'idle';
+          broadcast({ type: 'boss_state', boss: sharedState.boss, emotion: sharedState.emotion });
+          break;
+        }
+
+        case 'boss_timeout': {
+          if (!sharedState.boss.active) break;
+          // Arrête proprement le Boss Final au timeout (évite toute boucle infinie toutes les 10s)
+          const failedNodeId = sharedState.boss.nodeId;
+          sharedState.boss = {
+            active: false,
+            nodeId: null,
+            streak: 0,
+            required: 3,
+            timerSeconds: BOSS_QUESTION_SECONDS,
+            questionStartedAt: null
+          };
+          sharedState.emotion = 'serious';
+          broadcast({
+            type: 'boss_state',
+            boss: sharedState.boss,
+            emotion: 'serious',
+            nodeId: failedNodeId
+          });
+          broadcast({
+            type: 'tutor_reply',
+            text: 'Temps écoulé (10s) ! Défi Boss Final interrompu (série 0/3). Clique sur ⚔️ Boss Final quand tu es prêt à retenter.',
+            emotion: 'serious',
+            strict: true,
+            strictReason: 'boss_final',
+            boss: sharedState.boss,
+            nodeId: failedNodeId,
+            latencyMs: 0
+          });
+          break;
+        }
+
+        // --- MODE ROUGE #4 : RAID POINTS FAIBLES (5 min commando sur score = 1) ---
+        case 'raid': {
+          const action = msg.action || 'start';
+          if (action === 'stop') {
+            sharedState.raid = {
+              active: false,
+              durationSeconds: RAID_DURATION_SECONDS,
+              startedAt: null
+            };
+            sharedState.emotion = sharedState.strict ? 'serious' : 'idle';
+            broadcast({ type: 'raid_state', raid: getLiveRaid(), emotion: sharedState.emotion });
+            break;
+          }
+
+          const weakNodes = getWeakNodes(db, sharedState.profileId);
+          if (weakNodes.length === 0) {
+            ws.send(
+              JSON.stringify({
+                type: 'error',
+                code: 'NO_WEAK_NODES',
+                message:
+                  'Aucun nœud bloquant (score_maitrise = 1) pour lancer le Raid Points Faibles.'
+              })
+            );
+            break;
+          }
+
+          const firstWeak = weakNodes[0];
+          sharedState.boss.active = false;
+          sharedState.nodeId = firstWeak.id;
+          sharedState.emotion = 'serious';
+          sharedState.raid = {
+            active: true,
+            durationSeconds: RAID_DURATION_SECONDS,
+            startedAt: Date.now()
+          };
+
+          const live = getLiveRaid();
+          broadcast({
+            type: 'raid_state',
+            raid: live,
+            emotion: 'serious',
+            nodeId: firstWeak.id,
+            weakCount: weakNodes.length
+          });
+          broadcast({
+            type: 'tutor_reply',
+            text: `RAID POINTS FAIBLES activé (5 min, ${weakNodes.length} cible${weakNodes.length > 1 ? 's' : ''}) ! On attaque "${firstWeak.titre}" tout de suite. Montre-moi ce que tu sais, pas d'excuse !`,
+            emotion: 'serious',
+            strict: true,
+            strictReason: 'raid_weak',
+            nodeId: firstWeak.id,
+            nodeTitle: firstWeak.titre,
+            latencyMs: 0
+          });
+          break;
+        }
+
+        case 'user_message': {
+          const text = String(msg.text || '').trim();
+          if (!text) return;
+
+          // Commande vocale/texte d'arrêt d'urgence : coupe immédiatement Boss, Raid, Respiration ou Strict
+          if (STOP_COMMAND_RE.test(text)) {
+            sharedState.boss = {
+              active: false,
+              nodeId: null,
+              streak: 0,
+              required: 3,
+              timerSeconds: BOSS_QUESTION_SECONDS,
+              questionStartedAt: null
+            };
+            sharedState.raid = {
+              active: false,
+              durationSeconds: RAID_DURATION_SECONDS,
+              startedAt: null
+            };
+            sharedState.breathing = { active: false, durationSeconds: 60, startedAt: null };
+            sharedState.strict = false;
+            sharedState.emotion = 'idle';
+
+            broadcast({ type: 'user_echo', text, mode: sharedState.mode, source: clientId });
+            broadcast({ type: 'boss_state', boss: sharedState.boss, emotion: 'idle' });
+            broadcast({ type: 'raid_state', raid: getLiveRaid(), emotion: 'idle' });
+            broadcast({ type: 'breathing', breathing: sharedState.breathing });
+            broadcast({ type: 'state_sync', emotion: 'idle', strict: false });
+            broadcast({
+              type: 'tutor_reply',
+              text: "D'accord, j'arrête tout ! On reprend tranquillement quand tu veux.",
+              emotion: 'idle',
+              mode: sharedState.mode,
+              strict: false,
+              nodeId: sharedState.nodeId,
+              latencyMs: 0
+            });
+            break;
+          }
+
+          // Réponse à la demande d'arrêt anticipé du mode Focus (confirmation + raison tracée aux parents)
+          if (sharedState.pendingFocusExit && sharedState.pomodoro.active) {
+            const pending = sharedState.pendingFocusExit;
+            sharedState.pendingFocusExit = null;
+
+            if (KEEP_FOCUS_RE.test(text)) {
+              // L'enfant choisit finalement de continuer sa session Focus !
+              sharedState.pomodoro.running = true;
+              sharedState.pomodoro.updatedAt = Date.now();
+              sharedState.emotion = 'happy';
+
+              broadcast({ type: 'user_echo', text, mode: sharedState.mode, source: clientId });
+              broadcast({ type: 'pomodoro', pomodoro: sharedState.pomodoro, source: clientId });
+              broadcast({
+                type: 'tutor_reply',
+                text: `Super décision ! On continue le bloc ${sharedState.pomodoro.cycle}/${sharedState.pomodoro.totalCycles} ensemble, tu gères !`,
+                emotion: 'happy',
+                mode: sharedState.mode,
+                latencyMs: 0
+              });
+              break;
+            }
+
+            // L'enfant confirme l'arrêt anticipé : on trace sa raison dans les alertes parents et on passe en mode Libre
+            const activePid = sharedState.profileId || 'default';
+            const profile = getProfileById(db, activePid);
+            const speakerName = profile?.memory?.nom || profile?.name || 'Enfant';
+            const minsLeft = Math.max(1, Math.ceil((pending.remainingSeconds || 0) / 60));
+            const replyText =
+              "D'accord, j'arrête ta session Focus et je note ta raison pour le suivi. On passe en mode Discussion libre !";
+
+            const alert = recordParentAlert(db, {
+              profileId: activePid,
+              speakerName,
+              category: 'focus_abandoned',
+              severity: 'low',
+              excerpt: `Session Focus arrêtée avant la fin (bloc ${pending.cycle}/${pending.totalCycles}, ~${minsLeft} min restantes). Raison : « ${text} »`,
+              assistantReply: replyText
+            });
+
+            appendChatHistory(db, {
+              profileId: activePid,
+              role: 'user',
+              content: `[Arrêt Focus] ${text}`,
+              mode: sharedState.mode
+            });
+            appendChatHistory(db, {
+              profileId: activePid,
+              role: 'assistant',
+              content: replyText,
+              mode: 'libre'
+            });
+
+            const plan = computeFocusPlan(getUserMemory(db, activePid));
+            sharedState.pomodoro = {
+              active: false,
+              running: false,
+              phase: 'work',
+              cycle: 1,
+              totalCycles: plan.totalCycles,
+              workMinutes: plan.workMinutes,
+              breakMinutes: plan.breakMinutes,
+              profileTag: plan.profileTag,
+              totalSeconds: plan.workMinutes * 60,
+              remainingSeconds: plan.workMinutes * 60,
+              updatedAt: Date.now()
+            };
+            sharedState.mode = pending.targetMode || 'libre';
+            syncFreeChatSessionForMode(sharedState.mode);
+            sharedState.emotion = 'idle';
+
+            broadcast({ type: 'user_echo', text, mode: sharedState.mode, source: clientId });
+            broadcast({ type: 'pomodoro', pomodoro: sharedState.pomodoro });
+            broadcast({ type: 'state_sync', mode: sharedState.mode, emotion: 'idle' });
+            if (alert) {
+              broadcast({
+                type: 'parent_alert',
+                alert,
+                unreadAlerts: countUnreadAlerts(db)
+              });
+            }
+            broadcast({
+              type: 'tutor_reply',
+              text: replyText,
+              emotion: 'idle',
+              mode: sharedState.mode,
+              latencyMs: 0
+            });
+            break;
+          }
+
+          // Si le bloc Focus suivant attend le retour de l'enfant ("c'est parti", "oui", "je suis là", "on reprend"...)
+          if (
+            sharedState.pomodoro.active &&
+            sharedState.pomodoro.phase === 'waiting_resume' &&
+            AFFIRMATIVE_RE.test(text)
+          ) {
+            sharedState.pomodoro.phase = 'work';
+            sharedState.pomodoro.running = true;
+            sharedState.pomodoro.totalSeconds = sharedState.pomodoro.workMinutes * 60;
+            sharedState.pomodoro.remainingSeconds = sharedState.pomodoro.workMinutes * 60;
+            sharedState.pomodoro.updatedAt = Date.now();
+            sharedState.emotion = 'happy';
+
+            broadcast({ type: 'user_echo', text, mode: sharedState.mode, source: clientId });
+            broadcast({ type: 'pomodoro', pomodoro: sharedState.pomodoro, source: clientId });
+            broadcast({
+              type: 'tutor_reply',
+              text: `Génial, tu es de retour ! C'est reparti pour le bloc ${sharedState.pomodoro.cycle} sur ${sharedState.pomodoro.totalCycles} (${sharedState.pomodoro.workMinutes} min) !`,
+              emotion: 'happy',
+              mode: sharedState.mode,
+              latencyMs: 0
+            });
+            break;
+          }
+
+          // Verrou anti-rafale / gestion multi-voix simultanées (0 token LLM dépensé !)
+          if (sharedState.isProcessingTurn) {
+            const nowMs = Date.now();
+            const isDifferentSpeakerBurst =
+              text.toLowerCase() !== sharedState.lastProcessingMessage.toLowerCase() &&
+              nowMs - sharedState.lastCrowdWarningAt > 6000;
+            if (isDifferentSpeakerBurst) {
+              sharedState.lastCrowdWarningAt = nowMs;
+              sharedState.emotion = 'surprised';
+              broadcast({
+                type: 'tutor_reply',
+                text: pickCrowdControlReply(),
+                emotion: 'surprised',
+                mode: sharedState.mode,
+                strict: false,
+                strictReason: 'crowd_concurrent_burst',
+                crowdDetected: true,
+                lowBattery: sharedState.battery <= 10,
+                nodeId: sharedState.nodeId,
+                latencyMs: 0
+              });
+            }
+            break;
+          }
+          sharedState.isProcessingTurn = true;
+          sharedState.lastProcessingMessage = text;
+
+          let activeMode = normalizeMode(msg.mode || sharedState.mode);
+          const activeStrict = typeof msg.strict === 'boolean' ? msg.strict : sharedState.strict;
+          let activeNodeId = msg.nodeId !== undefined ? msg.nodeId : sharedState.nodeId;
+
+          // Transition fluide si l'enfant accepte la proposition de révision après 5 min en discussion libre
+          if (activeMode === 'libre' && sharedState.freeChatSession.pendingOfferActive) {
+            const suggestedNodeId = sharedState.freeChatSession.pendingOfferNodeId;
+            sharedState.freeChatSession.pendingOfferActive = false;
+            sharedState.freeChatSession.pendingOfferNodeId = null;
+            if (AFFIRMATIVE_RE.test(text)) {
+              activeMode = 'quiz';
+              if (suggestedNodeId) {
+                activeNodeId = suggestedNodeId;
+              }
+              resetFreeChatSession(false);
+            }
+          }
+          syncFreeChatSessionForMode(activeMode);
+
+          // Activation vocale/texte du Boss Final (acceptation d'une proposition ou demande explicite)
+          const rawNodeObj = activeNodeId ? getNodeById(db, activeNodeId) : null;
+          const currentNodeObj = rawNodeObj && rawNodeObj.profile_id === sharedState.profileId ? rawNodeObj : null;
+          const acceptedOffer =
+            !sharedState.boss.active &&
+            sharedState.bossOfferPendingNodeId &&
+            AFFIRMATIVE_RE.test(text);
+          const requestedBossVerbally =
+            !sharedState.boss.active &&
+            EXPLICIT_BOSS_RE.test(text) &&
+            (currentNodeObj?.score_maitrise === 2 || getBossEligibleNodes(db, sharedState.profileId).length > 0);
+
+          if (acceptedOffer || requestedBossVerbally) {
+            const targetBossNode =
+              (sharedState.bossOfferPendingNodeId && getNodeById(db, sharedState.bossOfferPendingNodeId)) ||
+              (currentNodeObj?.score_maitrise === 2 ? currentNodeObj : getBossEligibleNodes(db, sharedState.profileId)[0]);
+
+            if (targetBossNode && targetBossNode.score_maitrise === 2) {
+              sharedState.bossOfferPendingNodeId = null;
+              sharedState.raid.active = false;
+              sharedState.raid.startedAt = null;
+              sharedState.nodeId = targetBossNode.id;
+              sharedState.emotion = 'serious';
+              sharedState.boss = {
+                active: true,
+                nodeId: targetBossNode.id,
+                nodeTitle: targetBossNode.titre,
+                streak: 0,
+                required: 3,
+                timerSeconds: BOSS_QUESTION_SECONDS,
+                questionStartedAt: Date.now()
+              };
+
+              const hype = pickBossHypeIntro();
+              broadcast({
+                type: 'user_echo',
+                text,
+                mode: activeMode,
+                strict: true,
+                nodeId: targetBossNode.id,
+                source: clientId
+              });
+              broadcast({
+                type: 'boss_state',
+                boss: sharedState.boss,
+                emotion: 'serious',
+                nodeId: targetBossNode.id
+              });
+
+              // Demande à l'IA une première question Boss Final précise, précédée de la phrase d'ambiance
+              try {
+                await handleTutorTurn({
+                  db,
+                  provider,
+                  message: `L'élève vient d'accepter le Boss Final sur "${targetBossNode.titre}". Pose uniquement ta première question exigeante (question 1/3), sans indice et sans spoiler.`,
+                  mode: 'quiz',
+                  nodeId: targetBossNode.id,
+                  profileId: sharedState.profileId,
+                  history: getProfileHistory(sharedState.profileId),
+                  maxRequests,
+                  strict: true,
+                  pomodoro: getLivePomodoro(),
+                  boss: null,
+                  raid: { active: false },
+                  onReply(reply) {
+                    const combinedText = `${hype} ${reply.text}`;
+                    sharedState.emotion = 'serious';
+                    sharedState.boss.streak = 0;
+                    sharedState.boss.questionStartedAt = Date.now();
+                    pushHistory('user', text);
+                    pushHistory('assistant', combinedText);
+
+                    broadcast({
+                      type: 'boss_state',
+                      boss: sharedState.boss,
+                      emotion: 'serious',
+                      nodeId: targetBossNode.id
+                    });
+                    broadcast({
+                      type: 'tutor_reply',
+                      text: combinedText,
+                      emotion: 'serious',
+                      mode: 'quiz',
+                      strict: true,
+                      strictReason: 'boss_final',
+                      boss: sharedState.boss,
+                      nodeId: targetBossNode.id,
+                      nodeTitle: targetBossNode.titre,
+                      latencyMs: reply.latencyMs,
+                      contextQueryMs: reply.contextQueryMs,
+                      provider: reply.provider
+                    });
+                  },
+                  onAsyncUpdate(asyncResult) {
+                    broadcast({
+                      type: 'graph_updated',
+                      updatedNode: asyncResult.updatedNode,
+                      usage: asyncResult.usage
+                    });
+                  }
+                });
+              } catch (err) {
+                broadcast({
+                  type: 'tutor_reply',
+                  text: `${hype} Boss Final sur "${targetBossNode.titre}" (1/3) : explique le mécanisme exact en 10 secondes !`,
+                  emotion: 'serious',
+                  strict: true,
+                  strictReason: 'boss_final',
+                  boss: sharedState.boss,
+                  nodeId: targetBossNode.id,
+                  nodeTitle: targetBossNode.titre,
+                  latencyMs: 0
+                });
+              } finally {
+                sharedState.isProcessingTurn = false;
+              }
+              break;
+            }
+          }
+          sharedState.bossOfferPendingNodeId = null;
+
+          const livePomoNow = getLivePomodoro();
+          const liveRaidNow = getLiveRaid();
+
+          // En Raid Points Faibles, on cible uniquement les nœuds score_maitrise = 1 du profil enfant actif
+          if (liveRaidNow.active) {
+            const currentNode = activeNodeId ? getNodeById(db, activeNodeId) : null;
+            if (!currentNode || currentNode.score_maitrise !== 1 || currentNode.profile_id !== sharedState.profileId) {
+              const nextWeak = getWeakNodes(db, sharedState.profileId)[0];
+              if (nextWeak) {
+                activeNodeId = nextWeak.id;
+              } else {
+                sharedState.raid.active = false;
+                sharedState.raid.startedAt = null;
+                broadcast({ type: 'raid_state', raid: getLiveRaid(), emotion: 'happy' });
+              }
+            }
+          }
+
+          sharedState.mode = activeMode;
+          sharedState.strict = activeStrict;
+          if (activeNodeId) sharedState.nodeId = activeNodeId;
+
+          // Miroir immédiat : le compagnon réfléchit (ou reste sérieux si mode Rouge actif)
+          sharedState.emotion =
+            activeStrict || sharedState.boss.active || liveRaidNow.active ? 'serious' : 'thinking';
+          broadcast({
+            type: 'user_echo',
+            text,
+            mode: activeMode,
+            strict: activeStrict,
+            nodeId: sharedState.nodeId,
+            source: clientId
+          });
+          broadcast({
+            type: 'state_sync',
+            emotion: sharedState.emotion,
+            mode: activeMode,
+            strict: activeStrict,
+            nodeId: sharedState.nodeId
+          });
+
+          try {
+            const activePid = msg.profileId && getProfileById(db, msg.profileId)
+              ? msg.profileId
+              : sharedState.profileId;
+            sharedState.profileId = activePid;
+
+            const freeChatNudge = computeFreeChatNudge(activeMode, activePid);
+
+            await handleTutorTurn({
+              db,
+              provider,
+              searchProvider,
+              message: text,
+              mode: activeMode,
+              nodeId: activeNodeId,
+              profileId: activePid,
+              history: getProfileHistory(activePid),
+              maxRequests,
+              strict: activeStrict,
+              pomodoro: livePomoNow,
+              boss: sharedState.boss,
+              raid: liveRaidNow,
+              freeChatNudge,
+              battery: sharedState.battery,
+              // Règle de latence : broadcast immédiat de tutor_reply AVANT la persistance asynchrone
+              onReply(reply) {
+                sharedState.emotion = reply.emotion;
+                if (reply.nodeId) sharedState.nodeId = reply.nodeId;
+
+                if (reply.profileId && reply.profileId !== sharedState.profileId) {
+                  sharedState.profileId = reply.profileId;
+                  sharedState.nodeId = reply.nodeId || getNextNodeToReview(db, reply.profileId)?.id || null;
+                  resetFreeChatSession();
+                }
+                if (reply.proactiveStudyNudge?.triggered) {
+                  markFreeChatNudgeDelivered(reply.proactiveStudyNudge);
+                }
+                if (reply.switchedProfile) {
+                  broadcast({
+                    type: 'profile_changed',
+                    profileId: reply.switchedProfile.id,
+                    nodeId: sharedState.nodeId,
+                    profile: reply.switchedProfile,
+                    profiles: listProfiles(db),
+                    memory: reply.switchedProfile.memory,
+                    autoSwitched: true
+                  });
+                }
+                if (reply.parentAlert) {
+                  broadcast({
+                    type: 'parent_alert',
+                    alert: reply.parentAlert,
+                    unreadAlerts: countUnreadAlerts(db)
+                  });
+                }
+
+                pushHistory('user', text, reply.profileId || activePid);
+                pushHistory('assistant', reply.text, reply.profileId || activePid);
+
+                if (reply.boss) {
+                  sharedState.boss = {
+                    ...sharedState.boss,
+                    ...reply.boss,
+                    questionStartedAt: reply.boss.active ? Date.now() : null
+                  };
+                  broadcast({
+                    type: 'boss_state',
+                    boss: sharedState.boss,
+                    emotion: reply.emotion,
+                    nodeId: reply.nodeId
+                  });
+                } else if (
+                  !sharedState.boss.active &&
+                  reply.nodeId &&
+                  EXPLICIT_BOSS_RE.test(reply.text) &&
+                  getNodeById(db, reply.nodeId)?.score_maitrise === 2
+                ) {
+                  sharedState.bossOfferPendingNodeId = reply.nodeId;
+                }
+
+                broadcast({
+                  type: 'tutor_reply',
+                  text: reply.text,
+                  emotion: reply.emotion,
+                  mode: reply.mode,
+                  strict: reply.strict,
+                  strictReason: reply.strictReason,
+                  crowdDetected: Boolean(reply.crowdDetected),
+                  lowBattery: Boolean(reply.lowBattery),
+                  profileId: reply.profileId,
+                  speakerName: reply.speakerName,
+                  boss: reply.boss,
+                  nodeId: reply.nodeId,
+                  nodeTitle: reply.nodeTitle,
+                  proactiveStudyNudge: reply.proactiveStudyNudge,
+                  webSearchUsed: reply.webSearchUsed,
+                  webSearchMs: reply.webSearchMs,
+                  sources: reply.sources,
+                  latencyMs: reply.latencyMs,
+                  contextQueryMs: reply.contextQueryMs,
+                  provider: reply.provider
+                });
+              },
+              // Tâche de fond asynchrone terminée : synchronise scores, mémoire, alertes & quota côté dashboard
+              onAsyncUpdate(asyncResult) {
+                if (sharedState.raid.active && asyncResult.updatedNode?.score_maitrise >= 2) {
+                  const remainingWeak = getWeakNodes(db, sharedState.profileId);
+                  if (remainingWeak.length > 0) {
+                    sharedState.nodeId = remainingWeak[0].id;
+                    broadcast({
+                      type: 'state_sync',
+                      nodeId: sharedState.nodeId,
+                      emotion: 'serious'
+                    });
+                  } else {
+                    sharedState.raid.active = false;
+                    sharedState.raid.startedAt = null;
+                    sharedState.emotion = 'happy';
+                    broadcast({
+                      type: 'raid_state',
+                      raid: getLiveRaid(),
+                      completed: true,
+                      emotion: 'happy'
+                    });
+                  }
+                }
+
+                if (asyncResult.memoryChanged) {
+                  broadcast({
+                    type: 'memory_updated',
+                    profileId: asyncResult.profileId,
+                    memory: asyncResult.memory,
+                    profiles: listProfiles(db)
+                  });
+                }
+
+                if (asyncResult.parentAlert) {
+                  broadcast({
+                    type: 'parent_alert',
+                    alert: asyncResult.parentAlert,
+                    unreadAlerts: countUnreadAlerts(db)
+                  });
+                }
+
+                broadcast({
+                  type: 'graph_updated',
+                  updatedNode: asyncResult.updatedNode,
+                  masteryDelta: asyncResult.masteryDelta,
+                  usage: asyncResult.usage
+                });
+              }
+            });
+          } catch (err) {
+            sharedState.emotion = 'idle';
+            const errorMsg =
+              err.code === 'DAILY_QUOTA_EXCEEDED'
+                ? err.message
+                : `Erreur du tuteur IA : ${err.message}`;
+            broadcast({
+              type: 'error',
+              code: err.code || 'TUTOR_ERROR',
+              message: errorMsg
+            });
+            broadcast({ type: 'state_sync', emotion: 'idle' });
+          } finally {
+            sharedState.isProcessingTurn = false;
+          }
+          break;
+        }
+
+        default: {
+          ws.send(JSON.stringify({ type: 'error', message: `Type de message inconnu : ${msg.type}` }));
+        }
+      }
+    });
+
+    ws.on('close', () => {
+      if (ws.audioSession) {
+        provider.closeAudioStreamSession(ws.audioSession);
+        ws.audioSession = null;
+      }
+    });
+  });
+
+  // ===========================================================================
+  // ROUTES HTTP REST (Dashboard, Graphe, Ingestion de cours & PJ, Quota)
+  // ===========================================================================
+  const quotaMiddleware = createUsageQuotaMiddleware(db, { maxRequests });
+
+  // Upload strictement en mémoire RAM (aucun fichier brut écrit sur disque), limité à 10 Mo
+  const uploadCourseFile = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: MAX_FILE_SIZE_BYTES, files: 1 }
+  });
+
+  // Dashboard Parents responsive (PC & Smartphone)
+  app.get('/parent', (_req, res) => {
+    res.sendFile(path.join(PUBLIC_DIR, 'parent.html'));
+  });
+
+  app.get('/health', (_req, res) => {
+    res.json({
+      status: 'ok',
+      uptimeSec: Math.round(process.uptime()),
+      wsClients: wss.clients.size,
+      activeProfileId: sharedState.profileId,
+      unreadAlerts: countUnreadAlerts(db),
+      provider: provider.name,
+      model: provider.model,
+      webSearch: searchProvider.isConfigured ? `${searchProvider.name} (${searchProvider.model})` : 'disabled',
+      tts: ttsProvider.isConfigured ? `${ttsProvider.name} (${ttsProvider.modelId})` : 'browser-fallback'
+    });
+  });
+
+  // --- Synthèse vocale ElevenLabs Flash v2.5 (voix modifiables depuis le navigateur) ---
+  app.get('/api/tts/voices', async (req, res) => {
+    const saved = getSavedTtsConfig(db);
+    if (!ttsProvider.isConfigured) {
+      return res.json({
+        enabled: false,
+        provider: ttsProvider.name,
+        modelId: ttsProvider.modelId,
+        selectedVoiceId: saved.voiceId,
+        selectedVoiceName: saved.voiceName,
+        effect: saved.effect || 'peluche',
+        engine: 'browser',
+        voices: []
+      });
+    }
+
+    try {
+      const forceRefresh = req.query.refresh === '1';
+      const voices = await ttsProvider.listVoices({ forceRefresh });
+      return res.json({
+        enabled: true,
+        provider: ttsProvider.name,
+        modelId: ttsProvider.modelId,
+        selectedVoiceId: saved.voiceId,
+        selectedVoiceName: saved.voiceName,
+        effect: saved.effect || 'peluche',
+        speed: saved.speed ?? 0.9,
+        engine: saved.engine,
+        voices
+      });
+    } catch (err) {
+      return res.status(err.status || 502).json({
+        enabled: true,
+        error: 'TTS_VOICES_ERROR',
+        message: err.message,
+        selectedVoiceId: saved.voiceId,
+        effect: saved.effect || 'peluche',
+        speed: saved.speed ?? 0.9,
+        engine: saved.engine,
+        voices: []
+      });
+    }
+  });
+
+  app.put('/api/tts/voice', (req, res) => {
+    const { voiceId, voiceName, engine, effect, speed } = req.body || {};
+    const updated = saveTtsConfig(db, { voiceId, voiceName, engine, effect, speed });
+    broadcast({
+      type: 'tts_voice_changed',
+      tts: {
+        enabled: Boolean(ttsProvider.isConfigured),
+        modelId: ttsProvider.modelId,
+        ...updated
+      }
+    });
+    return res.json(updated);
+  });
+
+  app.post('/api/tts/speak', async (req, res) => {
+    try {
+      const saved = getSavedTtsConfig(db);
+      const { text, voiceId, emotion, effect, speed, lowBattery } = req.body || {};
+      const isTired = lowBattery !== undefined ? Boolean(lowBattery) : sharedState.battery <= 10;
+      const audio = await ttsProvider.synthesize({
+        text,
+        voiceId: voiceId || saved.voiceId,
+        emotion: emotion || sharedState.emotion,
+        effect: effect || saved.effect || 'peluche',
+        speed: speed !== undefined ? speed : (saved.speed ?? 0.9),
+        lowBattery: isTired
+      });
+
+      res.setHeader('Content-Type', audio.contentType);
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-TTS-Model', audio.modelId);
+      res.setHeader('X-TTS-Voice', audio.voiceId);
+      return res.send(audio.buffer);
+    } catch (err) {
+      return res.status(err.status || 502).json({
+        error: 'TTS_SPEAK_ERROR',
+        message: err.message
+      });
+    }
+  });
+
+  app.get('/api/usage', (_req, res) => {
+    res.json(getDailyUsage(db, maxRequests));
+  });
+
+  // --- Multi-profils enfants (Wissem, Jessim...) ---
+  app.get('/api/profiles', (_req, res) => {
+    res.json({
+      activeProfileId: sharedState.profileId,
+      profiles: listProfiles(db)
+    });
+  });
+
+  app.post('/api/profiles', (req, res) => {
+    try {
+      const profile = createProfile(db, req.body || {});
+      broadcast({ type: 'profiles_updated', profiles: listProfiles(db), activeProfileId: sharedState.profileId });
+      return res.status(201).json(profile);
+    } catch (err) {
+      return res.status(err.status || 400).json({ error: 'PROFILE_ERROR', message: err.message });
+    }
+  });
+
+  app.post('/api/profiles/:id/select', (req, res) => {
+    const target = getProfileById(db, req.params.id);
+    if (!target) {
+      return res.status(404).json({ error: 'PROFILE_NOT_FOUND', message: 'Profil introuvable.' });
+    }
+    if (target.id !== sharedState.profileId) {
+      resetFreeChatSession();
+    }
+    sharedState.profileId = target.id;
+    sharedState.nodeId = getNextNodeToReview(db, target.id)?.id || null;
+    broadcast({
+      type: 'profile_changed',
+      profileId: target.id,
+      nodeId: sharedState.nodeId,
+      profile: target,
+      profiles: listProfiles(db),
+      memory: target.memory
+    });
+    return res.json({ activeProfileId: target.id, nodeId: sharedState.nodeId, profile: target });
+  });
+
+  app.delete('/api/profiles/:id', (req, res) => {
+    if (req.params.id === 'default') {
+      return res.status(400).json({ error: 'CANNOT_DELETE_DEFAULT', message: 'Impossible de supprimer le profil principal.' });
+    }
+    const deleted = deleteProfile(db, req.params.id);
+    if (!deleted) {
+      return res.status(404).json({ error: 'PROFILE_NOT_FOUND', message: 'Profil introuvable.' });
+    }
+    sharedState.historyByProfile.delete(req.params.id);
+    if (sharedState.profileId === req.params.id) {
+      sharedState.profileId = 'default';
+      sharedState.nodeId = getNextNodeToReview(db, 'default')?.id || null;
+    }
+    const active = getProfileById(db, sharedState.profileId);
+    broadcast({
+      type: 'profile_changed',
+      profileId: sharedState.profileId,
+      nodeId: sharedState.nodeId,
+      profile: active,
+      profiles: listProfiles(db),
+      memory: active?.memory || getUserMemory(db)
+    });
+    return res.json({ deleted: true, activeProfileId: sharedState.profileId });
+  });
+
+  // --- Mémoire longue par profil ---
+  app.get('/api/memory', (req, res) => {
+    const pid = String(req.query.profileId || sharedState.profileId || 'default');
+    res.json({
+      profileId: pid,
+      memory: getUserMemory(db, pid),
+      history: getRecentChatHistory(db, 20, pid)
+    });
+  });
+
+  app.put('/api/memory', (req, res) => {
+    const pid = String(req.query.profileId || req.body?.profileId || sharedState.profileId || 'default');
+    const updated = updateUserMemory(db, req.body || {}, { replace: true, profileId: pid });
+    broadcast({ type: 'memory_updated', profileId: pid, memory: updated, profiles: listProfiles(db) });
+    res.json(updated);
+  });
+
+  app.delete('/api/memory', (req, res) => {
+    const pid = String(req.query.profileId || sharedState.profileId || 'default');
+    const fresh = resetUserMemory(db, pid);
+    sharedState.historyByProfile.set(pid, []);
+    broadcast({ type: 'memory_updated', profileId: pid, memory: fresh, profiles: listProfiles(db) });
+    res.json(fresh);
+  });
+
+  // Consolidation manuelle 1-clic de la mémoire (résolution contradictions, dédoublonnage, tri fratrie)
+  app.post('/api/memory/consolidate', quotaMiddleware, async (req, res) => {
+    try {
+      const pid = String(req.query.profileId || req.body?.profileId || sharedState.profileId || 'default');
+      const result = await consolidateProfileMemory(db, provider, pid);
+      const usage = recordUsage(db, {
+        requests: 1,
+        tokensIn: result.usage?.tokensIn || 0,
+        tokensOut: result.usage?.tokensOut || 0
+      });
+      const profiles = listProfiles(db);
+      broadcast({
+        type: 'memory_updated',
+        profileId: pid,
+        memory: result.memory,
+        profiles,
+        consolidated: true
+      });
+      return res.json({
+        ...result,
+        profiles,
+        usage
+      });
+    } catch (err) {
+      return res.status(err.status || 500).json({
+        error: err.code || 'CONSOLIDATE_ERROR',
+        message: err.message
+      });
+    }
+  });
+
+  // --- API Dashboard Parents (Vue globale + Alertes de sécurité enfant) ---
+  app.get('/api/parent/overview', (req, res) => {
+    const filterPid = String(req.query.profileId || 'all');
+    const activePid = filterPid === 'all' ? sharedState.profileId : filterPid;
+    res.json({
+      activeProfileId: sharedState.profileId,
+      selectedProfileId: filterPid,
+      profiles: listProfiles(db),
+      activeMemory: getUserMemory(db, activePid),
+      nodes: listNodes(db, filterPid),
+      edges: listEdges(db, filterPid),
+      history: getRecentChatHistory(db, 50, filterPid),
+      alerts: listParentAlerts(db, { profileId: filterPid, limit: 80 }),
+      unreadAlerts: countUnreadAlerts(db),
+      usage: getDailyUsage(db, maxRequests),
+      provider: provider.name
+    });
+  });
+
+  app.get('/api/parent/alerts', (req, res) => {
+    const profileId = String(req.query.profileId || 'all');
+    const status = String(req.query.status || 'all');
+    res.json({
+      alerts: listParentAlerts(db, { profileId, status, limit: 100 }),
+      unreadAlerts: countUnreadAlerts(db)
+    });
+  });
+
+  app.patch('/api/parent/alerts/:id', (req, res) => {
+    const status = String(req.body?.status || 'read');
+    const updated = updateParentAlertStatus(db, req.params.id, status);
+    if (!updated) {
+      return res.status(404).json({ error: 'ALERT_NOT_FOUND', message: 'Alerte introuvable ou statut invalide.' });
+    }
+    res.json({ alert: updated, unreadAlerts: countUnreadAlerts(db) });
+  });
+
+  app.get('/api/graph', (req, res) => {
+    const requestedPid = String(req.query.profileId || sharedState.profileId || 'default');
+    const graphPid = requestedPid === 'all' ? 'all' : requestedPid;
+    const memPid = requestedPid === 'all' ? sharedState.profileId || 'default' : requestedPid;
+    res.json({
+      profileId: graphPid,
+      nodes: listNodes(db, graphPid),
+      edges: listEdges(db, graphPid),
+      nextToReview: getNextNodeToReview(db, memPid),
+      weakNodes: getWeakNodes(db, memPid),
+      bossEligibleNodes: getBossEligibleNodes(db, memPid),
+      activeProfileId: sharedState.profileId,
+      profiles: listProfiles(db),
+      memory: getUserMemory(db, memPid),
+      focusPlan: computeFocusPlan(getUserMemory(db, memPid)),
+      unreadAlerts: countUnreadAlerts(db),
+      usage: getDailyUsage(db, maxRequests),
+      provider: provider.name
+    });
+  });
+
+  app.get('/api/graph/next', (req, res) => {
+    const pid = String(req.query.profileId || sharedState.profileId || 'default');
+    const next = getNextNodeToReview(db, pid);
+    res.json({ next, profileId: pid });
+  });
+
+  app.get('/api/graph/weak', (req, res) => {
+    const pid = String(req.query.profileId || sharedState.profileId || 'default');
+    res.json({
+      profileId: pid,
+      weakNodes: getWeakNodes(db, pid),
+      bossEligibleNodes: getBossEligibleNodes(db, pid)
+    });
+  });
+
+  app.get('/api/graph/context/:id', (req, res) => {
+    const ctx = getContextSubgraph(db, req.params.id, 2);
+    if (!ctx.active) {
+      return res.status(404).json({ error: 'NODE_NOT_FOUND', message: 'Nœud introuvable.' });
+    }
+    return res.json(ctx);
+  });
+
+  app.post('/api/graph/nodes', (req, res) => {
+    const { id, titre, resume, type, score_maitrise, profileId, profile_id, course_title, courseTitle } = req.body || {};
+    if (!titre || !String(titre).trim()) {
+      return res.status(400).json({ error: 'VALIDATION_ERROR', message: 'Le champ "titre" est requis.' });
+    }
+    const targetPid = profileId || profile_id || sharedState.profileId || 'default';
+    const node = upsertNode(db, {
+      id,
+      profile_id: targetPid,
+      course_title: course_title || courseTitle || '',
+      titre,
+      resume,
+      type,
+      score_maitrise
+    });
+    broadcast({ type: 'graph_updated', updatedNode: node, profileId: targetPid });
+    return res.status(201).json(node);
+  });
+
+  app.post('/api/graph/reassign', (req, res) => {
+    try {
+      const { nodeIds, targetProfileId } = req.body || {};
+      const movedCount = reassignNodesProfile(db, nodeIds, targetProfileId);
+      sharedState.nodeId = getNextNodeToReview(db, sharedState.profileId)?.id || null;
+      broadcast({ type: 'graph_updated', reassignedCount: movedCount, targetProfileId });
+      return res.json({ movedCount, targetProfileId });
+    } catch (err) {
+      return res.status(err.status || 400).json({ error: 'REASSIGN_ERROR', message: err.message });
+    }
+  });
+
+  app.patch('/api/graph/nodes/:id/score', (req, res) => {
+    const existing = getNodeById(db, req.params.id);
+    if (!existing) {
+      return res.status(404).json({ error: 'NODE_NOT_FOUND', message: 'Nœud introuvable.' });
+    }
+    const nextScore = Math.max(0, Math.min(3, Math.trunc(Number(req.body?.score_maitrise) || 0)));
+    const updated = upsertNode(db, {
+      ...existing,
+      score_maitrise: nextScore,
+      last_seen: new Date().toISOString()
+    });
+    broadcast({ type: 'graph_updated', updatedNode: updated });
+    return res.json(updated);
+  });
+
+  app.delete('/api/graph/nodes/:id', (req, res) => {
+    const deleted = deleteNode(db, req.params.id);
+    if (!deleted) {
+      return res.status(404).json({ error: 'NODE_NOT_FOUND', message: 'Nœud introuvable.' });
+    }
+    if (sharedState.nodeId === req.params.id) {
+      sharedState.nodeId = getNextNodeToReview(db, sharedState.profileId)?.id || null;
+    }
+    broadcast({ type: 'graph_updated', deletedNodeId: req.params.id });
+    return res.json({ deleted: true, id: req.params.id });
+  });
+
+  app.post('/api/graph/edges', (req, res) => {
+    const { source_id, target_id, relation } = req.body || {};
+    if (!source_id || !target_id) {
+      return res
+        .status(400)
+        .json({ error: 'VALIDATION_ERROR', message: 'source_id et target_id sont requis.' });
+    }
+    try {
+      const inserted = upsertEdge(db, { source_id, target_id, relation });
+      broadcast({ type: 'graph_updated' });
+      return res.status(201).json({ inserted, source_id, target_id, relation });
+    } catch (err) {
+      return res.status(400).json({ error: 'EDGE_ERROR', message: err.message });
+    }
+  });
+
+  // Ingestion d'un cours en 1 seul appel LLM -> nodes + edges SQLite rattachés au profil enfant choisi
+  app.post('/api/graph/ingest', quotaMiddleware, async (req, res) => {
+    try {
+      const { title, text, profileId } = req.body || {};
+      const targetPid =
+        profileId && getProfileById(db, profileId) ? profileId : sharedState.profileId || 'default';
+      const result = await ingestCourse(db, provider, { title, text, profileId: targetPid });
+
+      const usage = recordUsage(db, {
+        requests: 1,
+        tokensIn: result.usage?.tokensIn || 0,
+        tokensOut: result.usage?.tokensOut || 0
+      });
+
+      if (targetPid === sharedState.profileId && !sharedState.nodeId && result.nodes.length > 0) {
+        sharedState.nodeId = result.nodes[0].id;
+      }
+
+      broadcast({
+        type: 'graph_updated',
+        profileId: targetPid,
+        ingestedCount: result.nodes.length,
+        usage
+      });
+
+      return res.status(201).json({
+        profileId: targetPid,
+        courseRoot: result.courseRoot,
+        nodes: result.nodes,
+        edges: result.edges,
+        usage,
+        security: result.security
+      });
+    } catch (err) {
+      const status = err.status || 500;
+      return res.status(status).json({
+        error: err.code || 'INGEST_ERROR',
+        message: err.message
+      });
+    }
+  });
+
+  // Ingestion de cours avec pièce jointe (PDF, DOCX, XLSX, PPTX, Images, HTML, MD, TXT, CSV)
+  app.post('/api/graph/ingest-file', quotaMiddleware, (req, res) => {
+    uploadCourseFile.single('file')(req, res, async (uploadErr) => {
+      if (uploadErr) {
+        const isSize = uploadErr.code === 'LIMIT_FILE_SIZE';
+        return res.status(isSize ? 413 : 400).json({
+          error: isSize ? 'FILE_TOO_LARGE' : 'UPLOAD_ERROR',
+          message: isSize
+            ? 'Fichier trop volumineux (limite maximale : 10 Mo).'
+            : uploadErr.message
+        });
+      }
+
+      try {
+        const title = req.body?.title || '';
+        const text = req.body?.text || '';
+        const requestedPid = req.body?.profileId || '';
+        const targetPid =
+          requestedPid && getProfileById(db, requestedPid) ? requestedPid : sharedState.profileId || 'default';
+        const attachment = req.file ? parseUploadedCourseFile(req.file) : null;
+
+        const result = await ingestCourse(db, provider, { title, text, attachment, profileId: targetPid });
+
+        const usage = recordUsage(db, {
+          requests: 1,
+          tokensIn: result.usage?.tokensIn || 0,
+          tokensOut: result.usage?.tokensOut || 0
+        });
+
+        if (targetPid === sharedState.profileId && !sharedState.nodeId && result.nodes.length > 0) {
+          sharedState.nodeId = result.nodes[0].id;
+        }
+
+        broadcast({
+          type: 'graph_updated',
+          profileId: targetPid,
+          ingestedCount: result.nodes.length,
+          usage
+        });
+
+        return res.status(201).json({
+          profileId: targetPid,
+          courseRoot: result.courseRoot,
+          nodes: result.nodes,
+          edges: result.edges,
+          usage,
+          security: result.security,
+          file: attachment
+            ? {
+                filename: attachment.filename,
+                ext: attachment.ext,
+                kind: attachment.kind,
+                sizeBytes: attachment.sizeBytes
+              }
+            : null
+        });
+      } catch (err) {
+        const status = err.status || 500;
+        return res.status(status).json({
+          error: err.code || 'INGEST_FILE_ERROR',
+          message: err.message
+        });
+      }
+    });
+  });
+
+  // Fallback HTTP pour envoyer un message tuteur (diffuse aussi sur le miroir WebSocket)
+  app.post('/api/chat', quotaMiddleware, async (req, res) => {
+    const { text, mode, nodeId, strict, profileId } = req.body || {};
+    if (!text || !String(text).trim()) {
+      return res.status(400).json({ error: 'VALIDATION_ERROR', message: 'Le champ "text" est requis.' });
+    }
+
+    try {
+      const activePid = profileId && getProfileById(db, profileId) ? profileId : sharedState.profileId;
+      const cleanMessage = String(text).trim();
+      let resolvedMode = normalizeMode(mode || sharedState.mode);
+      let resolvedNodeId = nodeId !== undefined ? nodeId : sharedState.nodeId;
+
+      if (resolvedMode === 'libre' && sharedState.freeChatSession.pendingOfferActive) {
+        const suggestedNodeId = sharedState.freeChatSession.pendingOfferNodeId;
+        sharedState.freeChatSession.pendingOfferActive = false;
+        sharedState.freeChatSession.pendingOfferNodeId = null;
+        if (AFFIRMATIVE_RE.test(cleanMessage)) {
+          resolvedMode = 'quiz';
+          if (suggestedNodeId) resolvedNodeId = suggestedNodeId;
+          resetFreeChatSession(false);
+        }
+      }
+      syncFreeChatSessionForMode(resolvedMode);
+      sharedState.mode = resolvedMode;
+      const freeChatNudge = computeFreeChatNudge(resolvedMode, activePid);
+
+      let replied = false;
+      await handleTutorTurn({
+        db,
+        provider,
+        searchProvider,
+        message: cleanMessage,
+        mode: resolvedMode,
+        nodeId: resolvedNodeId,
+        profileId: activePid,
+        history: getProfileHistory(activePid),
+        maxRequests,
+        strict: typeof strict === 'boolean' ? strict : sharedState.strict,
+        pomodoro: getLivePomodoro(),
+        boss: sharedState.boss,
+        raid: getLiveRaid(),
+        freeChatNudge,
+        battery: sharedState.battery,
+        onReply(reply) {
+          replied = true;
+          sharedState.emotion = reply.emotion;
+          if (reply.nodeId) sharedState.nodeId = reply.nodeId;
+          if (reply.profileId && reply.profileId !== sharedState.profileId) {
+            sharedState.profileId = reply.profileId;
+            sharedState.nodeId = reply.nodeId || getNextNodeToReview(db, reply.profileId)?.id || null;
+            resetFreeChatSession();
+          }
+          if (reply.switchedProfile) {
+            broadcast({
+              type: 'profile_changed',
+              profileId: reply.switchedProfile.id,
+              nodeId: sharedState.nodeId,
+              profile: reply.switchedProfile,
+              profiles: listProfiles(db),
+              memory: reply.switchedProfile.memory,
+              autoSwitched: true
+            });
+          }
+          if (reply.proactiveStudyNudge?.triggered) {
+            markFreeChatNudgeDelivered(reply.proactiveStudyNudge);
+          }
+          pushHistory('user', cleanMessage, reply.profileId || activePid);
+          pushHistory('assistant', reply.text, reply.profileId || activePid);
+
+          broadcast({ type: 'tutor_reply', ...reply });
+          res.json(reply);
+        },
+        onAsyncUpdate(asyncResult) {
+          broadcast({
+            type: 'graph_updated',
+            updatedNode: asyncResult.updatedNode,
+            masteryDelta: asyncResult.masteryDelta,
+            usage: asyncResult.usage
+          });
+        }
+      });
+
+      if (!replied && !res.headersSent) {
+        res.status(500).json({ error: 'NO_REPLY', message: 'Aucune réponse générée.' });
+      }
+    } catch (err) {
+      if (!res.headersSent) {
+        res.status(err.status || 500).json({ error: err.code || 'CHAT_ERROR', message: err.message });
+      }
+    }
+  });
+
+  function close() {
+    clearInterval(heartbeatInterval);
+    for (const client of wss.clients) {
+      client.terminate();
+    }
+    wss.close();
+    return new Promise((resolve) => {
+      server.close(() => {
+        try {
+          db.close();
+        } catch {
+          // ignore already closed
+        }
+        resolve();
+      });
+    });
+  }
+
+  return { app, server, wss, db, provider, searchProvider, ttsProvider, close };
+}
+
+// Lancement direct uniquement lorsque exécuté comme point d'entrée principal
+const isMain =
+  process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename);
+
+if (isMain) {
+  const port = Number.parseInt(process.env.PORT || '3000', 10);
+  const instance = createTuteurServer();
+
+  instance.server.listen(port, '0.0.0.0', () => {
+    console.log(`[Tuteur-IA] Serveur prêt sur http://localhost:${port}`);
+    console.log(`[Tuteur-IA] WebSocket ESP32/Simulateur sur ws://localhost:${port}/ws`);
+    console.log(`[Tuteur-IA] Provider IA actif : ${instance.provider.name} (${instance.provider.model})`);
+    console.log(
+      `[Tuteur-IA] Recherche Web Perplexity : ${
+        instance.searchProvider.isConfigured ? `ACTIVE (${instance.searchProvider.model})` : 'inactive (ajoutez PERPLEXITY_API_KEY dans .env)'
+      }`
+    );
+    console.log(
+      `[Tuteur-IA] Voix ElevenLabs : ${
+        instance.ttsProvider.isConfigured ? `ACTIVE (${instance.ttsProvider.modelId})` : 'inactive (voix navigateur par défaut — ajoutez ELEVENLABS_API_KEY dans .env)'
+      }`
+    );
+  });
+
+  const shutdown = async (signal) => {
+    console.log(`\n[Tuteur-IA] Arrêt propre (${signal})...`);
+    await instance.close();
+    process.exit(0);
+  };
+
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+}

@@ -1,0 +1,47 @@
+# Reverse proxy production avec HTTPS automatique (Let's Encrypt)
+# - /ws* : réservé à l'ESP32-S3 et au simulateur (authentification DEVICE_TOKEN, WSS obligatoire)
+# - /    : tableau de bord d'administration et API REST protégés par basic_auth
+
+{$DOMAIN:localhost} {
+	encode zstd gzip
+
+	# En-têtes de sécurité de base
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	# 1. Endpoint WebSocket (/ws*) : authentification par Bearer token (ESP32-S3)
+	#    ou paramètre ?token= (navigateur WebSocket natif)
+	@ws {
+		path /ws*
+	}
+	handle @ws {
+		@ws_authorized {
+			expression `{header.Authorization} == "Bearer {$DEVICE_TOKEN}" || {query.token} == "{$DEVICE_TOKEN}"`
+		}
+		handle @ws_authorized {
+			reverse_proxy app:3000 {
+				flush_interval -1
+			}
+		}
+		handle {
+			respond "Unauthorized" 401
+		}
+	}
+
+	# 2. Sondes de disponibilité (sans données sensibles)
+	handle /health {
+		reverse_proxy app:3000
+	}
+
+	# 3. Simulateur Web & API REST d'administration : protégés par basic_auth
+	handle {
+		basic_auth {
+			{$ADMIN_USER:admin} {$ADMIN_PASSWORD_HASH}
+		}
+		reverse_proxy app:3000
+	}
+}

@@ -1,0 +1,5408 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#f5f5f7" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <title>Peluche — Compagnon d'Étude IA</title>
+  <style>
+    :root {
+      --bg: #f5f5f7;
+      --surface: #ffffff;
+      --surface-soft: #f5f5f7;
+      --surface-hover: #ececf0;
+      --border: rgba(0, 0, 0, 0.08);
+      --border-strong: rgba(0, 0, 0, 0.14);
+      --ink: #1d1d1f;
+      --muted: #6e6e73;
+      --subtle: #86868b;
+      --blue: #0071e3;
+      --blue-hover: #0077ed;
+      --blue-soft: rgba(0, 113, 227, 0.1);
+      --purple: #7c3aed;
+      --purple-soft: rgba(124, 58, 237, 0.1);
+      --green: #16a34a;
+      --green-soft: rgba(22, 163, 74, 0.11);
+      --amber: #d97706;
+      --amber-soft: rgba(217, 119, 6, 0.12);
+      --red: #e11d48;
+      --red-soft: rgba(225, 29, 72, 0.09);
+      --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.04);
+      --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.04), 0 1px 2px rgba(0, 0, 0, 0.03);
+      --shadow-md: 0 10px 30px rgba(15, 23, 42, 0.06), 0 2px 8px rgba(15, 23, 42, 0.03);
+      --shadow-hardware: 0 22px 48px rgba(15, 23, 42, 0.22), 0 4px 14px rgba(15, 23, 42, 0.12);
+      --radius-xl: 24px;
+      --radius-lg: 18px;
+      --radius-md: 13px;
+      --radius-sm: 10px;
+      --nav-h: 60px;
+      --bottom-nav-h: 68px;
+    }
+
+    [data-theme="dark"] {
+      --bg: #000000;
+      --surface: #161618;
+      --surface-soft: #222226;
+      --surface-hover: #2c2c32;
+      --border: rgba(255, 255, 255, 0.1);
+      --border-strong: rgba(255, 255, 255, 0.18);
+      --ink: #f5f5f7;
+      --muted: #a1a1a6;
+      --subtle: #8e8e93;
+      --blue: #0a84ff;
+      --blue-hover: #409cff;
+      --blue-soft: rgba(10, 132, 255, 0.18);
+      --purple: #bf5af2;
+      --purple-soft: rgba(191, 90, 242, 0.18);
+      --green: #30d158;
+      --green-soft: rgba(48, 209, 88, 0.16);
+      --amber: #ffd60a;
+      --amber-soft: rgba(255, 214, 10, 0.16);
+      --red: #ff453a;
+      --red-soft: rgba(255, 69, 58, 0.16);
+      --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
+      --shadow-sm: 0 4px 16px rgba(0, 0, 0, 0.42);
+      --shadow-md: 0 14px 36px rgba(0, 0, 0, 0.55);
+      --shadow-hardware: 0 22px 54px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(255, 255, 255, 0.08);
+    }
+
+    [data-theme="dark"] body {
+      background:
+        radial-gradient(900px 420px at 50% -140px, rgba(10, 132, 255, 0.13), transparent 70%),
+        var(--bg);
+    }
+
+    [data-theme="dark"] header.topbar,
+    [data-theme="dark"] nav.mobile-tabbar {
+      background: rgba(22, 22, 24, 0.84);
+    }
+
+    [data-theme="dark"] .stage-card {
+      background: linear-gradient(180deg, #1a1a1e 0%, #141417 100%);
+    }
+
+    [data-theme="dark"] .segmented-control {
+      background: rgba(255, 255, 255, 0.07);
+    }
+
+    [data-theme="dark"] .seg-tab:hover:not(:disabled) {
+      background: rgba(255, 255, 255, 0.09);
+    }
+
+    [data-theme="dark"] .seg-tab.active {
+      background: #2c2c32;
+      color: #ffffff;
+    }
+
+    [data-theme="dark"] .red-panel {
+      background: rgba(255, 69, 58, 0.1);
+      border-color: rgba(255, 69, 58, 0.25);
+    }
+
+    [data-theme="dark"] .red-panel .section-label,
+    [data-theme="dark"] button.danger,
+    [data-theme="dark"] .pill.offline {
+      color: #ff6961;
+    }
+
+    [data-theme="dark"] .pill.online {
+      color: #4ade80;
+    }
+
+    [data-theme="dark"] .msg.tutor {
+      border-color: rgba(255, 255, 255, 0.06);
+    }
+
+    [data-theme="dark"] .msg.tutor.strict-msg {
+      background: rgba(255, 69, 58, 0.14);
+      border-color: rgba(255, 69, 58, 0.35);
+      color: #ffd6d6;
+    }
+
+    [data-theme="dark"] .msg.tutor.strict-msg .msg-meta {
+      color: #ff8a80;
+    }
+
+    [data-theme="dark"] .node-card.selected {
+      background: rgba(10, 132, 255, 0.12);
+    }
+
+    [data-theme="dark"] .mastery-seg {
+      background: #32323a;
+    }
+
+    [data-theme="dark"] .badge.cours { color: #d8b4fe; }
+    [data-theme="dark"] .badge.notion { color: #7dd3fc; }
+    [data-theme="dark"] .badge.tache { color: #fde047; }
+    [data-theme="dark"] .badge.objectif { color: #6ee7b7; }
+    [data-theme="dark"] .memory-tag { color: #e9d5ff; }
+    [data-theme="dark"] .file-chip { color: #d8b4fe; }
+    [data-theme="dark"] .chat-log::-webkit-scrollbar-thumb,
+    [data-theme="dark"] .course-groups::-webkit-scrollbar-thumb,
+    [data-theme="dark"] .studio-scroll::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.18);
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      overflow-x: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif;
+      background:
+        radial-gradient(900px 420px at 50% -140px, rgba(0, 113, 227, 0.07), transparent 70%),
+        var(--bg);
+      color: var(--ink);
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    /* ==================== TOP GLASS NAVBAR (APPLE / NOTEBOOKLM) ==================== */
+    header.topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      height: var(--nav-h);
+      padding: 0 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: rgba(255, 255, 255, 0.82);
+      backdrop-filter: saturate(180%) blur(22px);
+      -webkit-backdrop-filter: saturate(180%) blur(22px);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .topbar-left,
+    .topbar-center,
+    .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      color: var(--ink);
+    }
+
+    .brand-mark {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 30%, #262934 0%, #05070c 80%);
+      box-shadow: 0 3px 10px rgba(0, 0, 0, 0.2), inset 0 1px 1px rgba(255, 255, 255, 0.2);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+
+    .brand-eyes {
+      display: flex;
+      gap: 5px;
+      align-items: center;
+    }
+
+    .brand-eyes i {
+      display: block;
+      width: 4.5px;
+      height: 7.5px;
+      border-radius: 999px;
+      background: #ffffff;
+      box-shadow: 0 0 6px rgba(255, 255, 255, 0.8);
+    }
+
+    .brand-title {
+      display: flex;
+      flex-direction: column;
+      line-height: 1.15;
+    }
+
+    .brand-title h1 {
+      margin: 0;
+      font-size: 1rem;
+      font-weight: 700;
+      letter-spacing: -0.025em;
+      color: var(--ink);
+    }
+
+    .brand-title span {
+      font-size: 0.7rem;
+      color: var(--subtle);
+      font-weight: 500;
+    }
+
+    /* Status pill */
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 500;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      color: var(--ink);
+      white-space: nowrap;
+      text-decoration: none;
+      transition: background 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
+    }
+
+    .pill:hover {
+      background: var(--surface-hover);
+    }
+
+    .pill .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--subtle);
+      flex-shrink: 0;
+    }
+
+    .pill.online {
+      background: var(--green-soft);
+      border-color: rgba(22, 163, 74, 0.22);
+      color: #15803d;
+    }
+
+    .pill.online .dot {
+      background: #22c55e;
+      box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.2);
+    }
+
+    .pill.offline {
+      background: var(--red-soft);
+      border-color: rgba(225, 29, 72, 0.2);
+      color: #be123c;
+    }
+
+    .pill.offline .dot {
+      background: var(--red);
+    }
+
+    .profile-switcher {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 4px 3px 10px;
+      border-radius: 999px;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+    }
+
+    .profile-switcher select {
+      border: none;
+      background: transparent;
+      color: var(--ink);
+      font-size: 0.83rem;
+      font-weight: 600;
+      padding: 4px 6px 4px 2px;
+      width: auto;
+      cursor: pointer;
+      outline: none;
+    }
+
+    .profile-switcher .icon-btn {
+      width: 26px;
+      height: 26px;
+      padding: 0;
+      border-radius: 50%;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--ink);
+      font-size: 0.9rem;
+      display: grid;
+      place-items: center;
+    }
+
+    .parent-link-pill {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow-xs);
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    .parent-link-pill:hover {
+      border-color: var(--border-strong);
+      background: var(--surface-soft);
+    }
+
+    #parentAlertBadge {
+      display: none;
+      background: var(--red);
+      color: #ffffff;
+      font-size: 0.68rem;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 999px;
+      line-height: 1.3;
+    }
+
+    /* ==================== STUDIO 3-PANE WORKSPACE (DESKTOP) ==================== */
+    main.studio-shell {
+      max-width: 1520px;
+      margin: 0 auto;
+      padding: 20px 24px 28px;
+      display: grid;
+      grid-template-columns: 356px minmax(380px, 1fr) 400px;
+      gap: 20px;
+      align-items: start;
+    }
+
+    .pane {
+      min-width: 0;
+    }
+
+    .pane-companion {
+      position: sticky;
+      top: calc(var(--nav-h) + 20px);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .pane-studio {
+      position: sticky;
+      top: calc(var(--nav-h) + 20px);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    /* ==================== CLEAN CARDS ==================== */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-xl);
+      padding: 20px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .card-tight {
+      padding: 16px;
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+    }
+
+    .card-title {
+      margin: 0;
+      font-size: 0.96rem;
+      font-weight: 650;
+      letter-spacing: -0.015em;
+      color: var(--ink);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .card-subtitle {
+      font-size: 0.76rem;
+      color: var(--muted);
+      font-weight: 500;
+    }
+
+    .stack {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .grow {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .section-label {
+      display: block;
+      font-size: 0.7rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--subtle);
+      font-weight: 600;
+      margin-bottom: 6px;
+    }
+
+    /* ==================== FORM CONTROLS & BUTTONS (APPLE STYLE) ==================== */
+    input, select, textarea, button {
+      font: inherit;
+    }
+
+    input[type="text"],
+    input[type="password"],
+    select,
+    textarea {
+      width: 100%;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      color: var(--ink);
+      border-radius: var(--radius-md);
+      padding: 9px 12px;
+      font-size: 0.88rem;
+      outline: none;
+      transition: border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
+    }
+
+    input[type="text"]:focus,
+    input[type="password"]:focus,
+    select:focus,
+    textarea:focus {
+      background: var(--surface);
+      border-color: var(--blue);
+      box-shadow: 0 0 0 3px rgba(0, 113, 227, 0.14);
+    }
+
+    textarea {
+      resize: vertical;
+      min-height: 82px;
+      line-height: 1.45;
+    }
+
+    button {
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      color: var(--ink);
+      border-radius: 999px;
+      padding: 8px 14px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.1s ease, box-shadow 0.15s ease;
+      white-space: nowrap;
+    }
+
+    button:hover:not(:disabled) {
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
+    }
+
+    button:active:not(:disabled) {
+      transform: scale(0.98);
+    }
+
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    button.primary {
+      background: var(--blue);
+      border-color: transparent;
+      color: #ffffff;
+      box-shadow: 0 2px 8px rgba(0, 113, 227, 0.24);
+    }
+
+    button.primary:hover:not(:disabled) {
+      background: var(--blue-hover);
+      box-shadow: 0 4px 12px rgba(0, 113, 227, 0.3);
+    }
+
+    button.active {
+      background: var(--ink);
+      border-color: var(--ink);
+      color: #ffffff;
+    }
+
+    button.danger {
+      background: var(--red-soft);
+      border-color: rgba(225, 29, 72, 0.24);
+      color: #be123c;
+    }
+
+    button.danger:hover:not(:disabled) {
+      background: rgba(225, 29, 72, 0.15);
+      border-color: rgba(225, 29, 72, 0.38);
+    }
+
+    button.danger.active {
+      background: var(--red);
+      border-color: var(--red);
+      color: #ffffff;
+      box-shadow: 0 4px 14px rgba(225, 29, 72, 0.32);
+    }
+
+    button.recording {
+      background: var(--red);
+      border-color: var(--red);
+      color: #ffffff;
+      box-shadow: 0 0 0 4px rgba(225, 29, 72, 0.2);
+      animation: micPulse 1.3s ease-in-out infinite;
+    }
+
+    @keyframes micPulse {
+      0%, 100% { box-shadow: 0 0 0 3px rgba(225, 29, 72, 0.18); }
+      50% { box-shadow: 0 0 0 7px rgba(225, 29, 72, 0.3); }
+    }
+
+    .icon-btn {
+      padding: 6px 10px;
+      font-size: 0.76rem;
+      border-radius: 999px;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      color: var(--ink);
+    }
+
+    .toggle-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.78rem;
+      color: var(--muted);
+      font-weight: 500;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .toggle-label input[type="checkbox"] {
+      width: 15px;
+      height: 15px;
+      accent-color: var(--blue);
+      cursor: pointer;
+      margin: 0;
+    }
+
+    /* ==================== HERO COMPANION STAGE (APPLE HARDWARE SHOWCASE) ==================== */
+    .stage-card {
+      background: linear-gradient(180deg, #ffffff 0%, #fbfbfd 100%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 16px;
+      padding: 24px 20px 20px;
+      box-shadow: var(--shadow-md);
+    }
+
+    .hardware-bezel {
+      position: relative;
+      width: min(312px, 100%);
+      aspect-ratio: 1 / 1;
+      padding: 13px;
+      border-radius: 50%;
+      background: linear-gradient(145deg, #2c2f36 0%, #101216 55%, #1c1f26 100%);
+      box-shadow:
+        var(--shadow-hardware),
+        inset 0 1.5px 2px rgba(255, 255, 255, 0.22),
+        inset 0 -2px 5px rgba(0, 0, 0, 0.65);
+      display: grid;
+      place-items: center;
+      transition: box-shadow 0.35s ease, transform 0.25s ease;
+    }
+
+    .hardware-bezel.strict-glow {
+      box-shadow:
+        0 20px 46px rgba(225, 29, 72, 0.32),
+        0 0 0 3px rgba(225, 29, 72, 0.4),
+        inset 0 1px 2px rgba(255, 160, 175, 0.3);
+    }
+
+    canvas#screen {
+      width: 100%;
+      height: 100%;
+      border-radius: 50%;
+      background: #000000;
+      display: block;
+      cursor: pointer;
+      touch-action: none;
+      user-select: none;
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+    }
+
+    .stage-caption {
+      font-size: 0.75rem;
+      color: var(--subtle);
+      text-align: center;
+      line-height: 1.35;
+    }
+
+    .stage-caption strong {
+      color: var(--muted);
+      font-weight: 600;
+    }
+
+    .quick-dock {
+      width: 100%;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+
+    .quick-dock button {
+      padding: 9px 8px;
+      font-size: 0.78rem;
+      border-radius: 14px;
+      background: var(--surface-soft);
+    }
+
+    .focus-meta-row {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 12px;
+      border-radius: 12px;
+      background: var(--surface-soft);
+      font-size: 0.74rem;
+      color: var(--muted);
+    }
+
+    .focus-meta-row strong {
+      color: var(--blue);
+      font-weight: 650;
+    }
+
+    .stage-details {
+      width: 100%;
+      border-top: 1px solid var(--border);
+      padding-top: 12px;
+    }
+
+    .stage-details summary {
+      list-style: none;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--muted);
+      user-select: none;
+    }
+
+    .stage-details summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .stage-details summary::after {
+      content: "⌄";
+      font-size: 0.9rem;
+      transition: transform 0.2s ease;
+    }
+
+    .stage-details[open] summary::after {
+      transform: rotate(180deg);
+    }
+
+    .stage-details-body {
+      margin-top: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .red-panel {
+      width: 100%;
+      background: #fff5f6;
+      border: 1px solid rgba(225, 29, 72, 0.16);
+      border-radius: 16px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .red-panel .section-label {
+      color: #be123c;
+      margin-bottom: 2px;
+    }
+
+    .red-panel-btns {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .red-panel-btns button {
+      border-radius: 12px;
+      padding: 8px 10px;
+      font-size: 0.77rem;
+    }
+
+    /* ==================== CENTER CONVERSATION STUDIO (NOTEBOOKLM) ==================== */
+    .chat-card {
+      display: flex;
+      flex-direction: column;
+      min-height: calc(100vh - var(--nav-h) - 48px);
+      max-height: calc(100vh - var(--nav-h) - 48px);
+      padding: 18px 20px;
+      gap: 12px;
+      box-shadow: var(--shadow-md);
+    }
+
+    .chat-toolbar {
+      display: flex;
+      align-items: flex-end;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .chat-toolbar .field {
+      display: flex;
+      flex-direction: column;
+      min-width: 140px;
+    }
+
+    .chat-toolbar select {
+      padding: 7px 10px;
+      font-size: 0.82rem;
+      border-radius: 11px;
+    }
+
+    .chat-log {
+      flex: 1;
+      overflow-y: auto;
+      padding: 6px 4px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      scroll-behavior: smooth;
+    }
+
+    .chat-log::-webkit-scrollbar,
+    .course-groups::-webkit-scrollbar,
+    .studio-scroll::-webkit-scrollbar {
+      width: 6px;
+    }
+
+    .chat-log::-webkit-scrollbar-thumb,
+    .course-groups::-webkit-scrollbar-thumb,
+    .studio-scroll::-webkit-scrollbar-thumb {
+      background: rgba(0, 0, 0, 0.12);
+      border-radius: 999px;
+    }
+
+    .msg {
+      padding: 12px 15px;
+      border-radius: 18px;
+      font-size: 0.92rem;
+      line-height: 1.5;
+      max-width: 86%;
+      word-wrap: break-word;
+      animation: msgIn 0.2s ease-out;
+    }
+
+    @keyframes msgIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .msg.user {
+      align-self: flex-end;
+      background: var(--blue);
+      color: #ffffff;
+      border-bottom-right-radius: 6px;
+      box-shadow: 0 2px 10px rgba(0, 113, 227, 0.18);
+    }
+
+    .msg.user .msg-meta {
+      color: rgba(255, 255, 255, 0.78);
+    }
+
+    .msg.tutor {
+      align-self: flex-start;
+      background: var(--surface-soft);
+      color: var(--ink);
+      border: 1px solid rgba(0, 0, 0, 0.04);
+      border-bottom-left-radius: 6px;
+    }
+
+    .msg.tutor.strict-msg {
+      background: #fff1f2;
+      border: 1px solid rgba(225, 29, 72, 0.22);
+      color: #4c0519;
+    }
+
+    .msg.tutor.strict-msg .msg-meta {
+      color: #be123c;
+    }
+
+    .msg.system {
+      align-self: center;
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 0.77rem;
+      padding: 6px 13px;
+      border-radius: 999px;
+      max-width: 95%;
+      text-align: center;
+    }
+
+    .msg-meta {
+      font-size: 0.7rem;
+      color: var(--subtle);
+      margin-top: 5px;
+      font-weight: 500;
+    }
+
+    /* Floating Pill Composer (Apple / NotebookLM style) */
+    .composer-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+    }
+
+    .composer-pill {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 5px 6px 5px 8px;
+      transition: border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
+    }
+
+    .composer-pill:focus-within {
+      background: var(--surface);
+      border-color: var(--blue);
+      box-shadow: 0 0 0 3px rgba(0, 113, 227, 0.12);
+    }
+
+    .composer-pill input[type="text"] {
+      border: none;
+      background: transparent;
+      box-shadow: none;
+      padding: 8px 8px;
+      font-size: 0.93rem;
+      min-width: 0;
+    }
+
+    .composer-pill input[type="text"]:focus {
+      box-shadow: none;
+      border: none;
+      background: transparent;
+    }
+
+    .composer-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 0 4px;
+    }
+
+    .composer-meta select {
+      width: auto;
+      padding: 4px 9px;
+      font-size: 0.75rem;
+      border-radius: 999px;
+      color: var(--muted);
+    }
+
+    /* ==================== RIGHT STUDIO PANEL & SEGMENTED CONTROL ==================== */
+    .segmented-control {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 4px;
+      background: rgba(0, 0, 0, 0.055);
+      padding: 4px;
+      border-radius: 14px;
+    }
+
+    .seg-tab {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      border-radius: 10px;
+      padding: 8px 6px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      box-shadow: none;
+    }
+
+    .seg-tab:hover:not(:disabled) {
+      background: rgba(255, 255, 255, 0.55);
+      color: var(--ink);
+      border-color: transparent;
+    }
+
+    .seg-tab.active {
+      background: var(--surface);
+      color: var(--ink);
+      border-color: transparent;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+    }
+
+    .studio-tab-panel {
+      display: none;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .studio-tab-panel.active {
+      display: flex;
+    }
+
+    .studio-scroll {
+      max-height: calc(100vh - var(--nav-h) - 110px);
+      overflow-y: auto;
+      padding-right: 2px;
+    }
+
+    /* ==================== DROPZONE & KNOWLEDGE GRAPH (LIGHT APPLE CRAFT) ==================== */
+    .dropzone {
+      border: 1.5px dashed rgba(0, 113, 227, 0.32);
+      border-radius: 16px;
+      padding: 14px;
+      background: rgba(0, 113, 227, 0.03);
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.16s ease, background 0.16s ease;
+    }
+
+    .dropzone:hover,
+    .dropzone.dragover {
+      border-color: var(--blue);
+      background: rgba(0, 113, 227, 0.07);
+    }
+
+    .dropzone-text {
+      font-size: 0.78rem;
+      color: var(--muted);
+      line-height: 1.45;
+    }
+
+    .dropzone-text strong {
+      color: var(--blue);
+      font-weight: 650;
+    }
+
+    .file-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 8px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: var(--purple-soft);
+      border: 1px solid rgba(124, 58, 237, 0.22);
+      color: var(--purple);
+      font-size: 0.76rem;
+      font-weight: 600;
+    }
+
+    .profile-pill-tag {
+      font-size: 0.72rem;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: var(--blue-soft);
+      color: var(--blue);
+      font-weight: 650;
+    }
+
+    .course-groups {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      max-height: 460px;
+      overflow-y: auto;
+      padding-right: 2px;
+    }
+
+    .course-group {
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 11px 12px;
+    }
+
+    .course-group > summary {
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      cursor: pointer;
+      user-select: none;
+      font-weight: 650;
+      font-size: 0.85rem;
+      color: var(--ink);
+    }
+
+    .course-group > summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .course-group-meta {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      font-size: 0.72rem;
+      color: var(--muted);
+      font-weight: 500;
+    }
+
+    .course-group-body {
+      margin-top: 10px;
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 8px;
+    }
+
+    .node-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 11px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      cursor: pointer;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.1s ease;
+    }
+
+    .node-card:hover {
+      border-color: var(--border-strong);
+      box-shadow: var(--shadow-xs);
+    }
+
+    .node-card.selected {
+      border-color: var(--blue);
+      box-shadow: 0 0 0 2px rgba(0, 113, 227, 0.18);
+      background: #f8fbff;
+    }
+
+    .node-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .node-title {
+      font-weight: 650;
+      font-size: 0.85rem;
+      color: var(--ink);
+    }
+
+    .badge {
+      font-size: 0.65rem;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .badge.cours { background: var(--purple-soft); color: #6d28d9; }
+    .badge.notion { background: var(--blue-soft); color: #0369a1; }
+    .badge.tache { background: var(--amber-soft); color: #b45309; }
+    .badge.objectif { background: var(--green-soft); color: #15803d; }
+
+    .node-resume {
+      font-size: 0.77rem;
+      color: var(--muted);
+      line-height: 1.4;
+    }
+
+    .mastery-bar {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      margin-top: 2px;
+    }
+
+    .mastery-seg {
+      flex: 1;
+      height: 5px;
+      border-radius: 999px;
+      background: #e5e7eb;
+    }
+
+    .mastery-seg.filled-1 { background: #f43f5e; }
+    .mastery-seg.filled-2 { background: #f59e0b; }
+    .mastery-seg.filled-3 { background: #22c55e; }
+
+    .node-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 0.71rem;
+      color: var(--subtle);
+      margin-top: 2px;
+      gap: 6px;
+    }
+
+    .node-actions {
+      display: flex;
+      gap: 4px;
+    }
+
+    .edges-list {
+      margin-top: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+
+    .edge-chip {
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-size: 0.7rem;
+      color: var(--muted);
+    }
+
+    .edge-chip strong {
+      color: var(--blue);
+    }
+
+    /* ==================== MEMORY PANEL (LIGHT APPLE CRAFT) ==================== */
+    .memory-summary {
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px 13px;
+      font-size: 0.84rem;
+      color: var(--ink);
+      line-height: 1.5;
+      margin-bottom: 10px;
+    }
+
+    .memory-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .memory-item {
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 9px 10px;
+      font-size: 0.79rem;
+    }
+
+    .memory-item.full {
+      grid-column: 1 / -1;
+    }
+
+    .memory-item strong {
+      display: block;
+      font-size: 0.67rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--subtle);
+      margin-bottom: 4px;
+    }
+
+    .memory-tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-top: 2px;
+    }
+
+    .memory-tag {
+      background: var(--purple-soft);
+      color: #6d28d9;
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-size: 0.73rem;
+      font-weight: 500;
+    }
+
+    .memory-edit-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .memory-edit-grid .full {
+      grid-column: 1 / -1;
+    }
+
+    /* ==================== SETTINGS & DIAGNOSTICS ==================== */
+    .metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+
+    .metric-box {
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: 13px;
+      padding: 9px 10px;
+      text-align: center;
+    }
+
+    .metric-box span {
+      display: block;
+      font-size: 0.66rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--subtle);
+      margin-bottom: 3px;
+    }
+
+    .metric-box strong {
+      font-size: 0.78rem;
+      color: var(--ink);
+      word-break: break-word;
+    }
+
+    .emotion-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+
+    .emotion-grid button {
+      padding: 7px 6px;
+      font-size: 0.75rem;
+      border-radius: 11px;
+    }
+
+    .import-details summary {
+      list-style: none;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      user-select: none;
+    }
+
+    .import-details summary::-webkit-details-marker {
+      display: none;
+    }
+
+    /* ==================== MOBILE / TABLET BOTTOM TAB BAR (iOS STYLE) ==================== */
+    nav.mobile-tabbar {
+      display: none;
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 50;
+      background: rgba(255, 255, 255, 0.88);
+      backdrop-filter: saturate(180%) blur(22px);
+      -webkit-backdrop-filter: saturate(180%) blur(22px);
+      border-top: 1px solid var(--border);
+      padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+      grid-template-columns: repeat(4, 1fr);
+      gap: 4px;
+    }
+
+    .mobile-tab-btn {
+      border: none;
+      background: transparent;
+      border-radius: 14px;
+      padding: 6px 4px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      color: var(--subtle);
+      font-size: 0.68rem;
+      font-weight: 600;
+      min-height: 48px;
+    }
+
+    .mobile-tab-btn .tab-ico {
+      font-size: 1.15rem;
+      line-height: 1;
+    }
+
+    .mobile-tab-btn.active {
+      background: var(--blue-soft);
+      color: var(--blue);
+    }
+
+    /* ==================== RESPONSIVE BREAKPOINTS (TABLET & SMARTPHONE) ==================== */
+    @media (max-width: 1179px) {
+      header.topbar {
+        padding: 0 14px;
+      }
+
+      .brand-title span {
+        display: none;
+      }
+
+      main.studio-shell {
+        grid-template-columns: 1fr;
+        max-width: 780px;
+        padding: 14px 14px calc(var(--bottom-nav-h) + 24px + env(safe-area-inset-bottom, 0px));
+        gap: 14px;
+      }
+
+      .pane-companion,
+      .pane-studio {
+        position: static;
+      }
+
+      .studio-scroll {
+        max-height: none;
+        overflow: visible;
+      }
+
+      .segmented-control {
+        display: none;
+      }
+
+      nav.mobile-tabbar {
+        display: grid;
+      }
+
+      /* Navigation par vue mobile/tablette pilotée par data-mobile-view sur <main> */
+      main.studio-shell[data-mobile-view="companion"] .pane-studio {
+        display: none;
+      }
+
+      main.studio-shell[data-mobile-view="courses"] .pane-companion,
+      main.studio-shell[data-mobile-view="courses"] .pane-chat,
+      main.studio-shell[data-mobile-view="memory"] .pane-companion,
+      main.studio-shell[data-mobile-view="memory"] .pane-chat,
+      main.studio-shell[data-mobile-view="settings"] .pane-companion,
+      main.studio-shell[data-mobile-view="settings"] .pane-chat {
+        display: none;
+      }
+
+      .stage-card {
+        padding: 16px 14px;
+        gap: 12px;
+      }
+
+      .hardware-bezel {
+        width: min(260px, 70vw);
+        padding: 10px;
+      }
+
+      .chat-card {
+        min-height: 360px;
+        max-height: none;
+        padding: 14px;
+      }
+
+      .chat-log {
+        min-height: 220px;
+        max-height: 46vh;
+      }
+
+      .course-group-body {
+        grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+      }
+    }
+
+    @media (max-width: 640px) {
+      header.topbar {
+        height: 54px;
+        padding: 0 10px;
+      }
+
+      .brand-title h1 {
+        font-size: 0.92rem;
+      }
+
+      #wsBadge span:last-child {
+        display: none;
+      }
+
+      #wsBadge {
+        padding: 6px 8px;
+      }
+
+      .parent-link-text {
+        display: none;
+      }
+
+      .desktop-settings-shortcut {
+        display: none;
+      }
+
+      input[type="text"],
+      input[type="password"],
+      select,
+      textarea {
+        font-size: 16px; /* Évite le zoom automatique iOS Safari */
+      }
+
+      .chat-toolbar .field {
+        flex: 1 1 45%;
+        min-width: 120px;
+      }
+
+      .composer-pill {
+        border-radius: 20px;
+        padding: 5px;
+      }
+
+      .msg {
+        max-width: 92%;
+        font-size: 0.9rem;
+      }
+
+      .memory-grid,
+      .memory-edit-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .course-group-body {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+</head>
+<body>
+  <!-- TOP FROSTED NAVIGATION -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <div class="brand-eyes"><i></i><i></i></div>
+        </div>
+        <div class="brand-title">
+          <h1>Peluche</h1>
+          <span>Compagnon d'Étude IA</span>
+        </div>
+      </div>
+      <div id="wsBadge" class="pill offline" title="Statut de connexion temps réel"><span class="dot"></span><span>Déconnecté</span></div>
+    </div>
+
+    <div class="topbar-center">
+      <div class="profile-switcher" title="Changer de profil enfant / adulte">
+        <select id="profileSelect" aria-label="Profil actif"></select>
+        <button id="addProfileBtn" type="button" class="icon-btn" title="Ajouter un profil">+</button>
+      </div>
+    </div>
+
+    <div class="topbar-right">
+      <button id="themeToggleBtn" type="button" class="pill" title="Basculer entre le mode clair et le mode sombre" aria-label="Changer de thème">
+        <span id="themeToggleIcon">🌙</span>
+      </button>
+      <a href="/parent" id="parentLink" class="pill parent-link-pill" title="Accéder au Dashboard Parents">
+        <span>👨‍👩‍👧‍👦</span>
+        <span class="parent-link-text">Parents</span>
+        <span id="parentAlertBadge">0</span>
+      </a>
+      <button id="openSettingsShortcut" type="button" class="pill desktop-settings-shortcut" title="Ouvrir les réglages voix, connexion et matériel">
+        ⚙️ Réglages
+      </button>
+    </div>
+  </header>
+
+  <!-- STUDIO 3-PANE WORKSPACE (DESKTOP) / 4-TAB WEBAPP (MOBILE & TABLET) -->
+  <main id="studioShell" class="studio-shell" data-mobile-view="companion">
+    <!-- PANE 1 : COMPANION HARDWARE STAGE -->
+    <section class="pane pane-companion">
+      <div class="card stage-card">
+        <div id="hardwareBezel" class="hardware-bezel">
+          <canvas id="screen" width="360" height="360" title="Touchez l'écran ou swipez vers le bas pour le menu"></canvas>
+        </div>
+
+        <div class="stage-caption">
+          <strong>Swipe ↓</strong> ou <strong>appui long 1 s</strong> sur l'écran pour le menu
+        </div>
+
+        <div class="quick-dock">
+          <button id="pomoStartBtn" type="button" title="Lancer une session Focus adaptée">⏱️ Focus</button>
+          <button id="breathBtn" type="button" title="Pause respiration guidée 60 s">🌬 Pause</button>
+          <button id="toggleMenuBtn" type="button" title="Ouvrir ou fermer le menu rond">☰ Menu</button>
+        </div>
+
+        <div class="focus-meta-row">
+          <span>Session Focus adaptée</span>
+          <strong id="focusPlanLabel">25m / 5m × 2</strong>
+        </div>
+
+        <!-- Mode Rouge (Défis) -->
+        <div class="red-panel">
+          <span class="section-label">🔴 Défis Mode Rouge</span>
+          <div class="red-panel-btns">
+            <button id="bossBtn" type="button" class="danger" title="Validation 2→3 : 3 réponses sans erreur, 10s/réponse">
+              ⚔️ Boss Final
+            </button>
+            <button id="raidBtn" type="button" class="danger" title="Commando 5 min sur les notions faibles (1/3)">
+              🔥 Raid 5 min
+            </button>
+          </div>
+        </div>
+
+        <!-- Contrôles Focus avancés repliés par défaut pour un rendu épuré -->
+        <details class="stage-details">
+          <summary>Contrôles session Focus</summary>
+          <div class="stage-details-body">
+            <div class="row">
+              <button id="pomoPauseBtn" type="button" class="grow">⏸ Pause</button>
+              <button id="pomoNextBtn" type="button" class="grow" title="Passer à la phase suivante">⏭ Suivant</button>
+              <button id="pomoResetBtn" type="button">↺</button>
+            </div>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <!-- PANE 2 : CONVERSATION & VOICE STUDIO -->
+    <section class="pane pane-chat">
+      <div class="card chat-card">
+        <div class="chat-toolbar">
+          <div class="field">
+            <span class="section-label">Mode</span>
+            <select id="modeSelect" aria-label="Mode pédagogique">
+              <option value="libre" selected>💬 Discussion libre</option>
+              <option value="quiz">🎯 Quiz</option>
+              <option value="feynman">🧸 Feynman</option>
+              <option value="socratique">💡 Socratique</option>
+            </select>
+          </div>
+
+          <div class="field grow">
+            <span class="section-label">Fiche active</span>
+            <select id="activeNodeSelect" aria-label="Fiche de révision active">
+              <option value="">Auto (répétition espacée)</option>
+            </select>
+          </div>
+
+          <div class="row" style="gap: 6px;">
+            <button id="nextReviewBtn" type="button" class="icon-btn" style="padding: 8px 11px;" title="Sélectionner la prochaine fiche prioritaire">
+              🎯 Prochain
+            </button>
+            <button id="startSessionBtn" type="button" class="primary" style="padding: 8px 14px;" title="La peluche lance l'échange">
+              ▶ Lancer
+            </button>
+          </div>
+        </div>
+
+        <div id="chatLog" class="chat-log">
+          <div class="msg system">
+            Parlez librement à votre compagnon (micro mains libres ou texte), ou importez un cours dans l'onglet <strong>Cours</strong>.
+          </div>
+        </div>
+
+        <div class="composer-wrap">
+          <form id="chatForm" class="composer-pill">
+            <button id="micBtn" type="button" title="1 tap : écoute mains libres • 2e tap (ou Espace) : envoi immédiat">🎤 Micro</button>
+            <button id="micCancelBtn" type="button" class="icon-btn danger" style="display: none; padding: 7px 10px;" title="Annuler la dictée">✕</button>
+            <input id="chatInput" class="grow" type="text" placeholder="Parlez ou écrivez un message..." autocomplete="off" />
+            <button class="primary" type="submit" style="padding: 8px 16px;">Envoyer</button>
+          </form>
+
+          <div class="composer-meta">
+            <div class="row" style="gap: 12px;">
+              <label class="toggle-label">
+                <input id="ttsToggle" type="checkbox" checked />
+                🔊 Voix
+              </label>
+              <label class="toggle-label" title="Rouvre automatiquement le micro dès que la peluche finit de parler">
+                <input id="handsFreeAutoToggle" type="checkbox" />
+                🔁 Mains libres
+              </label>
+            </div>
+
+            <div class="row" style="gap: 6px;">
+              <select id="micPatienceSelect" aria-label="Délai de silence micro" title="Délai de silence avant envoi automatique (s'allonge à 5,5s en cas d'hésitation)">
+                <option value="2000">⚡ Silence 2s</option>
+                <option value="3000" selected>🧠 Silence 3s</option>
+                <option value="5000">🌿 Silence 5s</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PANE 3 : NOTEBOOKLM RIGHT STUDIO (COURS / MÉMOIRE / RÉGLAGES) -->
+    <section class="pane pane-studio">
+      <div class="segmented-control" role="tablist" aria-label="Panneaux du studio">
+        <button type="button" class="seg-tab active" data-studio-tab="courses" role="tab" aria-selected="true">📚 Cours</button>
+        <button type="button" class="seg-tab" data-studio-tab="memory" role="tab" aria-selected="false">🧠 Mémoire</button>
+        <button type="button" class="seg-tab" data-studio-tab="settings" role="tab" aria-selected="false">⚙️ Réglages</button>
+      </div>
+
+      <div class="studio-scroll">
+        <!-- ONGLET 1 : COURS & GRAPHE DE CONNAISSANCES -->
+        <div id="tab-courses" class="studio-tab-panel active">
+          <section class="card card-tight">
+            <details class="import-details" open>
+              <summary>
+                <span class="card-title">
+                  <span>➕ Ajouter un cours</span>
+                  <span id="ingestProfileBadge" class="profile-pill-tag">Pour : 🧒 Profil</span>
+                </span>
+                <button id="sampleCourseBtn" type="button" class="icon-btn" onclick="event.stopPropagation()">Exemple</button>
+              </summary>
+
+              <form id="ingestForm" class="stack" style="gap: 10px; margin-top: 12px;">
+                <input id="courseTitleInput" type="text" placeholder="Titre du cours ou chapitre (auto-rempli si fichier)" />
+
+                <div id="fileDropzone" class="dropzone" tabindex="0" role="button" aria-label="Ajouter une pièce jointe de cours">
+                  <div class="dropzone-text">
+                    <strong>📎 Déposez un fichier ou cliquez ici</strong><br />
+                    PDF, Word, Excel, PowerPoint, Photo, Texte &bull; max 10 Mo
+                  </div>
+                  <input
+                    id="courseFileInput"
+                    type="file"
+                    accept=".pdf,.docx,.xlsx,.pptx,.txt,.md,.markdown,.csv,.html,.htm,.json,.png,.jpg,.jpeg,.webp,.gif"
+                    style="display: none;"
+                  />
+                  <div id="selectedFileChip" class="file-chip" style="display: none;">
+                    <span id="selectedFileName"></span>
+                    <button id="clearFileBtn" type="button" class="icon-btn" title="Retirer">✕</button>
+                  </div>
+                </div>
+
+                <textarea id="courseTextInput" placeholder="Ou collez directement une leçon / résumé ici..."></textarea>
+
+                <div class="row" style="justify-content: space-between;">
+                  <span id="ingestStatus" style="font-size: 0.76rem; color: var(--muted);"></span>
+                  <button id="ingestSubmitBtn" class="primary" type="submit">Découper en fiches</button>
+                </div>
+              </form>
+            </details>
+          </section>
+
+          <section class="card card-tight">
+            <div class="card-header" style="margin-bottom: 10px;">
+              <h2 class="card-title">
+                <span>Fiches</span>
+                <span id="graphProfileBadge" class="profile-pill-tag">🧒 Profil</span>
+              </h2>
+              <div class="row" style="gap: 8px;">
+                <label class="toggle-label" style="font-size: 0.74rem;">
+                  <input id="showAllProfilesGraphToggle" type="checkbox" />
+                  Tous
+                </label>
+                <span id="graphCountLabel" class="card-subtitle">0 fiche</span>
+              </div>
+            </div>
+            <div id="nodesGrid" class="course-groups"></div>
+            <div id="edgesList" class="edges-list"></div>
+          </section>
+        </div>
+
+        <!-- ONGLET 2 : MÉMOIRE DU COMPAGNON -->
+        <div id="tab-memory" class="studio-tab-panel">
+          <section class="card card-tight">
+            <div class="card-header">
+              <h2 class="card-title">🧠 Mémoire longue</h2>
+              <div class="row" style="gap: 5px;">
+                <button id="consolidateMemoryBtn" type="button" class="icon-btn" title="Nettoyer les contradictions et trier la fratrie">✨ Organiser</button>
+                <button id="toggleMemoryEditBtn" type="button" class="icon-btn">✏️ Éditer</button>
+                <button id="resetMemoryBtn" type="button" class="icon-btn danger" title="Effacer la mémoire de ce profil">🗑️</button>
+              </div>
+            </div>
+
+            <div id="memoryView">
+              <div id="memorySummaryBox" class="memory-summary">
+                Discutez en mode <strong>Discussion libre</strong> pour que votre compagnon apprenne à vous connaître.
+              </div>
+              <div id="memoryGrid" class="memory-grid"></div>
+            </div>
+
+            <form id="memoryEditForm" class="stack" style="display: none; gap: 8px;">
+              <div class="memory-edit-grid">
+                <div>
+                  <span class="section-label">Prénom / Nom</span>
+                  <input id="memNom" type="text" placeholder="Ex: Wissem" />
+                </div>
+                <div>
+                  <span class="section-label">Âge</span>
+                  <input id="memAge" type="text" placeholder="Ex: 13 ans" />
+                </div>
+                <div>
+                  <span class="section-label">Classe / Situation</span>
+                  <input id="memSituation" type="text" placeholder="Ex: 5ème, frère de Jessim" />
+                </div>
+                <div>
+                  <span class="section-label">Personnalité</span>
+                  <input id="memPersonnalite" type="text" placeholder="Ex: Curieux, créatif" />
+                </div>
+                <div class="full">
+                  <span class="section-label">Style social</span>
+                  <input id="memStyleSocial" type="text" placeholder="Ex: Humour complice, direct" />
+                </div>
+                <div class="full">
+                  <span class="section-label">Besoins émotionnels (virgules)</span>
+                  <input id="memEmotionnel" type="text" placeholder="Ex: Encouragements, dédramatiser" />
+                </div>
+                <div>
+                  <span class="section-label">Animaux</span>
+                  <input id="memAnimaux" type="text" placeholder="Ex: Chat Mochi" />
+                </div>
+                <div>
+                  <span class="section-label">Amis</span>
+                  <input id="memAmis" type="text" placeholder="Ex: Amjad, Ismael" />
+                </div>
+                <div class="full">
+                  <span class="section-label">Centres d'intérêt</span>
+                  <input id="memInterets" type="text" placeholder="Ex: VR, football, manga" />
+                </div>
+                <div class="full">
+                  <span class="section-label">Objectifs &amp; souhaits</span>
+                  <input id="memObjectifs" type="text" placeholder="Ex: Réussir mon année" />
+                </div>
+                <div class="full">
+                  <span class="section-label">Préférences alimentaires</span>
+                  <input id="memAlimentation" type="text" placeholder="Ex: Pâtes, pizza" />
+                </div>
+                <div class="full">
+                  <span class="section-label">Résumé global</span>
+                  <textarea id="memResume" style="min-height: 64px;" placeholder="Synthèse globale du profil..."></textarea>
+                </div>
+              </div>
+              <div class="row" style="justify-content: flex-end;">
+                <button id="cancelMemoryEditBtn" type="button">Annuler</button>
+                <button class="primary" type="submit">Enregistrer</button>
+              </div>
+            </form>
+          </section>
+        </div>
+
+        <!-- ONGLET 3 : RÉGLAGES VOIX, CONNEXION & MATÉRIEL -->
+        <div id="tab-settings" class="studio-tab-panel">
+          <!-- Voix ElevenLabs -->
+          <section class="card card-tight stack">
+            <div class="card-header" style="margin-bottom: 0;">
+              <h2 class="card-title">🗣️ Voix de la peluche</h2>
+              <span id="ttsEngineBadge" class="card-subtitle">Chargement...</span>
+            </div>
+
+            <div>
+              <span class="section-label">Voix française</span>
+              <select id="voiceSelect">
+                <option value="__browser__">Voix navigateur (locale)</option>
+              </select>
+            </div>
+
+            <div class="row">
+              <div class="grow">
+                <span class="section-label">🐾 Timbre</span>
+                <select id="voiceEffectSelect" title="Timbre compensé automatiquement">
+                  <option value="normal">Normal</option>
+                  <option value="peluche" selected>🧸 Peluche</option>
+                  <option value="monstre">👾 Petit Monstre</option>
+                  <option value="mini_monstre">✨ Lutin</option>
+                  <option value="robot">🤖 Mini-Robot</option>
+                </select>
+              </div>
+              <div class="grow">
+                <span class="section-label">⏱️ Vitesse</span>
+                <select id="voiceSpeedSelect">
+                  <option value="0.82">🐢 Posée (0.82×)</option>
+                  <option value="0.9" selected>😊 Naturelle (0.90×)</option>
+                  <option value="1">⚡ Dynamique (1.0×)</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="row">
+              <button id="testVoiceBtn" type="button" class="primary grow">🔊 Écouter un extrait</button>
+              <button id="refreshVoicesBtn" type="button" class="icon-btn" style="padding: 8px 12px;" title="Actualiser la liste">↻</button>
+            </div>
+          </section>
+
+          <!-- Connexion WebSocket & Simulateur Matériel -->
+          <section class="card card-tight stack">
+            <h2 class="card-title">🔌 Connexion &amp; Simulateur ESP32</h2>
+
+            <div>
+              <span class="section-label">Jeton matériel (DEVICE_TOKEN)</span>
+              <div class="row">
+                <input id="tokenInput" class="grow" type="password" placeholder="DEVICE_TOKEN" />
+                <button id="connectBtn" class="primary" type="button">Connecter</button>
+              </div>
+            </div>
+
+            <div>
+              <div class="row" style="justify-content: space-between; margin-bottom: 4px;">
+                <span class="section-label" style="margin: 0;">Batterie simulée</span>
+                <strong id="batteryValueLabel" style="font-size: 0.82rem; color: #16a34a;">85%</strong>
+              </div>
+              <input id="batterySlider" type="range" min="0" max="100" value="85" style="width: 100%; accent-color: #16a34a;" />
+            </div>
+
+            <div>
+              <span class="section-label">Tester les expressions faciales</span>
+              <div class="emotion-grid" id="emotionButtons">
+                <button type="button" data-emotion="idle" class="active">⚪ Idle</button>
+                <button type="button" data-emotion="happy">🟢 Happy</button>
+                <button type="button" data-emotion="thinking">🟣 Think</button>
+                <button type="button" data-emotion="listening">🔵 Listen</button>
+                <button type="button" data-emotion="surprised">🟡 Surpris</button>
+                <button type="button" data-emotion="serious" class="danger">🔴 Rouge</button>
+              </div>
+            </div>
+
+            <label class="toggle-label" style="padding-top: 4px; color: #be123c;">
+              <input id="strictToggle" type="checkbox" />
+              Forcer Mode Rouge (<code>strict: true</code>)
+            </label>
+          </section>
+
+          <!-- Diagnostics compacts -->
+          <section class="card card-tight">
+            <span class="section-label">Diagnostics temps réel</span>
+            <div class="metrics-grid">
+              <div class="metric-box">
+                <span>Moteur IA</span>
+                <strong id="providerLabel">—</strong>
+              </div>
+              <div class="metric-box">
+                <span>Quota jour</span>
+                <strong id="quotaLabel">0 / 150</strong>
+              </div>
+              <div class="metric-box">
+                <span>Latence</span>
+                <strong id="latencyLabel">—</strong>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- MOBILE & TABLET iOS FROSTED BOTTOM TAB BAR -->
+  <nav class="mobile-tabbar" aria-label="Navigation principale">
+    <button type="button" class="mobile-tab-btn active" data-mobile-tab="companion">
+      <span class="tab-ico">✨</span>
+      <span>Compagnon</span>
+    </button>
+    <button type="button" class="mobile-tab-btn" data-mobile-tab="courses">
+      <span class="tab-ico">📚</span>
+      <span>Cours</span>
+    </button>
+    <button type="button" class="mobile-tab-btn" data-mobile-tab="memory">
+      <span class="tab-ico">🧠</span>
+      <span>Mémoire</span>
+    </button>
+    <button type="button" class="mobile-tab-btn" data-mobile-tab="settings">
+      <span class="tab-ico">⚙️</span>
+      <span>Réglages</span>
+    </button>
+  </nav>
+
+<script>
+    // =========================================================================
+    // 1. ÉTAT GLOBAL & RÉFÉRENCES DOM
+    // =========================================================================
+    const canvas = document.getElementById('screen');
+    const ctx = canvas.getContext('2d');
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = 360 * dpr;
+    canvas.height = 360 * dpr;
+    ctx.scale(dpr, dpr);
+
+    const els = {
+      hardwareBezel: document.getElementById('hardwareBezel'),
+      batterySlider: document.getElementById('batterySlider'),
+      batteryValueLabel: document.getElementById('batteryValueLabel'),
+      toggleMenuBtn: document.getElementById('toggleMenuBtn'),
+      profileSelect: document.getElementById('profileSelect'),
+      addProfileBtn: document.getElementById('addProfileBtn'),
+      parentAlertBadge: document.getElementById('parentAlertBadge'),
+      wsBadge: document.getElementById('wsBadge'),
+      providerLabel: document.getElementById('providerLabel'),
+      quotaLabel: document.getElementById('quotaLabel'),
+      latencyLabel: document.getElementById('latencyLabel'),
+      tokenInput: document.getElementById('tokenInput'),
+      connectBtn: document.getElementById('connectBtn'),
+      emotionButtons: document.getElementById('emotionButtons'),
+      strictToggle: document.getElementById('strictToggle'),
+      bossBtn: document.getElementById('bossBtn'),
+      raidBtn: document.getElementById('raidBtn'),
+      pomoStartBtn: document.getElementById('pomoStartBtn'),
+      pomoPauseBtn: document.getElementById('pomoPauseBtn'),
+      pomoNextBtn: document.getElementById('pomoNextBtn'),
+      pomoResetBtn: document.getElementById('pomoResetBtn'),
+      focusPlanLabel: document.getElementById('focusPlanLabel'),
+      breathBtn: document.getElementById('breathBtn'),
+      modeSelect: document.getElementById('modeSelect'),
+      activeNodeSelect: document.getElementById('activeNodeSelect'),
+      nextReviewBtn: document.getElementById('nextReviewBtn'),
+      startSessionBtn: document.getElementById('startSessionBtn'),
+      chatLog: document.getElementById('chatLog'),
+      chatForm: document.getElementById('chatForm'),
+      chatInput: document.getElementById('chatInput'),
+      micBtn: document.getElementById('micBtn'),
+      micCancelBtn: document.getElementById('micCancelBtn'),
+      micPatienceSelect: document.getElementById('micPatienceSelect'),
+      handsFreeAutoToggle: document.getElementById('handsFreeAutoToggle'),
+      ttsToggle: document.getElementById('ttsToggle'),
+      voiceSelect: document.getElementById('voiceSelect'),
+      voiceEffectSelect: document.getElementById('voiceEffectSelect'),
+      voiceSpeedSelect: document.getElementById('voiceSpeedSelect'),
+      ttsEngineBadge: document.getElementById('ttsEngineBadge'),
+      testVoiceBtn: document.getElementById('testVoiceBtn'),
+      refreshVoicesBtn: document.getElementById('refreshVoicesBtn'),
+      ingestForm: document.getElementById('ingestForm'),
+      ingestProfileBadge: document.getElementById('ingestProfileBadge'),
+      courseTitleInput: document.getElementById('courseTitleInput'),
+      courseTextInput: document.getElementById('courseTextInput'),
+      fileDropzone: document.getElementById('fileDropzone'),
+      courseFileInput: document.getElementById('courseFileInput'),
+      selectedFileChip: document.getElementById('selectedFileChip'),
+      selectedFileName: document.getElementById('selectedFileName'),
+      clearFileBtn: document.getElementById('clearFileBtn'),
+      ingestStatus: document.getElementById('ingestStatus'),
+      ingestSubmitBtn: document.getElementById('ingestSubmitBtn'),
+      sampleCourseBtn: document.getElementById('sampleCourseBtn'),
+      nodesGrid: document.getElementById('nodesGrid'),
+      edgesList: document.getElementById('edgesList'),
+      graphCountLabel: document.getElementById('graphCountLabel'),
+      graphProfileBadge: document.getElementById('graphProfileBadge'),
+      showAllProfilesGraphToggle: document.getElementById('showAllProfilesGraphToggle'),
+      consolidateMemoryBtn: document.getElementById('consolidateMemoryBtn'),
+      toggleMemoryEditBtn: document.getElementById('toggleMemoryEditBtn'),
+      resetMemoryBtn: document.getElementById('resetMemoryBtn'),
+      memoryView: document.getElementById('memoryView'),
+      memorySummaryBox: document.getElementById('memorySummaryBox'),
+      memoryGrid: document.getElementById('memoryGrid'),
+      memoryEditForm: document.getElementById('memoryEditForm'),
+      cancelMemoryEditBtn: document.getElementById('cancelMemoryEditBtn'),
+      memNom: document.getElementById('memNom'),
+      memAge: document.getElementById('memAge'),
+      memSituation: document.getElementById('memSituation'),
+      memPersonnalite: document.getElementById('memPersonnalite'),
+      memStyleSocial: document.getElementById('memStyleSocial'),
+      memEmotionnel: document.getElementById('memEmotionnel'),
+      memAnimaux: document.getElementById('memAnimaux'),
+      memAmis: document.getElementById('memAmis'),
+      memInterets: document.getElementById('memInterets'),
+      memObjectifs: document.getElementById('memObjectifs'),
+      memAlimentation: document.getElementById('memAlimentation'),
+      memResume: document.getElementById('memResume')
+    };
+
+    const appState = {
+      ws: null,
+      connected: false,
+      manualDisconnect: false,
+      reconnectTimer: null,
+      emotion: 'idle',
+      mode: 'libre',
+      lastWorkMode: 'quiz',
+      strict: false,
+      battery: 85,
+      menu: {
+        open: false,
+        alpha: 0,
+        lastActivityMs: 0
+      },
+      activeProfileId: 'default',
+      profiles: [],
+      activeNodeId: '',
+      nodes: [],
+      edges: [],
+      pomodoro: {
+        active: false,
+        running: false,
+        phase: 'work',
+        cycle: 1,
+        totalCycles: 2,
+        workMinutes: 25,
+        breakMinutes: 5,
+        totalSeconds: 25 * 60,
+        remainingSeconds: 25 * 60,
+        waitingResumeStartedMs: 0,
+        phaseTransitionSent: false,
+        lastTickMs: performance.now()
+      },
+      power: {
+        lastInteractionMs: performance.now(),
+        brightness: 1,
+        ecoActive: false
+      },
+      tts: {
+        elevenEnabled: false,
+        modelId: 'eleven_flash_v2_5',
+        engine: 'browser',
+        effect: 'peluche',
+        speed: 0.9,
+        voiceId: '',
+        voices: []
+      },
+      breathing: {
+        active: false,
+        durationSeconds: 60,
+        startedAtMs: 0
+      },
+      boss: {
+        active: false,
+        nodeId: null,
+        streak: 0,
+        required: 3,
+        timerSeconds: 10,
+        remainingSeconds: 10,
+        lastTickMs: performance.now(),
+        timeoutNotified: false
+      },
+      raid: {
+        active: false,
+        durationSeconds: 300,
+        remainingSeconds: 0,
+        lastTickMs: performance.now()
+      },
+      mic: {
+        listening: false,
+        hasSpeech: false,
+        thinkingPause: false,
+        deadlineMs: 0,
+        windowMs: 3000
+      },
+      ripples: [],
+      gazeX: 0,
+      gazeY: 0,
+      targetGazeX: 0,
+      targetGazeY: 0,
+      blinkValue: 0, // 0 = ouvert, 1 = fermé
+      nextBlinkAt: performance.now() + 2600,
+      blinkStart: 0,
+      blinking: false,
+      surprisedUntil: 0
+    };
+
+    els.tokenInput.value = localStorage.getItem('tuteur_device_token') || 'dev-local-token';
+
+    // =========================================================================
+    // 2. RENDU CANVAS 360x360 (BLANC IDLE, JAUNE SURPRIS, VIOLET THINKING, ROUGE SERIOUS)
+    // =========================================================================
+    const EMOTION_COLORS = {
+      idle: '#ffffff',
+      happy: '#34d399',
+      thinking: '#c06cff',
+      listening: '#22d3ee',
+      surprised: '#ffd84d',
+      serious: '#ff2a36'
+    };
+
+    function formatMMSS(sec) {
+      const s = Math.max(0, Math.ceil(sec));
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+    }
+
+    function drawRoundedRect(x, y, w, h, r) {
+      const radius = Math.min(r, w / 2, h / 2);
+      ctx.beginPath();
+      ctx.moveTo(x + radius, y);
+      ctx.arcTo(x + w, y, x + w, y + h, radius);
+      ctx.arcTo(x + w, y + h, x, y + h, radius);
+      ctx.arcTo(x, y + h, x, y, radius);
+      ctx.arcTo(x, y, x + w, y, radius);
+      ctx.closePath();
+    }
+
+    function updateTimers(now) {
+      // Session Focus (Pomodoro complet : Travail -> Pause -> Cycle suivant -> Fin + Libre)
+      const dtPomo = (now - appState.pomodoro.lastTickMs) / 1000;
+      appState.pomodoro.lastTickMs = now;
+      if (appState.pomodoro.running) {
+        appState.pomodoro.remainingSeconds = Math.max(0, appState.pomodoro.remainingSeconds - dtPomo);
+        if (appState.pomodoro.remainingSeconds <= 0 && !appState.pomodoro.phaseTransitionSent) {
+          appState.pomodoro.phaseTransitionSent = true;
+          if (!sendWs({ type: 'pomodoro', action: 'next_phase' })) {
+            appState.pomodoro.running = false;
+            setLocalEmotion('happy');
+          }
+        }
+      }
+
+      // Boss Final : chronomètre serré 10s par réponse
+      const dtBoss = (now - appState.boss.lastTickMs) / 1000;
+      appState.boss.lastTickMs = now;
+      if (appState.boss.active) {
+        appState.boss.remainingSeconds = Math.max(0, appState.boss.remainingSeconds - dtBoss);
+        if (appState.boss.remainingSeconds <= 0 && !appState.boss.timeoutNotified) {
+          appState.boss.timeoutNotified = true;
+          sendWs({ type: 'boss_timeout' });
+        }
+      }
+
+      // Raid Points Faibles : chronomètre commando 5 min
+      const dtRaid = (now - appState.raid.lastTickMs) / 1000;
+      appState.raid.lastTickMs = now;
+      if (appState.raid.active) {
+        appState.raid.remainingSeconds = Math.max(0, appState.raid.remainingSeconds - dtRaid);
+        if (appState.raid.remainingSeconds <= 0) {
+          appState.raid.active = false;
+          els.raidBtn.classList.remove('active');
+          setLocalEmotion('happy');
+          appendChat('system', '🔥 Raid Points Faibles (5 min) terminé ! Beau travail.');
+        }
+      }
+
+      // Fin automatique de la respiration 60s
+      if (appState.breathing.active) {
+        const elapsed = (now - appState.breathing.startedAtMs) / 1000;
+        if (elapsed >= appState.breathing.durationSeconds) {
+          appState.breathing.active = false;
+          els.breathBtn.classList.remove('active');
+          setLocalEmotion('happy');
+          appendChat('system', 'Session de respiration 60s terminée.');
+        }
+      }
+
+      // Retour automatique après un tap "surprised"
+      if (appState.surprisedUntil && now > appState.surprisedUntil && appState.emotion === 'surprised') {
+        appState.surprisedUntil = 0;
+        const fallback = appState.strict || appState.boss.active || appState.raid.active ? 'serious' : 'idle';
+        setLocalEmotion(fallback);
+      }
+
+      // Clignement naturel des yeux
+      if (!appState.blinking && now >= appState.nextBlinkAt) {
+        appState.blinking = true;
+        appState.blinkStart = now;
+      }
+      if (appState.blinking) {
+        const progress = (now - appState.blinkStart) / 150;
+        if (progress >= 1) {
+          appState.blinking = false;
+          appState.blinkValue = 0;
+          appState.nextBlinkAt = now + 2200 + Math.random() * 3400;
+        } else {
+          appState.blinkValue = Math.sin(progress * Math.PI);
+        }
+      }
+
+      // Micro-mouvements du regard
+      appState.gazeX += (appState.targetGazeX - appState.gazeX) * 0.1;
+      appState.gazeY += (appState.targetGazeY - appState.gazeY) * 0.1;
+    }
+
+    /**
+     * Dessine une étoile brillante à 4 branches concaves (✦) pour le mode Surpris.
+     */
+    function drawFourPointStar(cx, cy, rx, ry, pinch = 0.24) {
+      const ix = rx * pinch;
+      const iy = ry * pinch;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - ry);
+      ctx.quadraticCurveTo(cx + ix, cy - iy, cx + rx, cy);
+      ctx.quadraticCurveTo(cx + ix, cy + iy, cx, cy + ry);
+      ctx.quadraticCurveTo(cx - ix, cy + iy, cx - rx, cy);
+      ctx.quadraticCurveTo(cx - ix, cy - iy, cx, cy - ry);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    /**
+     * Dessine un œil demi-lune violet à bord supérieur plat légèrement arrondi (mode Réflexion).
+     */
+    function drawThinkingHalfMoonEye(cx, cy, rx, ry, tiltRad, blink) {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(tiltRad);
+      const scaleY = Math.max(0.1, 1 - blink * 0.9);
+      ctx.scale(1, scaleY);
+
+      // Dégradé doux lavande -> violet lumineux fidèle au visuel
+      const grad = ctx.createLinearGradient(0, -10, 0, ry);
+      grad.addColorStop(0, '#d896ff');
+      grad.addColorStop(0.55, '#c06cff');
+      grad.addColorStop(1, '#b155ff');
+      ctx.fillStyle = grad;
+
+      const cornerR = 11;
+      const topY = -8;
+      ctx.beginPath();
+      ctx.moveTo(-rx + cornerR, topY);
+      ctx.lineTo(rx - cornerR, topY);
+      ctx.quadraticCurveTo(rx, topY, rx, topY + cornerR);
+      ctx.bezierCurveTo(rx, ry * 0.78, rx * 0.52, ry, 0, ry);
+      ctx.bezierCurveTo(-rx * 0.52, ry, -rx, ry * 0.78, -rx, topY + cornerR);
+      ctx.quadraticCurveTo(-rx, topY, -rx + cornerR, topY);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+    /**
+     * Dessine un œil mi-clos avec paupière oblique (mode Rouge Serious).
+     */
+    function drawSlantedHalfEye(cx, cy, radius, isRight, style, blink) {
+      ctx.save();
+      ctx.translate(cx, cy);
+      if (isRight) ctx.scale(-1, 1);
+
+      // Fermeture progressive lors du clignement
+      const blinkDrop = blink * radius * 0.85;
+
+      // Masque de découpe sous la paupière supérieure oblique
+      ctx.beginPath();
+      if (style === 'serious') {
+        // Angle incisif vers le centre (fidèle au visuel Rouge Ultra Sérieux)
+        const outerY = -radius * 0.56 + blinkDrop;
+        const innerY = radius * 0.18 + blinkDrop * 0.4;
+        ctx.moveTo(-radius * 1.25, outerY);
+        ctx.lineTo(radius * 1.15, innerY);
+        ctx.lineTo(radius * 1.25, radius * 1.3);
+        ctx.lineTo(-radius * 1.25, radius * 1.3);
+      } else {
+        // Paupière douce légèrement bombée et inclinée (fidèle au visuel Violet Thinking)
+        const outerY = -radius * 0.16 + blinkDrop;
+        const innerY = radius * 0.08 + blinkDrop * 0.5;
+        ctx.moveTo(-radius * 1.25, outerY);
+        ctx.quadraticCurveTo(0, outerY - radius * 0.12, radius * 1.15, innerY);
+        ctx.lineTo(radius * 1.25, radius * 1.3);
+        ctx.lineTo(-radius * 1.25, radius * 1.3);
+      }
+      ctx.closePath();
+      ctx.clip();
+
+      // Forme arrondie inférieure lumineuse
+      ctx.beginPath();
+      if (style === 'serious') {
+        ctx.ellipse(0, -radius * 0.06, radius * 1.04, radius * 0.96, 0, 0, Math.PI * 2);
+      } else {
+        ctx.ellipse(0, -radius * 0.02, radius * 1.02, radius * 0.88, 0, 0, Math.PI * 2);
+      }
+      ctx.fill();
+      ctx.restore();
+    }
+
+    function drawEyes(now, emotion) {
+      const color = EMOTION_COLORS[emotion] || EMOTION_COLORS.idle;
+      const floatY = Math.sin(now / 900) * 3.5;
+      const centerX = 180;
+      const gx = appState.gazeX * 8;
+      const gy = appState.gazeY * 6;
+
+      ctx.save();
+      ctx.shadowColor = color;
+      ctx.shadowBlur = emotion === 'serious' ? 28 : 24;
+      ctx.fillStyle = color;
+      ctx.strokeStyle = color;
+
+      // =======================================================================
+      // 1. IDLE (BLANC — ou mode FATIGUÉ automatique si batterie <= 10 %)
+      // =======================================================================
+      if (emotion === 'idle') {
+        if (appState.battery <= 10) {
+          drawTiredIdleFace(now, gx, gy);
+          ctx.restore();
+          return;
+        }
+
+        const cy = 166 + floatY;
+        const eyeOffset = 72;
+        const w = 68;
+        const baseH = 98;
+        const h = Math.max(8, baseH * (1 - appState.blinkValue * 0.92));
+
+        drawRoundedRect(centerX - eyeOffset - w / 2 + gx, cy - h / 2 + gy, w, h, 34);
+        ctx.fill();
+        drawRoundedRect(centerX + eyeOffset - w / 2 + gx, cy - h / 2 + gy, w, h, 34);
+        ctx.fill();
+
+        // Sourire blanc net et centré
+        ctx.lineWidth = 9;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(centerX + gx * 0.35, 224 + floatY * 0.5 + gy * 0.3, 34, Math.PI * 0.22, Math.PI * 0.78);
+        ctx.stroke();
+
+        ctx.restore();
+        return;
+      }
+
+      // =======================================================================
+      // 2. SURPRISED (JAUNE — yeux en étoile ✦ ✦ avec clignement + bouche ouverte ovale jaune)
+      // =======================================================================
+      if (emotion === 'surprised') {
+        const twinkle = 1 + Math.sin(now / 150) * 0.04;
+        const blinkScale = Math.max(0.08, 1 - appState.blinkValue * 0.92);
+        const cy = 152 + floatY * 0.4;
+        const eyeOffset = 82;
+        const starRx = 56 * twinkle;
+        const starRy = 62 * twinkle * blinkScale;
+
+        drawFourPointStar(centerX - eyeOffset + gx * 0.5, cy + gy * 0.5, starRx, starRy, 0.24);
+        drawFourPointStar(centerX + eyeOffset + gx * 0.5, cy + gy * 0.5, starRx, starRy, 0.24);
+
+        // Bouche ouverte ovale jaune brillante centrée sous les yeux étoilés
+        const mx = centerX + gx * 0.3;
+        const my = 248 + gy * 0.3;
+        const mrx = 23 * (1 + Math.sin(now / 150 + 0.8) * 0.03);
+        const mry = 29 * (1 + Math.sin(now / 150 + 0.8) * 0.03);
+
+        ctx.beginPath();
+        ctx.ellipse(mx, my, mrx, mry, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+        return;
+      }
+
+      // =======================================================================
+      // 3. SERIOUS (ROUGE ULTRA SÉRIEUX — regard perçant incliné, sans bouche)
+      // =======================================================================
+      if (emotion === 'serious') {
+        const pulse = 1 + Math.sin(now / 260) * 0.015;
+        const cy = 180 + floatY * 0.3;
+        const eyeOffset = 72;
+        const radius = 58 * pulse;
+
+        drawSlantedHalfEye(centerX - eyeOffset + gx * 0.5, cy + gy * 0.4, radius, false, 'serious', appState.blinkValue);
+        drawSlantedHalfEye(centerX + eyeOffset + gx * 0.5, cy + gy * 0.4, radius, true, 'serious', appState.blinkValue);
+
+        ctx.restore();
+        return;
+      }
+
+      // =======================================================================
+      // 4. THINKING (VIOLET — deux yeux demi-lune inclinés qui regardent de côté ↔)
+      // =======================================================================
+      if (emotion === 'thinking') {
+        // Regard qui glisse sur le côté gauche <-> droit avec une petite pause de réflexion de chaque côté
+        const glance = Math.tanh(Math.sin(now / 1200) * 2.1); // -1 (gauche) .. +1 (droite)
+        const glanceX = glance * 24;
+        const tiltRad = -glance * 0.14;
+        const verticalShift = glance * 9; // œil droit légèrement plus haut quand il regarde à droite (fidèle au visuel)
+        const cy = 176 + floatY * 0.4;
+        const eyeOffset = 74;
+
+        drawThinkingHalfMoonEye(
+          centerX - eyeOffset + glanceX + gx * 0.35,
+          cy + verticalShift + gy * 0.35,
+          44,
+          46,
+          tiltRad,
+          appState.blinkValue
+        );
+
+        drawThinkingHalfMoonEye(
+          centerX + eyeOffset + glanceX + gx * 0.35,
+          cy - verticalShift + gy * 0.35,
+          44,
+          46,
+          tiltRad,
+          appState.blinkValue
+        );
+
+        // Petites orbes violettes qui tournoient en bas
+        for (let i = 0; i < 3; i++) {
+          const angle = now / 480 + (i * Math.PI * 2) / 3;
+          const dx = centerX + Math.cos(angle) * 26;
+          const dy = 266 + Math.sin(angle) * 6;
+          const alpha = 0.25 + ((Math.sin(angle) + 1) / 2) * 0.65;
+          ctx.fillStyle = `rgba(192, 108, 255, ${alpha.toFixed(2)})`;
+          ctx.beginPath();
+          ctx.arc(dx, dy, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.restore();
+        return;
+      }
+
+      // =======================================================================
+      // 5. HAPPY (VERT ÉMERAUDE — arcs joyeux ^ ^ + joues rosées)
+      // =======================================================================
+      if (emotion === 'happy') {
+        const cy = 178 + floatY;
+        const eyeOffset = 64;
+
+        ctx.lineWidth = 12;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(centerX - eyeOffset + gx * 0.4, cy + 12 + gy * 0.4, 30, Math.PI * 1.12, Math.PI * 1.88, false);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(centerX + eyeOffset + gx * 0.4, cy + 12 + gy * 0.4, 30, Math.PI * 1.12, Math.PI * 1.88, false);
+        ctx.stroke();
+
+        ctx.save();
+        ctx.shadowBlur = 10;
+        ctx.fillStyle = 'rgba(251, 113, 133, 0.35)';
+        ctx.beginPath();
+        ctx.ellipse(centerX - eyeOffset - 16, cy + 36, 15, 7, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.ellipse(centerX + eyeOffset + 16, cy + 36, 15, 7, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        ctx.restore();
+        return;
+      }
+
+      // =======================================================================
+      // 6. LISTENING (CYAN — yeux attentifs + onde vocale réactive)
+      // =======================================================================
+      const cy = 166 + floatY;
+      const eyeOffset = 66;
+      const w = 56;
+      const h = Math.max(8, 82 * (1 - appState.blinkValue * 0.92));
+
+      drawRoundedRect(centerX - eyeOffset - w / 2 + gx, cy - h / 2 + gy, w, h, 28);
+      ctx.fill();
+      drawRoundedRect(centerX + eyeOffset - w / 2 + gx, cy - h / 2 + gy, w, h, 28);
+      ctx.fill();
+
+      ctx.lineWidth = 3.5;
+      ctx.lineCap = 'round';
+      for (let i = -4; i <= 4; i++) {
+        const amp = 8 + Math.abs(Math.sin(now / 130 + i * 0.7)) * 20;
+        const x = centerX + i * 12;
+        ctx.beginPath();
+        ctx.moveTo(x, 266 - amp / 2);
+        ctx.lineTo(x, 266 + amp / 2);
+        ctx.stroke();
+      }
+
+      ctx.restore();
+    }
+
+    /**
+     * Icône vectorielle chronomètre/timer nette sur le canvas OLED (remplace l'emoji tomate).
+     */
+    function drawTimerIcon(cx, cy, r, color, running, now) {
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineWidth = 1.8;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      // Cadran circulaire
+      ctx.beginPath();
+      ctx.arc(cx, cy + 1, r, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Bouton poussoir supérieur
+      ctx.beginPath();
+      ctx.moveTo(cx - r * 0.42, cy - r - 1.8);
+      ctx.lineTo(cx + r * 0.42, cy - r - 1.8);
+      ctx.moveTo(cx, cy - r - 1.8);
+      ctx.lineTo(cx, cy - r + 1);
+      ctx.stroke();
+
+      // Petit bouton latéral incliné (45°)
+      ctx.beginPath();
+      ctx.moveTo(cx + r * 0.68, cy - r * 0.62);
+      ctx.lineTo(cx + r * 0.96, cy - r * 0.9);
+      ctx.stroke();
+
+      // Aiguille animée lorsque le minuteur tourne
+      const angle = running ? -Math.PI / 2 + ((now / 1000) % 60) * ((Math.PI * 2) / 60) : -Math.PI / 4;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy + 1);
+      ctx.lineTo(cx + Math.cos(angle) * (r * 0.62), cy + 1 + Math.sin(angle) * (r * 0.62));
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
+    function drawPomodoroRing(now) {
+      const { active, totalSeconds, remainingSeconds, running, phase, cycle, totalCycles } = appState.pomodoro;
+      const progress = Math.max(0, Math.min(1, remainingSeconds / Math.max(1, totalSeconds)));
+      const isModified = active || running || remainingSeconds < totalSeconds;
+
+      ctx.save();
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.12)';
+      ctx.lineWidth = 8;
+      ctx.beginPath();
+      ctx.arc(180, 180, 170, 0, Math.PI * 2);
+      ctx.stroke();
+
+      if (isModified) {
+        const isBreak = phase === 'break';
+        const isWaitingResume = phase === 'waiting_resume';
+        const startAngle = -Math.PI / 2;
+        const endAngle = startAngle + Math.PI * 2 * progress;
+        const grad = ctx.createLinearGradient(0, 0, 360, 360);
+        if (appState.emotion === 'serious') {
+          grad.addColorStop(0, '#ff2a36');
+          grad.addColorStop(1, '#fb7185');
+        } else if (isWaitingResume) {
+          grad.addColorStop(0, '#ffd84d');
+          grad.addColorStop(1, '#fb923c');
+        } else if (isBreak) {
+          grad.addColorStop(0, '#34d399');
+          grad.addColorStop(1, '#6ee7b7');
+        } else {
+          grad.addColorStop(0, '#38bdf8');
+          grad.addColorStop(1, '#818cf8');
+        }
+
+        // Pulse limité aux 15 premières secondes de waiting_resume (économie batterie ESP32-S3), puis anneau fixe
+        const waitingElapsedMs = isWaitingResume ? now - (appState.pomodoro.waitingResumeStartedMs || now) : 0;
+        const shouldPulse = isWaitingResume && waitingElapsedMs < 15000;
+        const pulseAlpha = shouldPulse ? 0.55 + Math.sin(now / 320) * 0.45 : 1;
+        ctx.globalAlpha = pulseAlpha;
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = 8;
+        ctx.lineCap = 'round';
+        ctx.shadowColor = isWaitingResume
+          ? '#ffd84d'
+          : appState.emotion === 'serious'
+            ? '#ff2a36'
+            : isBreak
+              ? '#34d399'
+              : '#38bdf8';
+        ctx.shadowBlur = 10;
+        ctx.beginPath();
+        ctx.arc(180, 180, 170, startAngle, endAngle, false);
+        ctx.stroke();
+
+        // Icône timer vectorielle + décompte + cycle en haut de l'écran
+        ctx.globalAlpha = 1;
+        const textColor = isWaitingResume ? '#ffd84d' : running ? (isBreak ? '#6ee7b7' : '#e2e8f0') : '#ffd84d';
+        ctx.shadowBlur = 0;
+        if (isWaitingResume) {
+          ctx.fillStyle = '#ffd84d';
+          ctx.font = '700 13px Inter, system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(`▶ TAP OU "C'EST PARTI" (${cycle}/${totalCycles})`, 180, 44);
+        } else {
+          drawTimerIcon(134, 37, 6.2, textColor, running, now);
+          ctx.fillStyle = textColor;
+          ctx.font = '600 13.5px Inter, system-ui, sans-serif';
+          ctx.textAlign = 'left';
+          const phaseTxt = isBreak
+            ? `PAUSE ${formatMMSS(remainingSeconds)}`
+            : `${formatMMSS(remainingSeconds)} • ${cycle}/${totalCycles}`;
+          ctx.fillText(phaseTxt, 147, 42);
+        }
+      }
+      ctx.restore();
+    }
+
+    function drawRedModeRings() {
+      // Anneau urgent 10s du Boss Final
+      if (appState.boss.active) {
+        const p = Math.max(0, Math.min(1, appState.boss.remainingSeconds / appState.boss.timerSeconds));
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255, 42, 54, 0.22)';
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.arc(180, 180, 158, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#ff2a36';
+        ctx.lineWidth = 6;
+        ctx.lineCap = 'round';
+        ctx.shadowColor = '#ff2a36';
+        ctx.shadowBlur = 12;
+        ctx.beginPath();
+        ctx.arc(180, 180, 158, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * p);
+        ctx.stroke();
+
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = '#ff6b74';
+        ctx.font = '700 14px Inter, system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(
+          `⚔️ BOSS ${appState.boss.streak}/${appState.boss.required} • ${Math.ceil(appState.boss.remainingSeconds)}s`,
+          180,
+          64
+        );
+        ctx.restore();
+      } else if (appState.raid.active) {
+        // Anneau commando 5 min du Raid Points Faibles
+        const p = Math.max(0, Math.min(1, appState.raid.remainingSeconds / appState.raid.durationSeconds));
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255, 42, 54, 0.22)';
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.arc(180, 180, 158, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#ff2a36';
+        ctx.lineWidth = 6;
+        ctx.lineCap = 'round';
+        ctx.shadowColor = '#ff2a36';
+        ctx.shadowBlur = 12;
+        ctx.beginPath();
+        ctx.arc(180, 180, 158, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * p);
+        ctx.stroke();
+
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = '#ff6b74';
+        ctx.font = '700 14px Inter, system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(`🔥 RAID ${formatMMSS(appState.raid.remainingSeconds)}`, 180, 64);
+        ctx.restore();
+      }
+    }
+
+    /**
+     * Guide de respiration 60s incarné : le compagnon fait l'exercice AVEC l'enfant !
+     * - Inspire (4s) : visage qui s'élève et s'agrandit, yeux qui s'ouvrent doucement, bulles d'air aspirées vers la bouche
+     * - Retiens (2s) : yeux fermés zen en sourire (⌒ ⌒), joues doucement gonflées, aura calme lumineuse
+     * - Expire (4s)  : visage qui se détend, yeux apaisés, petite bouche qui souffle des nuages d'air vers l'extérieur
+     */
+    function drawBreathingGuide(now) {
+      const elapsedSec = (now - appState.breathing.startedAtMs) / 1000;
+      const remaining = Math.max(0, appState.breathing.durationSeconds - elapsedSec);
+
+      const cyclePos = elapsedSec % 10;
+      let phaseKey = 'inhale';
+      let phaseLabel = 'INSPIRE';
+      let phaseProgress = 0;
+      let factor = 0; // 0 = poumons vides, 1 = poumons pleins
+
+      if (cyclePos < 4) {
+        phaseKey = 'inhale';
+        phaseLabel = 'INSPIRE';
+        phaseProgress = cyclePos / 4;
+        factor = 0.5 - 0.5 * Math.cos(phaseProgress * Math.PI);
+      } else if (cyclePos < 6) {
+        phaseKey = 'hold';
+        phaseLabel = 'RETIENS';
+        phaseProgress = (cyclePos - 4) / 2;
+        factor = 1;
+      } else {
+        phaseKey = 'exhale';
+        phaseLabel = 'EXPIRE';
+        phaseProgress = (cyclePos - 6) / 4;
+        factor = 0.5 + 0.5 * Math.cos(phaseProgress * Math.PI);
+      }
+
+      const auraColor = phaseKey === 'hold' ? '#6ee7b7' : '#7dd3fc';
+      const eyeColor = phaseKey === 'hold' ? '#ecfdf5' : '#f0f9ff';
+
+      ctx.save();
+
+      // 1. Halo pulmonaire doux qui gonfle et dégonfle derrière le compagnon
+      const haloRadius = 76 + factor * 62;
+      const grad = ctx.createRadialGradient(180, 178, 18, 180, 178, haloRadius + 22);
+      grad.addColorStop(0, phaseKey === 'hold' ? 'rgba(52, 211, 153, 0.36)' : 'rgba(56, 189, 248, 0.34)');
+      grad.addColorStop(0.65, 'rgba(52, 211, 153, 0.12)');
+      grad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(180, 178, haloRadius + 22, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Anneau lumineux subtil synchronisé sur le souffle
+      ctx.strokeStyle = phaseKey === 'hold' ? 'rgba(110, 231, 183, 0.48)' : 'rgba(125, 211, 252, 0.42)';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(180, 178, haloRadius, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // 2. Anneau de progression des 60 secondes sur le bord
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(180, 180, 156, 0, Math.PI * 2);
+      ctx.stroke();
+
+      const ringGrad = ctx.createLinearGradient(24, 24, 336, 336);
+      ringGrad.addColorStop(0, '#38bdf8');
+      ringGrad.addColorStop(1, '#34d399');
+      ctx.strokeStyle = ringGrad;
+      ctx.lineWidth = 5;
+      ctx.lineCap = 'round';
+      ctx.shadowColor = auraColor;
+      ctx.shadowBlur = 10;
+      ctx.beginPath();
+      ctx.arc(
+        180,
+        180,
+        156,
+        -Math.PI / 2,
+        -Math.PI / 2 + Math.PI * 2 * (remaining / appState.breathing.durationSeconds)
+      );
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      // 3. Visage du compagnon qui respire en direct (mouvement vertical + dilatation douce)
+      const faceScale = 0.94 + factor * 0.13;
+      const faceLiftY = -factor * 13;
+
+      ctx.save();
+      ctx.translate(180, 182 + faceLiftY);
+      ctx.scale(faceScale, faceScale);
+
+      const eyeOffset = 64;
+      const eyeY = -16;
+
+      // Joues rosées qui se gonflent à l'inspiration et se relâchent à l'expiration
+      const cheekAlpha = 0.18 + factor * 0.34;
+      const cheekRx = 14 + factor * 11;
+      const cheekRy = 8 + factor * 7;
+      ctx.fillStyle = `rgba(251, 146, 170, ${cheekAlpha.toFixed(2)})`;
+      ctx.shadowColor = 'rgba(251, 146, 170, 0.45)';
+      ctx.shadowBlur = 12;
+      ctx.beginPath();
+      ctx.ellipse(-eyeOffset - 12, 20, cheekRx, cheekRy, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(eyeOffset + 12, 20, cheekRx, cheekRy, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Yeux expressifs selon la phase de respiration
+      ctx.strokeStyle = eyeColor;
+      ctx.fillStyle = eyeColor;
+      ctx.shadowColor = auraColor;
+      ctx.shadowBlur = 22;
+
+      if (phaseKey === 'inhale') {
+        // Yeux qui s'ouvrent paisiblement et montent légèrement pendant l'inspiration
+        const w = 52 + factor * 8;
+        const h = 24 + factor * 56;
+        const lookUp = -factor * 6;
+        drawRoundedRect(-eyeOffset - w / 2, eyeY - h / 2 + lookUp, w, h, w / 2);
+        ctx.fill();
+        drawRoundedRect(eyeOffset - w / 2, eyeY - h / 2 + lookUp, w, h, w / 2);
+        ctx.fill();
+      } else if (phaseKey === 'hold') {
+        // Yeux fermés zen en arc heureux (⌒ ⌒) pendant la pause poumons pleins
+        ctx.lineWidth = 10;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(-eyeOffset, eyeY + 8, 28, Math.PI * 1.15, Math.PI * 1.85, false);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(eyeOffset, eyeY + 8, 28, Math.PI * 1.15, Math.PI * 1.85, false);
+        ctx.stroke();
+      } else {
+        // Yeux détendus qui se relâchent doucement pendant l'expiration (︶ ︶)
+        ctx.lineWidth = 9.5;
+        ctx.lineCap = 'round';
+        const relaxDrop = phaseProgress * 5;
+        ctx.beginPath();
+        ctx.arc(-eyeOffset, eyeY - 6 + relaxDrop, 26, Math.PI * 0.16, Math.PI * 0.84, false);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(eyeOffset, eyeY - 6 + relaxDrop, 26, Math.PI * 0.16, Math.PI * 0.84, false);
+        ctx.stroke();
+      }
+
+      // Bouche animée & flux d'air visuel (particules aspirées / soufflées)
+      const mouthY = 44;
+      if (phaseKey === 'inhale') {
+        // Petite bouche ronde qui aspire doucement
+        const mr = 5 + factor * 6.5;
+        ctx.lineWidth = 4.5;
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.2)';
+        ctx.beginPath();
+        ctx.arc(0, mouthY, mr, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // 6 petites bulles d'air lumineuses aspirées vers la bouche
+        ctx.shadowBlur = 10;
+        for (let i = 0; i < 6; i++) {
+          const p = (phaseProgress * 1.4 + i / 6) % 1;
+          const dist = (1 - p) * 62 + 12;
+          const angle = Math.PI * 0.18 + (i / 5) * (Math.PI * 0.64);
+          const px = Math.cos(angle) * dist * (i % 2 === 0 ? 1 : -1) * 0.85;
+          const py = mouthY + Math.sin(angle) * dist * 0.72;
+          const alpha = Math.sin(p * Math.PI) * 0.85;
+          ctx.fillStyle = `rgba(125, 211, 252, ${alpha.toFixed(2)})`;
+          ctx.beginPath();
+          ctx.arc(px, py, 2.5 + (1 - p) * 3.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (phaseKey === 'hold') {
+        // Petite bouche fermée calme qui retient l'air avec les joues gonflées
+        ctx.lineWidth = 5.5;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(0, mouthY - 4, 11, Math.PI * 0.22, Math.PI * 0.78);
+        ctx.stroke();
+      } else {
+        // Petite bouche ronde qui souffle lentement l'air vers l'extérieur
+        const mr = 7.5 - phaseProgress * 2;
+        ctx.lineWidth = 4;
+        ctx.fillStyle = 'rgba(52, 211, 153, 0.22)';
+        ctx.beginPath();
+        ctx.arc(0, mouthY, mr, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Petits nuages / bulles d'air qui s'éloignent doucement pendant l'expiration
+        ctx.shadowBlur = 8;
+        for (let i = 0; i < 4; i++) {
+          const p = (phaseProgress * 1.35 + i / 4) % 1;
+          const spread = (i - 1.5) * 16 * p;
+          const py = mouthY + 14 + p * 54;
+          const r = 4 + p * 9;
+          const alpha = (1 - p) * 0.7;
+          ctx.strokeStyle = `rgba(110, 231, 183, ${alpha.toFixed(2)})`;
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.arc(spread, py, r, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+
+      ctx.restore();
+
+      // 4. Indication discrète en bas de l'écran (le visage reste la star)
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = auraColor;
+      ctx.font = '700 12px Inter, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`${phaseLabel} • ${Math.ceil(remaining)}s`, 180, 324);
+
+      ctx.restore();
+    }
+
+    function drawMicPatienceRing(now) {
+      if (!appState.mic.listening || !appState.mic.hasSpeech || appState.mic.deadlineMs <= now) {
+        return;
+      }
+      const remainingMs = Math.max(0, appState.mic.deadlineMs - now);
+      const textColor = appState.mic.thinkingPause ? '#c06cff' : '#94a3b8';
+
+      ctx.save();
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = textColor;
+      ctx.font = '600 12px Inter, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      const label = appState.mic.thinkingPause ? '💭 Réflexion' : 'Envoi dans';
+      ctx.fillText(`${label} ${(remainingMs / 1000).toFixed(1)} s`, 180, 304);
+      ctx.restore();
+    }
+
+    function getBatteryColor(level) {
+      if (level <= 15) return '#ff3b47';
+      if (level <= 30) return '#f59e0b';
+      return '#34d399';
+    }
+
+    /**
+     * Icône batterie vectorielle + pourcentage (vert > 30 %, orange 16-30 %, rouge <= 15 %).
+     */
+    function drawBatteryIndicator(x, y, level, fontSize = 18) {
+      const safeLevel = Math.max(0, Math.min(100, Math.round(level)));
+      const color = getBatteryColor(safeLevel);
+      const bw = 34;
+      const bh = 18;
+
+      ctx.save();
+      ctx.strokeStyle = safeLevel <= 15 ? '#94a3b8' : color;
+      ctx.lineWidth = 2;
+      drawRoundedRect(x, y - bh / 2, bw, bh, 4);
+      ctx.stroke();
+
+      // Borne positive à droite
+      ctx.fillStyle = safeLevel <= 15 ? '#94a3b8' : color;
+      drawRoundedRect(x + bw + 2, y - 4, 3, 8, 1.5);
+      ctx.fill();
+
+      // Barre interne proportionnelle
+      const fillW = Math.max(safeLevel > 0 ? 4 : 0, ((bw - 6) * safeLevel) / 100);
+      if (fillW > 0) {
+        ctx.fillStyle = color;
+        ctx.shadowColor = color;
+        ctx.shadowBlur = 8;
+        drawRoundedRect(x + 3, y - bh / 2 + 3, fillW, bh - 6, 2);
+        ctx.fill();
+      }
+
+      // Pourcentage
+      ctx.shadowBlur = 6;
+      ctx.shadowColor = color;
+      ctx.fillStyle = color;
+      ctx.font = `700 ${fontSize}px Inter, system-ui, sans-serif`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`${safeLevel}%`, x + bw + 11, y + 1);
+      ctx.restore();
+    }
+
+    /**
+     * Icône Wi-Fi vectorielle (barre d'état du menu).
+     */
+    function drawWifiIcon(cx, cy, connected) {
+      ctx.save();
+      const color = connected ? '#e2e8f0' : '#475569';
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineWidth = 2.6;
+      ctx.lineCap = 'round';
+
+      for (const r of [6, 11.5, 17]) {
+        ctx.beginPath();
+        ctx.arc(cx, cy + 7, r, Math.PI * 1.24, Math.PI * 1.76);
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.arc(cx, cy + 7, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (!connected) {
+        ctx.strokeStyle = '#ff3b47';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(cx - 12, cy - 8);
+        ctx.lineTo(cx + 12, cy + 10);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    /**
+     * Visage IDLE FATIGUÉ (batterie <= 10 %) : fidèle à la maquette (paupières tombantes blanches + moue + 10% rouge).
+     */
+    function drawTiredIdleFace(now, gx, gy) {
+      const slowFloat = Math.sin(now / 1500) * 3;
+      const cy = 192 + slowFloat;
+      const eyeOffset = 78;
+
+      // Badge batterie rouge centré en haut
+      const pulseAlpha = 0.72 + Math.sin(now / 420) * 0.28;
+      ctx.save();
+      ctx.globalAlpha = pulseAlpha;
+      drawBatteryIndicator(134, 42, appState.battery, 21);
+      ctx.restore();
+
+      const drawDroopyEye = (cx, isRight) => {
+        ctx.save();
+        ctx.translate(cx + gx * 0.4, cy + gy * 0.4);
+        if (isRight) ctx.scale(-1, 1);
+
+        const blinkDrop = appState.blinkValue * 28;
+        ctx.shadowColor = 'rgba(255,255,255,0.75)';
+        ctx.shadowBlur = 22;
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = '#ffffff';
+
+        // Œil blanc arrondi coupé sous la paupière tombante
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(-46, -2 + blinkDrop);
+        ctx.lineTo(38, -24 + blinkDrop * 0.5);
+        ctx.lineTo(48, 52);
+        ctx.lineTo(-48, 52);
+        ctx.closePath();
+        ctx.clip();
+
+        ctx.beginPath();
+        ctx.ellipse(-2, -2, 33, 36, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // Paupière supérieure tombante blanche (légèrement débordante comme sur la maquette)
+        ctx.lineWidth = 10;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-42, -1 + blinkDrop * 0.7);
+        ctx.quadraticCurveTo(-2, -10 + blinkDrop * 0.6, 36, -23 + blinkDrop * 0.4);
+        ctx.stroke();
+
+        ctx.restore();
+      };
+
+      drawDroopyEye(180 - eyeOffset, false);
+      drawDroopyEye(180 + eyeOffset, true);
+
+      // Petite moue fatiguée courbée vers le bas
+      ctx.save();
+      ctx.shadowColor = 'rgba(255,255,255,0.7)';
+      ctx.shadowBlur = 18;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 9.5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(180 + gx * 0.25, 294 + slowFloat * 0.5, 44, Math.PI * 1.33, Math.PI * 1.67);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // =========================================================================
+    // MENU PRINCIPAL TACTILE 360x360 (4 TUILES NÉON + BARRE D'ÉTAT + FLÈCHE <)
+    // =========================================================================
+    const MENU_TILES = [
+      { id: 'libre', label: 'LIBRE', x: 56, y: 82, w: 116, h: 98, color: '#38bdf8', bg: 'rgba(14, 58, 86, 0.48)' },
+      { id: 'travail', label: 'TRAVAIL', x: 188, y: 82, w: 116, h: 98, color: '#a855f7', bg: 'rgba(59, 24, 96, 0.48)' },
+      { id: 'focus', label: 'FOCUS', x: 56, y: 190, w: 116, h: 98, color: '#ff4554', bg: 'rgba(92, 18, 28, 0.48)' },
+      { id: 'pause', label: 'PAUSE', x: 188, y: 190, w: 116, h: 98, color: '#34d399', bg: 'rgba(14, 72, 48, 0.48)' }
+    ];
+
+    function drawMenuTileIcon(id, cx, cy, color) {
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineWidth = 3;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 10;
+
+      if (id === 'libre') {
+        // Bulle de discussion propre avec pointe en bas à gauche (sans croisement)
+        const by = cy - 2;
+        const rx = 21;
+        const ry = 17;
+        const startA = 2.38; // ~136° (bas-gauche)
+        const endA = 1.88 + Math.PI * 2; // ~108° après tour complet horaire
+        const startX = cx + rx * Math.cos(startA);
+        const startY = by + ry * Math.sin(startA);
+        ctx.beginPath();
+        ctx.ellipse(cx, by, rx, ry, 0, startA, endA, false);
+        ctx.quadraticCurveTo(cx - 11.5, cy + 17.5, cx - 17.5, cy + 19);
+        ctx.quadraticCurveTo(cx - 14.5, cy + 14, startX, startY);
+        ctx.closePath();
+        ctx.stroke();
+      } else if (id === 'travail') {
+        // Livre ouvert
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - 12);
+        ctx.quadraticCurveTo(cx - 12, cy - 18, cx - 22, cy - 13);
+        ctx.lineTo(cx - 22, cy + 14);
+        ctx.quadraticCurveTo(cx - 12, cy + 10, cx, cy + 16);
+        ctx.quadraticCurveTo(cx + 12, cy + 10, cx + 22, cy + 14);
+        ctx.lineTo(cx + 22, cy - 13);
+        ctx.quadraticCurveTo(cx + 12, cy - 18, cx, cy - 12);
+        ctx.moveTo(cx, cy - 12);
+        ctx.lineTo(cx, cy + 16);
+        ctx.stroke();
+      } else if (id === 'focus') {
+        // Chronomètre / timer
+        ctx.beginPath();
+        ctx.arc(cx, cy + 3, 17, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(cx - 6, cy - 18);
+        ctx.lineTo(cx + 6, cy - 18);
+        ctx.moveTo(cx, cy - 18);
+        ctx.lineTo(cx, cy - 14);
+        ctx.moveTo(cx + 12, cy - 9);
+        ctx.lineTo(cx + 16, cy - 13);
+        ctx.moveTo(cx, cy + 3);
+        ctx.lineTo(cx, cy - 6);
+        ctx.stroke();
+      } else if (id === 'pause') {
+        // Icône poumons (respiration)
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - 18);
+        ctx.lineTo(cx, cy + 1);
+        ctx.moveTo(cx, cy - 4);
+        ctx.lineTo(cx - 8, cy + 2);
+        ctx.moveTo(cx, cy - 4);
+        ctx.lineTo(cx + 8, cy + 2);
+        ctx.stroke();
+
+        // Poumon gauche
+        ctx.beginPath();
+        ctx.moveTo(cx - 4, cy - 10);
+        ctx.bezierCurveTo(cx - 20, cy - 12, cx - 24, cy + 8, cx - 18, cy + 17);
+        ctx.quadraticCurveTo(cx - 10, cy + 20, cx - 4, cy + 12);
+        ctx.closePath();
+        ctx.stroke();
+
+        // Poumon droit
+        ctx.beginPath();
+        ctx.moveTo(cx + 4, cy - 10);
+        ctx.bezierCurveTo(cx + 20, cy - 12, cx + 24, cy + 8, cx + 18, cy + 17);
+        ctx.quadraticCurveTo(cx + 10, cy + 20, cx + 4, cy + 12);
+        ctx.closePath();
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    function drawMainMenu(now) {
+      const target = appState.menu.open ? 1 : 0;
+      appState.menu.alpha += (target - appState.menu.alpha) * 0.22;
+      if (appState.menu.alpha < 0.02) {
+        appState.menu.alpha = 0;
+        return;
+      }
+
+      // Fermeture automatique après 5 s d'inactivité
+      if (appState.menu.open && now - appState.menu.lastActivityMs >= 5000) {
+        closeScreenMenu();
+      }
+
+      ctx.save();
+      ctx.globalAlpha = appState.menu.alpha;
+      ctx.translate(0, (1 - appState.menu.alpha) * -18);
+
+      // Fond OLED sombre recouvrant le visage
+      ctx.fillStyle = 'rgba(4, 6, 11, 0.96)';
+      ctx.fillRect(0, 0, 360, 360);
+
+      // Barre d'état en haut : Wi-Fi + Batterie %
+      drawWifiIcon(122, 31, appState.connected);
+      drawBatteryIndicator(192, 31, appState.battery, 15);
+
+      // Date et heure locales en temps réel sous la barre d'état
+      const currentDate = new Date();
+      const timeLabel = currentDate.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+      const rawDateLabel = currentDate.toLocaleDateString('fr-FR', {
+        weekday: 'short',
+        day: 'numeric',
+        month: 'short'
+      });
+      const dateLabel = rawDateLabel.charAt(0).toUpperCase() + rawDateLabel.slice(1);
+
+      ctx.save();
+      ctx.textBaseline = 'middle';
+      ctx.font = '700 17px Inter, system-ui, sans-serif';
+      const timeWidth = ctx.measureText(timeLabel).width;
+      ctx.font = '500 13px Inter, system-ui, sans-serif';
+      const sepLabel = '  •  ';
+      const sepWidth = ctx.measureText(sepLabel).width;
+      const dateWidth = ctx.measureText(dateLabel).width;
+      const totalWidth = timeWidth + sepWidth + dateWidth;
+      let cursorX = 180 - totalWidth / 2;
+
+      ctx.textAlign = 'left';
+      ctx.font = '700 17px Inter, system-ui, sans-serif';
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillText(timeLabel, cursorX, 58);
+      cursorX += timeWidth;
+
+      ctx.font = '500 13px Inter, system-ui, sans-serif';
+      ctx.fillStyle = '#64748b';
+      ctx.fillText(sepLabel, cursorX, 58);
+      cursorX += sepWidth;
+
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillText(dateLabel, cursorX, 58);
+      ctx.restore();
+
+      // Tuile active cohérente avec la machine à états (1 seule tuile allumée à la fois)
+      for (const tile of MENU_TILES) {
+        const isTileActive =
+          (tile.id === 'pause' && appState.breathing.active) ||
+          (tile.id === 'focus' && !appState.breathing.active && appState.pomodoro.running) ||
+          (tile.id === 'libre' && !appState.breathing.active && !appState.pomodoro.running && appState.mode === 'libre') ||
+          (tile.id === 'travail' && !appState.breathing.active && !appState.pomodoro.running && appState.mode !== 'libre');
+
+        ctx.save();
+        ctx.fillStyle = tile.bg;
+        ctx.strokeStyle = tile.color;
+        ctx.lineWidth = isTileActive ? 3.2 : 2.2;
+        ctx.shadowColor = tile.color;
+        ctx.shadowBlur = isTileActive ? 18 : 10;
+        drawRoundedRect(tile.x, tile.y, tile.w, tile.h, 20);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+
+        drawMenuTileIcon(tile.id, tile.x + tile.w / 2, tile.y + 37, tile.color);
+
+        ctx.save();
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = '700 15px Inter, system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(tile.label, tile.x + tile.w / 2, tile.y + 79);
+        ctx.restore();
+      }
+
+      // Flèche retour < en bas
+      ctx.save();
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 3.2;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(185, 318);
+      ctx.lineTo(173, 329);
+      ctx.lineTo(185, 340);
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.restore();
+    }
+
+    function openScreenMenu() {
+      appState.menu.open = true;
+      appState.menu.lastActivityMs = performance.now();
+      els.toggleMenuBtn.textContent = '✕ Fermer Menu';
+    }
+
+    function closeScreenMenu() {
+      appState.menu.open = false;
+      els.toggleMenuBtn.textContent = '☰ Ouvrir Menu';
+    }
+
+    /**
+     * Arrête proprement les activités concurrentes pour garantir 1 SEUL mode visible à la fois.
+     */
+    function stopBreathingLocal(notify = true) {
+      if (!appState.breathing.active) return;
+      appState.breathing.active = false;
+      els.breathBtn.classList.remove('active');
+      if (notify) sendWs({ type: 'breathing', action: 'stop' });
+    }
+
+    function stopFocusLocal(resetTimer = false, notify = true) {
+      if (!appState.pomodoro.active && !appState.pomodoro.running && !(resetTimer && appState.pomodoro.remainingSeconds < appState.pomodoro.totalSeconds)) {
+        return;
+      }
+      appState.pomodoro.running = false;
+      if (resetTimer) {
+        appState.pomodoro.active = false;
+        appState.pomodoro.phase = 'work';
+        appState.pomodoro.remainingSeconds = appState.pomodoro.totalSeconds;
+        if (notify) sendWs({ type: 'pomodoro', action: 'reset' });
+      } else if (notify) {
+        sendWs({
+          type: 'pomodoro',
+          action: 'pause',
+          remainingSeconds: Math.round(appState.pomodoro.remainingSeconds)
+        });
+      }
+    }
+
+    function stopBossAndRaidLocal() {
+      if (appState.boss.active) {
+        appState.boss.active = false;
+        els.bossBtn.classList.remove('active');
+        sendWs({ type: 'boss_stop' });
+      }
+      if (appState.raid.active) {
+        appState.raid.active = false;
+        els.raidBtn.classList.remove('active');
+        sendWs({ type: 'raid', action: 'stop' });
+      }
+    }
+
+    function handleMenuTileAction(tileId) {
+      if (tileId === 'libre') {
+        // Si une session Focus est en cours, on avertit l'enfant et on demande confirmation + raison !
+        if (appState.pomodoro.active && appState.connected) {
+          stopBreathingLocal(true);
+          sendWs({ type: 'pomodoro', action: 'request_exit', targetMode: 'libre' });
+          closeScreenMenu();
+          return;
+        }
+        stopBreathingLocal(true);
+        stopFocusLocal(true, true);
+        stopBossAndRaidLocal();
+        appState.mode = 'libre';
+        els.modeSelect.value = 'libre';
+        setLocalEmotion('idle');
+        sendWs({ type: 'set_state', mode: 'libre', emotion: 'idle' });
+        appendChat('system', '💬 Mode actif : Discussion libre.');
+      } else if (tileId === 'travail') {
+        stopBreathingLocal(true);
+        // Garde Focus actif s'il est en cours (Focus encadre le mode Travail !)
+        const workMode = appState.lastWorkMode || 'quiz';
+        appState.mode = workMode;
+        els.modeSelect.value = workMode;
+        setLocalEmotion('idle');
+        sendWs({ type: 'set_state', mode: workMode, emotion: 'idle' });
+        appendChat('system', `📖 Mode actif : Travail (${workMode}).`);
+      } else if (tileId === 'focus') {
+        stopBreathingLocal(true);
+        stopBossAndRaidLocal();
+        if (appState.pomodoro.running) {
+          stopFocusLocal(false, true);
+          appendChat('system', '⏸ Session Focus mise en pause.');
+        } else {
+          if (appState.mode === 'libre') {
+            const workMode = appState.lastWorkMode || 'quiz';
+            appState.mode = workMode;
+            els.modeSelect.value = workMode;
+          }
+          appState.pomodoro.active = true;
+          appState.pomodoro.running = true;
+          appState.pomodoro.phaseTransitionSent = false;
+          appState.pomodoro.lastTickMs = performance.now();
+          sendWs({
+            type: 'pomodoro',
+            action: 'start',
+            remainingSeconds: Math.round(appState.pomodoro.remainingSeconds)
+          });
+        }
+      } else if (tileId === 'pause') {
+        stopBossAndRaidLocal();
+        if (appState.breathing.active) {
+          stopBreathingLocal(true);
+          setLocalEmotion('idle');
+        } else {
+          stopFocusLocal(false, true);
+          appState.breathing.active = true;
+          appState.breathing.startedAtMs = performance.now();
+          els.breathBtn.classList.add('active');
+          sendWs({ type: 'breathing', action: 'start' });
+          appendChat('system', '🌬 Pause respiration 60 s démarrée.');
+        }
+      }
+      closeScreenMenu();
+    }
+
+    function markScreenActivity() {
+      appState.power.lastInteractionMs = performance.now();
+    }
+
+    function applyBacklightPowerSaving(now) {
+      const idleSec = (now - appState.power.lastInteractionMs) / 1000;
+      const isLowBattery = appState.battery <= 10;
+      const isFocusIdleDim =
+        appState.pomodoro.active &&
+        (appState.pomodoro.phase === 'work' || appState.pomodoro.phase === 'waiting_resume') &&
+        !appState.menu.open &&
+        !appState.mic.listening &&
+        !appState.breathing.active &&
+        idleSec >= 30;
+
+      const targetBrightness = isLowBattery ? 0.48 : isFocusIdleDim ? 0.52 : 1;
+      appState.power.ecoActive = targetBrightness < 0.99;
+      appState.power.brightness += (targetBrightness - appState.power.brightness) * 0.06;
+
+      if (appState.power.brightness < 0.99) {
+        ctx.save();
+        ctx.fillStyle = `rgba(0, 0, 0, ${(1 - appState.power.brightness).toFixed(3)})`;
+        ctx.fillRect(0, 0, 360, 360);
+        // Petit témoin discret "ECO" (simulation baisse rétroéclairage LCD ESP32-S3)
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.55)';
+        ctx.font = '600 10px Inter, system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('ECO LCD', 180, 344);
+        ctx.restore();
+      }
+    }
+
+    function drawRipples(now) {
+      appState.ripples = appState.ripples.filter((r) => now - r.createdAt < 520);
+      for (const r of appState.ripples) {
+        const p = (now - r.createdAt) / 520;
+        ctx.save();
+        ctx.strokeStyle = `rgba(255, 216, 77, ${(1 - p).toFixed(2)})`;
+        ctx.lineWidth = 3 * (1 - p) + 1;
+        ctx.beginPath();
+        ctx.arc(r.x, r.y, 8 + p * 46, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    function renderLoop(now) {
+      updateTimers(now);
+
+      ctx.clearRect(0, 0, 360, 360);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(180, 180, 180, 0, Math.PI * 2);
+      ctx.clip();
+
+      // Fond OLED profond avec légère aura thématique selon l'émotion / respiration
+      const bgGrad = ctx.createRadialGradient(180, 170, 25, 180, 180, 190);
+      if (appState.breathing.active) {
+        bgGrad.addColorStop(0, '#071b24');
+        bgGrad.addColorStop(1, '#02060a');
+      } else if (appState.emotion === 'serious') {
+        bgGrad.addColorStop(0, '#140306');
+        bgGrad.addColorStop(0.75, '#070102');
+        bgGrad.addColorStop(1, '#260409');
+      } else if (appState.emotion === 'thinking') {
+        bgGrad.addColorStop(0, '#12081c');
+        bgGrad.addColorStop(1, '#040208');
+      } else if (appState.emotion === 'surprised') {
+        bgGrad.addColorStop(0, '#120f03');
+        bgGrad.addColorStop(1, '#030301');
+      } else {
+        bgGrad.addColorStop(0, '#0a0c12');
+        bgGrad.addColorStop(1, '#020204');
+      }
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, 360, 360);
+
+      // Un seul rendu principal à la fois : jamais de superposition anneau Focus + Respiration
+      if (appState.breathing.active) {
+        drawBreathingGuide(now);
+      } else {
+        drawPomodoroRing(now);
+        drawRedModeRings();
+        drawMicPatienceRing(now);
+        drawEyes(now, appState.emotion);
+        ctx.fillStyle = appState.emotion === 'serious' ? 'rgba(255, 107, 116, 0.85)' : 'rgba(148, 163, 184, 0.72)';
+        ctx.font = '600 12px Inter, system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        const strictTag = appState.strict || appState.boss.active || appState.raid.active ? ' • STRICT' : '';
+        const tiredTag = appState.emotion === 'idle' && appState.battery <= 10 ? ' (FATIGUÉ)' : '';
+        const modeHud = appState.pomodoro.running ? 'FOCUS' : appState.mode.toUpperCase();
+        ctx.fillText(`${modeHud} • ${appState.emotion.toUpperCase()}${tiredTag}${strictTag}`, 180, 326);
+      }
+
+      drawMainMenu(now);
+      drawRipples(now);
+      applyBacklightPowerSaving(now);
+      ctx.restore();
+
+      requestAnimationFrame(renderLoop);
+    }
+    requestAnimationFrame(renderLoop);
+
+    // Gestes tactiles & souris sur l'écran rond 360x360 :
+    // - Swipe vers le bas OU appui long 1 s sur le visage -> ouvre le menu
+    // - Tap sur < OU swipe vers le haut OU inactivité 5 s -> retour au visage
+    // - Tap court sur le visage -> réaction surprise + onde
+    const gesture = {
+      active: false,
+      startX: 0,
+      startY: 0,
+      longPressTimer: null,
+      longPressTriggered: false
+    };
+
+    function getCanvasCoords(e) {
+      const rect = canvas.getBoundingClientRect();
+      return {
+        x: Math.round(((e.clientX - rect.left) / rect.width) * 360),
+        y: Math.round(((e.clientY - rect.top) / rect.height) * 360)
+      };
+    }
+
+    canvas.addEventListener('pointermove', (e) => {
+      const { x, y } = getCanvasCoords(e);
+      appState.targetGazeX = (x / 360 - 0.5) * 2;
+      appState.targetGazeY = (y / 360 - 0.5) * 2;
+      if (gesture.active && gesture.longPressTimer) {
+        if (Math.hypot(x - gesture.startX, y - gesture.startY) > 16) {
+          clearTimeout(gesture.longPressTimer);
+          gesture.longPressTimer = null;
+        }
+      }
+      if (appState.menu.open) {
+        appState.menu.lastActivityMs = performance.now();
+      }
+    });
+
+    canvas.addEventListener('pointerleave', () => {
+      appState.targetGazeX = 0;
+      appState.targetGazeY = 0;
+    });
+
+    canvas.addEventListener('pointerdown', (e) => {
+      const { x, y } = getCanvasCoords(e);
+      if (Math.hypot(x - 180, y - 180) > 180) return;
+
+      markScreenActivity();
+      gesture.active = true;
+      gesture.startX = x;
+      gesture.startY = y;
+      gesture.longPressTriggered = false;
+
+      if (appState.menu.open) {
+        appState.menu.lastActivityMs = performance.now();
+      } else {
+        gesture.longPressTimer = setTimeout(() => {
+          gesture.longPressTimer = null;
+          if (gesture.active && !appState.menu.open) {
+            gesture.longPressTriggered = true;
+            openScreenMenu();
+          }
+        }, 1000);
+      }
+    });
+
+    canvas.addEventListener('pointerup', (e) => {
+      if (!gesture.active) return;
+      gesture.active = false;
+      if (gesture.longPressTimer) {
+        clearTimeout(gesture.longPressTimer);
+        gesture.longPressTimer = null;
+      }
+      if (gesture.longPressTriggered) {
+        gesture.longPressTriggered = false;
+        return;
+      }
+
+      const { x, y } = getCanvasCoords(e);
+      const dx = x - gesture.startX;
+      const dy = y - gesture.startY;
+      const dist = Math.hypot(dx, dy);
+
+      // Swipe vers le bas -> ouvre le menu
+      if (!appState.menu.open && dy > 42 && Math.abs(dy) > Math.abs(dx)) {
+        openScreenMenu();
+        return;
+      }
+
+      // Swipe vers le haut -> ferme le menu
+      if (appState.menu.open && dy < -42 && Math.abs(dy) > Math.abs(dx)) {
+        closeScreenMenu();
+        return;
+      }
+
+      // Tap simple
+      if (dist < 20) {
+        if (appState.menu.open) {
+          appState.menu.lastActivityMs = performance.now();
+          // Flèche retour < en bas
+          if (y >= 302) {
+            closeScreenMenu();
+            return;
+          }
+          // Hit-test des 4 tuiles
+          for (const tile of MENU_TILES) {
+            if (x >= tile.x && x <= tile.x + tile.w && y >= tile.y && y <= tile.y + tile.h) {
+              handleMenuTileAction(tile.id);
+              return;
+            }
+          }
+        } else {
+          if (Math.hypot(x - 180, y - 180) <= 180) {
+            if (appState.pomodoro.active && appState.pomodoro.phase === 'waiting_resume') {
+              appState.ripples.push({ x, y, createdAt: performance.now() });
+              sendWs({ type: 'pomodoro', action: 'resume_confirm' });
+            } else {
+              triggerTapFeedback(x, y);
+              sendWs({ type: 'tap', x, y });
+            }
+          }
+        }
+      }
+    });
+
+    canvas.addEventListener('pointercancel', () => {
+      gesture.active = false;
+      if (gesture.longPressTimer) {
+        clearTimeout(gesture.longPressTimer);
+        gesture.longPressTimer = null;
+      }
+    });
+
+    function triggerTapFeedback(x, y) {
+      appState.ripples.push({ x, y, createdAt: performance.now() });
+      setLocalEmotion('surprised');
+      appState.surprisedUntil = performance.now() + 950;
+    }
+
+    function setLocalEmotion(emotion) {
+      appState.emotion = emotion;
+      els.hardwareBezel.classList.toggle('red-alert', emotion === 'serious');
+      for (const btn of els.emotionButtons.querySelectorAll('button')) {
+        btn.classList.toggle('active', btn.dataset.emotion === emotion);
+      }
+    }
+
+    // =========================================================================
+    // 3. WEBSOCKET TEMPS RÉEL & SYNCHRONISATION MIROIR
+    // =========================================================================
+    function updateWsBadge(connected, label) {
+      appState.connected = connected;
+      els.wsBadge.className = `pill ${connected ? 'online' : 'offline'}`;
+      els.wsBadge.innerHTML = `<span class="dot"></span><span>${label}</span>`;
+      els.connectBtn.textContent = connected ? 'Déconnecter' : 'Connecter';
+    }
+
+    function sendWs(payload) {
+      if (appState.ws && appState.ws.readyState === WebSocket.OPEN) {
+        appState.ws.send(JSON.stringify(payload));
+        return true;
+      }
+      return false;
+    }
+
+    function connectWebSocket(isAutoReconnect = false) {
+      if (appState.reconnectTimer) {
+        clearTimeout(appState.reconnectTimer);
+        appState.reconnectTimer = null;
+      }
+
+      if (!isAutoReconnect && appState.ws && appState.ws.readyState === WebSocket.OPEN) {
+        appState.manualDisconnect = true;
+        appState.ws.close();
+        return;
+      }
+
+      const token = els.tokenInput.value.trim();
+      if (!token) {
+        appendChat('system', 'Veuillez renseigner un DEVICE_TOKEN avant de vous connecter.');
+        return;
+      }
+      localStorage.setItem('tuteur_device_token', token);
+      appState.manualDisconnect = false;
+
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const wsUrl = `${proto}//${window.location.host}/ws?token=${encodeURIComponent(token)}`;
+      updateWsBadge(false, isAutoReconnect ? 'Reconnexion...' : 'Connexion...');
+
+      const ws = new WebSocket(wsUrl);
+      appState.ws = ws;
+
+      ws.addEventListener('open', () => updateWsBadge(true, 'Connecté (/ws)'));
+      ws.addEventListener('close', (ev) => {
+        updateWsBadge(false, ev.code === 1006 ? 'Reconnexion...' : 'Déconnecté');
+        if (!appState.manualDisconnect) {
+          appState.reconnectTimer = setTimeout(() => connectWebSocket(true), 2500);
+        }
+      });
+      ws.addEventListener('error', () => {
+        if (!isAutoReconnect) {
+          appendChat('system', 'Erreur WebSocket : vérifiez le DEVICE_TOKEN ou que le serveur tourne.');
+        }
+      });
+      ws.addEventListener('message', (ev) => {
+        try {
+          handleWsMessage(JSON.parse(ev.data));
+        } catch {
+          // ignore
+        }
+      });
+    }
+
+    function handleWsMessage(msg) {
+      switch (msg.type) {
+        case 'connected':
+          els.providerLabel.textContent =
+            `${msg.provider} (${msg.model})` +
+            (msg.webSearch?.enabled ? ` + 🌐 ${msg.webSearch.provider}` : '');
+          if (msg.usage) updateQuotaDisplay(msg.usage);
+          if (msg.profiles) renderProfilesSelector(msg.profiles, msg.state?.profileId || 'default');
+          if (msg.focusPlan && els.focusPlanLabel) els.focusPlanLabel.textContent = msg.focusPlan.summary;
+          if (typeof msg.unreadAlerts === 'number') updateParentAlertBadge(msg.unreadAlerts);
+          if (msg.state) {
+            setLocalEmotion(msg.state.emotion || 'idle');
+            if (msg.state.mode) {
+              appState.mode = msg.state.mode;
+              els.modeSelect.value = msg.state.mode;
+            }
+            if (typeof msg.state.strict === 'boolean') {
+              appState.strict = msg.state.strict;
+              els.strictToggle.checked = msg.state.strict;
+            }
+            if (msg.state.nodeId) {
+              appState.activeNodeId = msg.state.nodeId;
+              els.activeNodeSelect.value = msg.state.nodeId;
+            }
+            if (typeof msg.state.battery === 'number') {
+              setBatteryLevel(msg.state.battery, false);
+            }
+            if (msg.state.pomodoro) syncPomodoroState(msg.state.pomodoro);
+            if (msg.state.breathing) syncBreathingState(msg.state.breathing);
+            if (msg.state.boss) syncBossState(msg.state.boss);
+            if (msg.state.raid) syncRaidState(msg.state.raid);
+          }
+          appendChat('system', `Connecté au miroir WebSocket (client #${msg.clientId}).`);
+          break;
+
+        case 'state_sync':
+          if (msg.emotion) setLocalEmotion(msg.emotion);
+          if (msg.mode) {
+            appState.mode = msg.mode;
+            els.modeSelect.value = msg.mode;
+          }
+          if (typeof msg.strict === 'boolean') {
+            appState.strict = msg.strict;
+            els.strictToggle.checked = msg.strict;
+          }
+          if (msg.nodeId !== undefined) {
+            appState.activeNodeId = msg.nodeId || '';
+            els.activeNodeSelect.value = appState.activeNodeId;
+            renderGraph();
+          }
+          break;
+
+        case 'tap':
+          triggerTapFeedback(msg.x ?? 180, msg.y ?? 180);
+          break;
+
+        case 'pomodoro':
+          if (msg.pomodoro) syncPomodoroState(msg.pomodoro);
+          break;
+
+        case 'breathing':
+          if (msg.breathing) syncBreathingState(msg.breathing);
+          break;
+
+        case 'boss_state':
+          if (msg.boss) syncBossState(msg.boss);
+          if (msg.emotion) setLocalEmotion(msg.emotion);
+          if (msg.nodeId) {
+            appState.activeNodeId = msg.nodeId;
+            els.activeNodeSelect.value = msg.nodeId;
+            renderGraph();
+          }
+          break;
+
+        case 'raid_state':
+          if (msg.raid) syncRaidState(msg.raid);
+          if (msg.emotion) setLocalEmotion(msg.emotion);
+          if (msg.nodeId) {
+            appState.activeNodeId = msg.nodeId;
+            els.activeNodeSelect.value = msg.nodeId;
+            renderGraph();
+          }
+          if (msg.completed) {
+            appendChat('system', '🔥 Tous les nœuds faibles (score=1) ont été débloqués ! Raid réussi !');
+          }
+          break;
+
+        case 'user_echo':
+          appendChat('user', msg.text, `Mode ${msg.mode}${msg.strict ? ' • STRICT' : ''}`);
+          break;
+
+        case 'tutor_reply':
+          markScreenActivity();
+          setLocalEmotion(msg.emotion || 'idle');
+          if (msg.boss) syncBossState(msg.boss);
+          if (msg.latencyMs !== undefined) {
+            els.latencyLabel.textContent = `${msg.latencyMs} ms (SQL ${msg.contextQueryMs ?? 0} ms)`;
+          }
+          const reasonTag = msg.strictReason ? ` • ${msg.strictReason.toUpperCase()}` : '';
+          const webTag = msg.webSearchUsed ? ` • 🌐 Web (${msg.webSearchMs || 0} ms)` : '';
+          const batteryTag = msg.lowBattery ? ` • 🪫 Batterie ${appState.battery}%` : '';
+          appendChat(
+            'tutor',
+            msg.text,
+            `${msg.emotion}${reasonTag}${webTag}${batteryTag} • ${msg.nodeTitle || 'Libre'} • ${msg.latencyMs ?? 0} ms`,
+            msg.emotion === 'serious' || msg.strict
+          );
+          if (els.ttsToggle.checked) {
+            speakText(msg.text, { lowBattery: Boolean(msg.lowBattery || appState.battery <= 10) });
+          }
+          break;
+
+        case 'graph_updated':
+          if (msg.usage) updateQuotaDisplay(msg.usage);
+          refreshGraph();
+          break;
+
+        case 'memory_updated':
+          if (msg.profiles) renderProfilesSelector(msg.profiles, appState.activeProfileId);
+          if (msg.memory && (!msg.profileId || msg.profileId === appState.activeProfileId)) {
+            appState.memory = msg.memory;
+            renderMemory(msg.memory);
+          }
+          break;
+
+        case 'profile_changed':
+          if (msg.profiles) renderProfilesSelector(msg.profiles, msg.profileId);
+          if (msg.nodeId !== undefined) appState.activeNodeId = msg.nodeId || '';
+          if (msg.memory) {
+            appState.memory = msg.memory;
+            renderMemory(msg.memory);
+          }
+          if (msg.autoSwitched && msg.profile?.name) {
+            appendChat('system', `🧒 Profil basculé automatiquement sur : ${msg.profile.name}`);
+          }
+          refreshGraph();
+          break;
+
+        case 'parent_alert':
+          if (typeof msg.unreadAlerts === 'number') updateParentAlertBadge(msg.unreadAlerts);
+          break;
+
+        case 'device_telemetry':
+          if (typeof msg.battery === 'number') setBatteryLevel(msg.battery, false);
+          break;
+
+        case 'tts_voice_changed':
+          if (msg.tts) {
+            appState.tts.engine = msg.tts.engine || appState.tts.engine;
+            appState.tts.voiceId = msg.tts.voiceId || appState.tts.voiceId;
+            if (msg.tts.effect) {
+              appState.tts.effect = msg.tts.effect;
+              if (els.voiceEffectSelect) els.voiceEffectSelect.value = msg.tts.effect;
+            }
+            if (msg.tts.speed !== undefined) {
+              appState.tts.speed = Number(msg.tts.speed) || 0.9;
+              if (els.voiceSpeedSelect) els.voiceSpeedSelect.value = String(appState.tts.speed);
+            }
+            if (els.voiceSelect) {
+              els.voiceSelect.value =
+                appState.tts.engine === 'browser' ? '__browser__' : appState.tts.voiceId;
+            }
+          }
+          break;
+
+        case 'error':
+          appendChat('system', `⚠️ ${msg.message}`);
+          break;
+      }
+    }
+
+    function syncPomodoroState(p) {
+      const prevPhase = appState.pomodoro.phase;
+      appState.pomodoro.active = Boolean(p.active);
+      appState.pomodoro.running = Boolean(p.running);
+      appState.pomodoro.phase = p.phase || 'work';
+      if (appState.pomodoro.phase === 'waiting_resume' && prevPhase !== 'waiting_resume') {
+        appState.pomodoro.waitingResumeStartedMs = performance.now();
+        markScreenActivity();
+      }
+      appState.pomodoro.cycle = p.cycle || 1;
+      appState.pomodoro.totalCycles = p.totalCycles || 2;
+      appState.pomodoro.workMinutes = p.workMinutes || 25;
+      appState.pomodoro.breakMinutes = p.breakMinutes || 5;
+      appState.pomodoro.totalSeconds = p.totalSeconds || appState.pomodoro.workMinutes * 60;
+      appState.pomodoro.remainingSeconds =
+        p.remainingSeconds !== undefined ? p.remainingSeconds : appState.pomodoro.totalSeconds;
+      appState.pomodoro.phaseTransitionSent = false;
+      appState.pomodoro.lastTickMs = performance.now();
+    }
+
+    function syncBreathingState(b) {
+      appState.breathing.active = Boolean(b.active);
+      appState.breathing.durationSeconds = b.durationSeconds || 60;
+      appState.breathing.startedAtMs = performance.now();
+      els.breathBtn.classList.toggle('active', appState.breathing.active);
+    }
+
+    function syncBossState(b) {
+      appState.boss.active = Boolean(b.active);
+      appState.boss.nodeId = b.nodeId || null;
+      appState.boss.streak = b.streak || 0;
+      appState.boss.required = b.required || 3;
+      appState.boss.timerSeconds = b.timerSeconds || 10;
+      appState.boss.remainingSeconds = b.active ? appState.boss.timerSeconds : 0;
+      appState.boss.lastTickMs = performance.now();
+      appState.boss.timeoutNotified = false;
+      els.bossBtn.classList.toggle('active', appState.boss.active);
+      els.bossBtn.textContent = appState.boss.active
+        ? `⏹ Arrêter Boss (${appState.boss.streak}/3)`
+        : '⚔️ Boss Final (2→3)';
+    }
+
+    function syncRaidState(r) {
+      appState.raid.active = Boolean(r.active);
+      appState.raid.durationSeconds = r.durationSeconds || 300;
+      appState.raid.remainingSeconds = r.remainingSeconds || 0;
+      appState.raid.lastTickMs = performance.now();
+      els.raidBtn.classList.toggle('active', appState.raid.active);
+      els.raidBtn.textContent = appState.raid.active
+        ? '⏹ Arrêter Raid'
+        : '🔥 Raid Points Faibles (5m)';
+    }
+
+    // =========================================================================
+    // 4. CHAT, MICROPHONE (SpeechRecognition) & TTS (speechSynthesis)
+    // =========================================================================
+    function appendChat(kind, text, meta = '', isStrict = false) {
+      const div = document.createElement('div');
+      div.className = `msg ${kind}${isStrict ? ' strict-msg' : ''}`;
+      div.textContent = text;
+      if (meta) {
+        const metaEl = document.createElement('div');
+        metaEl.className = 'msg-meta';
+        metaEl.textContent = meta;
+        div.appendChild(metaEl);
+      }
+      els.chatLog.appendChild(div);
+      els.chatLog.scrollTop = els.chatLog.scrollHeight;
+    }
+
+    // =========================================================================
+    // SYNTHÈSE VOCALE : ELEVENLABS FLASH v2.5 (API serveur) + REPLI NAVIGATEUR
+    // =========================================================================
+    let activeTtsAudio = null;
+    let activeTtsUrl = null;
+    let activeTtsAbort = null;
+
+    function stopCurrentTts() {
+      if (activeTtsAbort) {
+        try { activeTtsAbort.abort(); } catch { /* ignore */ }
+        activeTtsAbort = null;
+      }
+      if (activeTtsAudio) {
+        try {
+          activeTtsAudio.pause();
+          activeTtsAudio.src = '';
+        } catch { /* ignore */ }
+        activeTtsAudio = null;
+      }
+      if (activeTtsUrl) {
+        try { URL.revokeObjectURL(activeTtsUrl); } catch { /* ignore */ }
+        activeTtsUrl = null;
+      }
+      if ('speechSynthesis' in window) {
+        try { window.speechSynthesis.cancel(); } catch { /* ignore */ }
+      }
+    }
+
+    function onTtsPlaybackEnded() {
+      if (
+        els.handsFreeAutoToggle?.checked &&
+        !appState.mic.listening &&
+        !appState.breathing.active &&
+        typeof window.__startHandsFreeMic === 'function'
+      ) {
+        setTimeout(() => {
+          if (els.handsFreeAutoToggle.checked && !appState.mic.listening) {
+            window.__startHandsFreeMic();
+          }
+        }, 450);
+      }
+    }
+
+    const VOICE_EFFECT_PITCH = {
+      normal: { rate: 1.0, browserPitch: 1.05 },
+      peluche: { rate: 1.13, browserPitch: 1.32 },
+      monstre: { rate: 1.22, browserPitch: 1.55 },
+      mini_monstre: { rate: 1.28, browserPitch: 1.72 },
+      robot: { rate: 1.08, browserPitch: 1.2 }
+    };
+
+    // Petit jingle mignon "batterie faible" (3 notes descendantes douces façon compagnon/jouet, zéro fichier)
+    let lowBatAudioCtx = null;
+    function playLowBatteryCue() {
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return Promise.resolve();
+        if (!lowBatAudioCtx) lowBatAudioCtx = new AudioCtx();
+        if (lowBatAudioCtx.state === 'suspended') {
+          lowBatAudioCtx.resume().catch(() => {});
+        }
+        const now = lowBatAudioCtx.currentTime;
+        const notes = [
+          { freq: 659.25, start: 0.0, dur: 0.13 },   // Mi5
+          { freq: 523.25, start: 0.14, dur: 0.13 },  // Do5
+          { freq: 392.0, start: 0.28, dur: 0.24 }    // Sol4 (douce descente batterie faible)
+        ];
+        for (const n of notes) {
+          const osc = lowBatAudioCtx.createOscillator();
+          const gain = lowBatAudioCtx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(n.freq, now + n.start);
+          gain.gain.setValueAtTime(0.001, now + n.start);
+          gain.gain.exponentialRampToValueAtTime(0.12, now + n.start + 0.025);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + n.start + n.dur);
+          osc.connect(gain);
+          gain.connect(lowBatAudioCtx.destination);
+          osc.start(now + n.start);
+          osc.stop(now + n.start + n.dur + 0.02);
+        }
+        return new Promise((resolve) => setTimeout(resolve, 480));
+      } catch {
+        return Promise.resolve();
+      }
+    }
+
+    function applyAudioVoiceEffect(audio) {
+      const fx = appState.tts.effect || 'normal';
+      const preset = VOICE_EFFECT_PITCH[fx] || VOICE_EFFECT_PITCH.normal;
+      if (fx === 'normal') {
+        audio.preservesPitch = true;
+        audio.mozPreservesPitch = true;
+        audio.webkitPreservesPitch = true;
+        audio.playbackRate = 1.0;
+        return;
+      }
+      // Désactiver preservesPitch décale le timbre vers l'aigu (effet peluche / petit monstre naturel)
+      // La vitesse ElevenLabs est déjà ralentie côté serveur par 1/rate pour garder un débit calme !
+      audio.preservesPitch = false;
+      audio.mozPreservesPitch = false;
+      audio.webkitPreservesPitch = false;
+      audio.playbackRate = preset.rate;
+    }
+
+    function speakWithBrowser(text) {
+      if (!('speechSynthesis' in window) || !text) return;
+      try {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(text);
+        const preset = VOICE_EFFECT_PITCH[appState.tts.effect] || VOICE_EFFECT_PITCH.normal;
+        const baseSpeed = Number(appState.tts.speed) || 0.9;
+        utter.lang = 'fr-FR';
+        utter.rate = appState.emotion === 'serious' ? Math.min(1.05, baseSpeed + 0.08) : baseSpeed;
+        utter.pitch = appState.emotion === 'serious' ? 0.92 : preset.browserPitch;
+        utter.addEventListener('end', onTtsPlaybackEnded);
+        window.speechSynthesis.speak(utter);
+      } catch {
+        // Ignorer si bloqué par politique navigateur
+      }
+    }
+
+    async function speakText(text, options = {}) {
+      if (!text) return;
+      stopCurrentTts();
+      const isLowBat = Boolean(options.lowBattery || appState.battery <= 10);
+
+      // Joue le petit son descendant "bip-bop" de batterie faible avant de parler (voix gardée normale !)
+      if (isLowBat) {
+        await playLowBatteryCue();
+      }
+
+      const useEleven =
+        appState.tts.elevenEnabled &&
+        appState.tts.engine === 'elevenlabs' &&
+        els.voiceSelect.value &&
+        els.voiceSelect.value !== '__browser__';
+
+      if (!useEleven) {
+        speakWithBrowser(text);
+        return;
+      }
+
+      const controller = new AbortController();
+      activeTtsAbort = controller;
+
+      try {
+        const res = await fetch('/api/tts/speak', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            text,
+            voiceId: els.voiceSelect.value,
+            emotion: appState.emotion,
+            effect: appState.tts.effect || 'peluche',
+            speed: appState.tts.speed || 0.9,
+            lowBattery: isLowBat
+          }),
+          signal: controller.signal
+        });
+
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+
+        const blob = await res.blob();
+        if (controller.signal.aborted) return;
+
+        const url = URL.createObjectURL(blob);
+        activeTtsUrl = url;
+        const audio = new Audio(url);
+        activeTtsAudio = audio;
+        applyAudioVoiceEffect(audio);
+
+        audio.addEventListener('ended', () => {
+          if (activeTtsUrl === url) {
+            URL.revokeObjectURL(url);
+            activeTtsUrl = null;
+          }
+          if (activeTtsAudio === audio) activeTtsAudio = null;
+          onTtsPlaybackEnded();
+        });
+        audio.addEventListener('error', () => {
+          if (activeTtsUrl === url) {
+            URL.revokeObjectURL(url);
+            activeTtsUrl = null;
+          }
+          speakWithBrowser(text);
+        });
+
+        await audio.play();
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
+        console.warn('[ElevenLabs TTS] Bascule sur la voix navigateur :', err.message);
+        speakWithBrowser(text);
+      }
+    }
+
+    async function loadTtsVoices(forceRefresh = false) {
+      try {
+        const res = await fetch(`/api/tts/voices${forceRefresh ? '?refresh=1' : ''}`);
+        const data = await res.json();
+        appState.tts.elevenEnabled = Boolean(data.enabled);
+        appState.tts.modelId = data.modelId || 'eleven_flash_v2_5';
+        appState.tts.voices = Array.isArray(data.voices) ? data.voices : [];
+        appState.tts.voiceId = data.selectedVoiceId || '';
+        appState.tts.engine = data.enabled ? data.engine || 'elevenlabs' : 'browser';
+        appState.tts.effect = data.effect || 'peluche';
+        appState.tts.speed = Number(data.speed) || 0.9;
+        if (els.voiceEffectSelect) els.voiceEffectSelect.value = appState.tts.effect;
+        if (els.voiceSpeedSelect) els.voiceSpeedSelect.value = String(appState.tts.speed);
+
+        els.voiceSelect.innerHTML = '';
+
+        if (data.enabled && appState.tts.voices.length > 0) {
+          els.ttsEngineBadge.textContent = `ElevenLabs ${appState.tts.modelId} (FR)`;
+          els.ttsEngineBadge.style.color = '#15803d';
+
+          const genderFr = (g) => (g === 'female' ? 'F' : g === 'male' ? 'H' : '');
+          const charVoices = appState.tts.voices.filter((v) => v.group === 'characters_fr');
+          const personalVoices = appState.tts.voices.filter((v) => v.group === 'personal');
+          const libraryVoices = appState.tts.voices.filter((v) => v.group === 'library_fr');
+
+          const appendGroup = (label, list) => {
+            if (!list.length) return;
+            const groupEl = document.createElement('optgroup');
+            groupEl.label = label;
+            for (const v of list) {
+              const opt = document.createElement('option');
+              opt.value = v.voice_id;
+              const meta = [genderFr(v.gender), v.accent].filter(Boolean).join(' • ');
+              opt.textContent = meta ? `${v.name} (${meta})` : v.name;
+              groupEl.appendChild(opt);
+            }
+            els.voiceSelect.appendChild(groupEl);
+          };
+
+          appendGroup(`👾 Personnages & Jeunes FR (${charVoices.length})`, charVoices);
+          appendGroup(`🇫🇷 Mes voix françaises (${personalVoices.length})`, personalVoices);
+          appendGroup(`🇫🇷 Autres voix FR (${libraryVoices.length})`, libraryVoices);
+        } else {
+          els.ttsEngineBadge.textContent = data.enabled
+            ? 'ElevenLabs (erreur chargement voix)'
+            : 'Navigateur (ajoutez ELEVENLABS_API_KEY dans .env)';
+          els.ttsEngineBadge.style.color = data.enabled ? '#b45309' : '#6e6e73';
+        }
+
+        const browserOpt = document.createElement('option');
+        browserOpt.value = '__browser__';
+        browserOpt.textContent = '🔊 Voix navigateur (locale / hors-ligne)';
+        els.voiceSelect.appendChild(browserOpt);
+
+        if (
+          appState.tts.elevenEnabled &&
+          appState.tts.engine === 'elevenlabs' &&
+          appState.tts.voices.some((v) => v.voice_id === appState.tts.voiceId)
+        ) {
+          els.voiceSelect.value = appState.tts.voiceId;
+        } else if (appState.tts.elevenEnabled && appState.tts.engine === 'elevenlabs' && appState.tts.voices[0]) {
+          // Bascule automatiquement sur la première voix française si l'ancienne sélection était américaine
+          const firstFr = appState.tts.voices[0];
+          els.voiceSelect.value = firstFr.voice_id;
+          appState.tts.voiceId = firstFr.voice_id;
+          fetch('/api/tts/voice', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              engine: 'elevenlabs',
+              voiceId: firstFr.voice_id,
+              voiceName: firstFr.name
+            })
+          }).catch(() => {});
+        } else {
+          els.voiceSelect.value = '__browser__';
+        }
+      } catch (err) {
+        els.ttsEngineBadge.textContent = 'Navigateur (repli)';
+      }
+    }
+
+    async function saveSelectedVoiceSettings(announce = true) {
+      const val = els.voiceSelect.value;
+      const isBrowser = val === '__browser__';
+      const selectedVoice = appState.tts.voices.find((v) => v.voice_id === val);
+      appState.tts.engine = isBrowser ? 'browser' : 'elevenlabs';
+      appState.tts.effect = els.voiceEffectSelect.value || 'normal';
+      appState.tts.speed = Number(els.voiceSpeedSelect?.value) || 0.9;
+      if (!isBrowser) appState.tts.voiceId = val;
+
+      await fetch('/api/tts/voice', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          engine: appState.tts.engine,
+          effect: appState.tts.effect,
+          speed: appState.tts.speed,
+          voiceId: isBrowser ? appState.tts.voiceId : val,
+          voiceName: isBrowser ? 'Navigateur' : selectedVoice?.name || val
+        })
+      });
+      if (announce) {
+        appendChat(
+          'system',
+          isBrowser
+            ? `🗣️ Voix navigateur locale (timbre : ${appState.tts.effect}, vitesse : ${appState.tts.speed}×).`
+            : `🗣️ Voix ElevenLabs : ${selectedVoice?.name || val} • timbre ${appState.tts.effect} • vitesse ${appState.tts.speed}×.`
+        );
+      }
+    }
+
+    els.voiceSelect.addEventListener('change', () => saveSelectedVoiceSettings(true));
+    els.voiceEffectSelect.addEventListener('change', () => saveSelectedVoiceSettings(true));
+    els.voiceSpeedSelect.addEventListener('change', () => saveSelectedVoiceSettings(true));
+
+    els.testVoiceBtn.addEventListener('click', () => {
+      speakText("Coucou ! Je suis ta petite peluche tuteur IA ! On révise un peu ou on papote ?");
+    });
+
+    els.refreshVoicesBtn.addEventListener('click', () => loadTtsVoices(true));
+
+    async function sendUserMessage(text) {
+      const clean = text.trim();
+      if (!clean) return;
+
+      const payload = {
+        type: 'user_message',
+        text: clean,
+        mode: els.modeSelect.value,
+        strict: els.strictToggle.checked,
+        profileId: appState.activeProfileId,
+        nodeId: els.activeNodeSelect.value || null
+      };
+
+      if (sendWs(payload)) {
+        return;
+      }
+
+      // Fallback HTTP si WebSocket non connecté
+      appendChat('user', clean, 'via HTTP');
+      setLocalEmotion(payload.strict ? 'serious' : 'thinking');
+      try {
+        const res = await fetch('/api/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.message || 'Erreur serveur');
+        setLocalEmotion(data.emotion || 'idle');
+        els.latencyLabel.textContent = `${data.latencyMs} ms`;
+        if (data.switchedProfile) {
+          appState.activeProfileId = data.switchedProfile.id;
+          appendChat('system', `🧒 Profil basculé automatiquement sur : ${data.switchedProfile.name}`);
+        }
+        appendChat(
+          'tutor',
+          data.text,
+          `${data.emotion} • ${data.nodeTitle || 'Libre'}`,
+          data.emotion === 'serious' || data.strict
+        );
+        if (els.ttsToggle.checked) speakText(data.text, { lowBattery: Boolean(data.lowBattery || appState.battery <= 10) });
+        refreshGraph();
+      } catch (err) {
+        setLocalEmotion('idle');
+        appendChat('system', `⚠️ ${err.message}`);
+      }
+    }
+
+    els.chatForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const val = els.chatInput.value;
+      els.chatInput.value = '';
+      sendUserMessage(val);
+    });
+
+    // =========================================================================
+    // RECONNAISSANCE VOCALE « 1 TAP + SILENCE ADAPTATIF INTELLIGENT »
+    // - 1 tap (ou Espace) : écoute continue mains libres (sans tenir appuyé)
+    // - Pause de réflexion / hésitation en fin de phrase ("euh", "attends", "parce que"...)
+    //   => délai allongé automatiquement à 5,5 s !
+    // - 2e tap (ou Espace) : envoi immédiat sans attendre la fin du silence
+    // =========================================================================
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const INCOMPLETE_THOUGHT_RE =
+      /\b(euh+|hum+|bah|ben|attends?|alors|donc|parce que|puisque|mais|et|ou|que|qui|de|du|des|la|le|les|un|une|c[' ]?est|en fait|comme|si|pour|avec|dans|sur)\s*[.,…]*$/i;
+
+    let recognition = null;
+    let micSessionActive = false;
+    let micCanceled = false;
+    let committedTranscript = '';
+    let sessionFinalText = '';
+    let sessionInterimText = '';
+    let silenceTimerId = null;
+
+    function getFullMicTranscript() {
+      return [committedTranscript, sessionFinalText, sessionInterimText]
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .join(' ')
+        .trim();
+    }
+
+    function computeAdaptiveSilenceMs(currentText) {
+      const baseMs = Number.parseInt(els.micPatienceSelect.value, 10) || 3000;
+      if (appState.boss.active) {
+        return Math.min(baseMs, 1500);
+      }
+      if (INCOMPLETE_THOUGHT_RE.test(currentText)) {
+        return Math.max(baseMs + 2500, 5500);
+      }
+      if ((appState.mode === 'feynman' || appState.mode === 'libre') && baseMs < 3000) {
+        return 3000;
+      }
+      return baseMs;
+    }
+
+    function clearSilenceTimer() {
+      if (silenceTimerId) {
+        clearTimeout(silenceTimerId);
+        silenceTimerId = null;
+      }
+      appState.mic.deadlineMs = 0;
+    }
+
+    function resetMicUi() {
+      clearSilenceTimer();
+      micSessionActive = false;
+      appState.mic.listening = false;
+      appState.mic.hasSpeech = false;
+      appState.mic.thinkingPause = false;
+      committedTranscript = '';
+      sessionFinalText = '';
+      sessionInterimText = '';
+      els.micBtn.classList.remove('recording');
+      els.micBtn.textContent = '🎤 Micro';
+      els.micCancelBtn.style.display = 'none';
+    }
+
+    function scheduleAdaptiveSend() {
+      clearSilenceTimer();
+      const text = getFullMicTranscript();
+      if (!text || !micSessionActive) return;
+
+      const isThinking = INCOMPLETE_THOUGHT_RE.test(text);
+      const waitMs = computeAdaptiveSilenceMs(text);
+
+      appState.mic.hasSpeech = true;
+      appState.mic.thinkingPause = isThinking;
+      appState.mic.windowMs = waitMs;
+      appState.mic.deadlineMs = performance.now() + waitMs;
+
+      silenceTimerId = setTimeout(() => {
+        finalizeAndSendMic();
+      }, waitMs);
+    }
+
+    function finalizeAndSendMic() {
+      if (!micSessionActive) return;
+      const finalText = getFullMicTranscript();
+      micCanceled = false;
+      micSessionActive = false;
+      clearSilenceTimer();
+      try {
+        recognition?.stop();
+      } catch {
+        // ignore
+      }
+      resetMicUi();
+
+      if (finalText) {
+        els.chatInput.value = '';
+        // Si l'utilisateur dit "stop", on coupe aussi le mode mains libres continu
+        if (/^(stop|arr[êe]te|quitter)\b/i.test(finalText)) {
+          els.handsFreeAutoToggle.checked = false;
+        }
+        sendUserMessage(finalText);
+      } else {
+        setLocalEmotion(appState.strict || appState.boss.active || appState.raid.active ? 'serious' : 'idle');
+      }
+    }
+
+    function cancelMicSession() {
+      if (!micSessionActive) return;
+      micCanceled = true;
+      micSessionActive = false;
+      clearSilenceTimer();
+      try {
+        recognition?.abort();
+      } catch {
+        // ignore
+      }
+      els.chatInput.value = '';
+      resetMicUi();
+      setLocalEmotion(appState.strict || appState.boss.active || appState.raid.active ? 'serious' : 'idle');
+    }
+
+    function startHandsFreeMic() {
+      if (!recognition || micSessionActive) return;
+      markScreenActivity();
+      micCanceled = false;
+      micSessionActive = true;
+      committedTranscript = '';
+      sessionFinalText = '';
+      sessionInterimText = '';
+      appState.mic.listening = true;
+      appState.mic.hasSpeech = false;
+      appState.mic.thinkingPause = false;
+
+      stopCurrentTts();
+      els.micBtn.classList.add('recording');
+      els.micBtn.textContent = '📤 Envoyer';
+      els.micCancelBtn.style.display = 'inline-flex';
+      setLocalEmotion('listening');
+      sendWs({ type: 'set_state', emotion: 'listening' });
+
+      try {
+        recognition.start();
+      } catch {
+        resetMicUi();
+      }
+    }
+    window.__startHandsFreeMic = startHandsFreeMic;
+
+    if (SpeechRecognition) {
+      recognition = new SpeechRecognition();
+      recognition.lang = 'fr-FR';
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      recognition.maxAlternatives = 1;
+
+      recognition.addEventListener('result', (event) => {
+        if (!micSessionActive) return;
+        let finalPart = '';
+        let interimPart = '';
+        for (let i = 0; i < event.results.length; i++) {
+          const res = event.results[i];
+          const text = res[0]?.transcript || '';
+          if (res.isFinal) finalPart += `${text} `;
+          else interimPart += text;
+        }
+        sessionFinalText = finalPart.trim();
+        sessionInterimText = interimPart.trim();
+
+        const preview = getFullMicTranscript();
+        els.chatInput.value = preview;
+        if (preview) {
+          scheduleAdaptiveSend();
+        }
+      });
+
+      recognition.addEventListener('end', () => {
+        if (micCanceled) {
+          micCanceled = false;
+          return;
+        }
+        // Si Chrome coupe la reconnaissance avant la fin de notre délai de réflexion,
+        // on fige ce qui a déjà été dit et on relance l'écoute de façon transparente !
+        if (micSessionActive) {
+          const carried = [committedTranscript, sessionFinalText, sessionInterimText]
+            .map((s) => s.trim())
+            .filter(Boolean)
+            .join(' ')
+            .trim();
+          committedTranscript = carried;
+          sessionFinalText = '';
+          sessionInterimText = '';
+          try {
+            recognition.start();
+          } catch {
+            finalizeAndSendMic();
+          }
+        }
+      });
+
+      recognition.addEventListener('error', (event) => {
+        if (event.error === 'no-speech' && micSessionActive) {
+          // Tolère le silence initial pendant que l'élève réfléchit avant de parler
+          return;
+        }
+        if (event.error !== 'aborted') {
+          appendChat('system', `Micro : ${event.error}`);
+        }
+        if (event.error === 'not-allowed' || event.error === 'audio-capture') {
+          els.handsFreeAutoToggle.checked = false;
+          cancelMicSession();
+        }
+      });
+
+      els.micBtn.addEventListener('click', () => {
+        if (micSessionActive) finalizeAndSendMic();
+        else startHandsFreeMic();
+      });
+
+      els.micCancelBtn.addEventListener('click', cancelMicSession);
+
+      // Raccourci clavier Espace (hors champ texte) : 1 tap = écouter, 2e tap = envoyer
+      window.addEventListener('keydown', (e) => {
+        if (e.code !== 'Space' || e.repeat) return;
+        const tag = document.activeElement?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        e.preventDefault();
+        if (micSessionActive) finalizeAndSendMic();
+        else startHandsFreeMic();
+      });
+    } else {
+      els.micBtn.disabled = true;
+      els.micBtn.title = 'SpeechRecognition non supporté par ce navigateur (utilisez Chrome ou Edge)';
+    }
+
+    // Bouton 1-clic "Démarrer la révision / discussion" : la peluche prend la parole en premier
+    els.startSessionBtn.addEventListener('click', () => {
+      const mode = els.modeSelect.value;
+      const starters = {
+        quiz: "Je suis prêt pour réviser cette notion, pose-moi une première question courte !",
+        feynman: "Je vais essayer de t'expliquer cette notion simplement. Demande-moi par où commencer !",
+        socratique: "Je découvre cette notion, guide-moi avec un premier indice sans me donner la réponse !",
+        libre: "Salut ! On discute un peu pour faire connaissance ou parler de ma journée ?"
+      };
+      sendUserMessage(starters[mode] || starters.quiz);
+    });
+
+    // =========================================================================
+    // 5. GRAPHE DE CONNAISSANCES, INGESTION & RÉPÉTITION ESPACÉE
+    // =========================================================================
+    function updateQuotaDisplay(usage) {
+      if (!usage) return;
+      els.quotaLabel.textContent = `${usage.requests} / ${usage.limit}`;
+    }
+
+    function getActiveProfileObj() {
+      return appState.profiles.find((p) => p.id === appState.activeProfileId) || appState.profiles[0] || null;
+    }
+
+    function updateProfileBadges() {
+      const active = getActiveProfileObj();
+      const label = active ? `${active.avatar || '🧒'} ${active.name}` : '🧒 Profil principal';
+      if (els.ingestProfileBadge) els.ingestProfileBadge.textContent = `Pour : ${label}`;
+      if (els.graphProfileBadge) {
+        els.graphProfileBadge.textContent = els.showAllProfilesGraphToggle?.checked
+          ? '👨‍👧‍👦 Tous les profils'
+          : label;
+      }
+    }
+
+    async function refreshGraph() {
+      try {
+        const showAll = Boolean(els.showAllProfilesGraphToggle?.checked);
+        const queryPid = showAll ? 'all' : appState.activeProfileId || 'default';
+        const res = await fetch(`/api/graph?profileId=${encodeURIComponent(queryPid)}`);
+        const data = await res.json();
+        appState.nodes = data.nodes || [];
+        appState.edges = data.edges || [];
+        if (data.profiles) renderProfilesSelector(data.profiles, data.activeProfileId || appState.activeProfileId);
+        updateProfileBadges();
+        if (data.focusPlan && els.focusPlanLabel) els.focusPlanLabel.textContent = data.focusPlan.summary;
+        if (typeof data.unreadAlerts === 'number') updateParentAlertBadge(data.unreadAlerts);
+        if (data.memory) {
+          appState.memory = data.memory;
+          renderMemory(data.memory);
+        }
+        if (data.usage) updateQuotaDisplay(data.usage);
+        if (data.provider && els.providerLabel.textContent === '—') {
+          els.providerLabel.textContent = data.provider;
+        }
+        renderGraph();
+      } catch (err) {
+        console.error('Erreur chargement graphe:', err);
+      }
+    }
+
+    els.showAllProfilesGraphToggle?.addEventListener('change', () => {
+      updateProfileBadges();
+      refreshGraph();
+    });
+
+    async function adjustNodeScore(node, delta) {
+      const nextScore = Math.max(0, Math.min(3, (Number(node.score_maitrise) || 0) + delta));
+      await fetch(`/api/graph/nodes/${encodeURIComponent(node.id)}/score`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ score_maitrise: nextScore })
+      });
+      await refreshGraph();
+    }
+
+    function resolveNodeCourseGroupTitle(node, nodesById, adjacency) {
+      if (node.course_title && String(node.course_title).trim()) {
+        return String(node.course_title).trim();
+      }
+      if (node.type === 'cours') return node.titre;
+      // Pour les anciennes fiches sans course_title, remonte au nœud 'cours' connecté via les arêtes
+      const visited = new Set([node.id]);
+      const queue = [node.id];
+      while (queue.length > 0) {
+        const curr = queue.shift();
+        const neighbors = adjacency.get(curr) || [];
+        for (const nbId of neighbors) {
+          if (visited.has(nbId)) continue;
+          visited.add(nbId);
+          const nb = nodesById.get(nbId);
+          if (nb && nb.profile_id === node.profile_id) {
+            if (nb.type === 'cours') return nb.titre;
+            queue.push(nbId);
+          }
+        }
+      }
+      return 'Fiches générales';
+    }
+
+    function renderGraph() {
+      updateProfileBadges();
+      const showAll = Boolean(els.showAllProfilesGraphToggle?.checked);
+      const activeProfileNodes = appState.nodes.filter(
+        (n) => (n.profile_id || 'default') === appState.activeProfileId
+      );
+
+      const prevSelected = els.activeNodeSelect.value || appState.activeNodeId;
+      els.activeNodeSelect.innerHTML = '<option value="">Auto (répétition espacée)</option>';
+
+      for (const n of activeProfileNodes) {
+        const opt = document.createElement('option');
+        opt.value = n.id;
+        opt.textContent = `[${n.type}] ${n.titre} (${n.score_maitrise}/3)`;
+        els.activeNodeSelect.appendChild(opt);
+      }
+      if (activeProfileNodes.some((n) => n.id === prevSelected)) {
+        els.activeNodeSelect.value = prevSelected;
+        appState.activeNodeId = prevSelected;
+      } else {
+        els.activeNodeSelect.value = '';
+        appState.activeNodeId = '';
+      }
+
+      els.graphCountLabel.textContent = `${appState.nodes.length} fiche(s) • ${appState.edges.length} lien(s)`;
+
+      if (appState.nodes.length === 0) {
+        const activeName = getActiveProfileObj()?.name || 'cet enfant';
+        els.nodesGrid.innerHTML =
+          `<div style="color: var(--muted); font-size: 0.83rem; padding: 8px 2px;">Aucune fiche de cours enregistrée pour <strong>${escapeHtml(activeName)}</strong> pour le moment.<br/>Collez ou importez un cours adapté à son niveau ci-dessus pour lui créer son propre graphe !</div>`;
+        els.edgesList.innerHTML = '';
+        return;
+      }
+
+      const profileById = new Map(appState.profiles.map((p) => [p.id, p]));
+      const nodesById = new Map(appState.nodes.map((n) => [n.id, n]));
+      const adjacency = new Map();
+      for (const e of appState.edges) {
+        if (!adjacency.has(e.source_id)) adjacency.set(e.source_id, []);
+        if (!adjacency.has(e.target_id)) adjacency.set(e.target_id, []);
+        adjacency.get(e.source_id).push(e.target_id);
+        adjacency.get(e.target_id).push(e.source_id);
+      }
+
+      // Regroupe proprement par (profil, cours / chapitre) au lieu d'un affichage en vrac
+      const groupsMap = new Map();
+      for (const node of appState.nodes) {
+        const pid = node.profile_id || 'default';
+        const courseTitle = resolveNodeCourseGroupTitle(node, nodesById, adjacency);
+        const key = `${pid}::${courseTitle.toLowerCase()}`;
+        if (!groupsMap.has(key)) {
+          groupsMap.set(key, { profileId: pid, courseTitle, nodes: [] });
+        }
+        groupsMap.get(key).nodes.push(node);
+      }
+
+      const typeOrder = { cours: 0, objectif: 1, notion: 2, tache: 3 };
+      const titleById = new Map(appState.nodes.map((n) => [n.id, n.titre]));
+      els.nodesGrid.innerHTML = '';
+
+      for (const group of groupsMap.values()) {
+        group.nodes.sort((a, b) => {
+          const td = (typeOrder[a.type] ?? 9) - (typeOrder[b.type] ?? 9);
+          if (td !== 0) return td;
+          return (Number(a.score_maitrise) || 0) - (Number(b.score_maitrise) || 0);
+        });
+
+        const avgMastery =
+          group.nodes.reduce((acc, n) => acc + (Number(n.score_maitrise) || 0), 0) / group.nodes.length;
+        const ownerProfile = profileById.get(group.profileId);
+        const otherProfiles = appState.profiles.filter((p) => p.id !== group.profileId);
+
+        const details = document.createElement('details');
+        details.className = 'course-group';
+        details.open = true;
+
+        const summary = document.createElement('summary');
+        const leftTitle = document.createElement('span');
+        leftTitle.style.display = 'inline-flex';
+        leftTitle.style.alignItems = 'center';
+        leftTitle.style.gap = '7px';
+        leftTitle.innerHTML = `<span>📘 ${escapeHtml(group.courseTitle)}</span>${
+          showAll && ownerProfile
+            ? `<span class="profile-pill-tag">${escapeHtml(ownerProfile.avatar || '🧒')} ${escapeHtml(ownerProfile.name)}</span>`
+            : ''
+        }`;
+
+        const meta = document.createElement('div');
+        meta.className = 'course-group-meta';
+        meta.innerHTML = `<span>${group.nodes.length} fiche(s) &bull; Moy. ${avgMastery.toFixed(1)}/3</span>`;
+
+        // Bouton 1-clic pour transférer tout ce cours vers un autre enfant (ex: Wissem <-> Jessim)
+        for (const other of otherProfiles) {
+          const moveBtn = document.createElement('button');
+          moveBtn.type = 'button';
+          moveBtn.className = 'icon-btn';
+          moveBtn.title = `Déplacer toutes les fiches de ce cours vers ${other.name}`;
+          moveBtn.textContent = `⇄ Vers ${other.name}`;
+          moveBtn.addEventListener('click', async (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            const ids = group.nodes.map((n) => n.id);
+            const res = await fetch('/api/graph/reassign', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ nodeIds: ids, targetProfileId: other.id })
+            });
+            if (res.ok) {
+              appendChat('system', `📘 Cours « ${group.courseTitle} » (${ids.length} fiches) déplacé vers ${other.name}.`);
+              await refreshGraph();
+            }
+          });
+          meta.appendChild(moveBtn);
+        }
+
+        summary.appendChild(leftTitle);
+        summary.appendChild(meta);
+        details.appendChild(summary);
+
+        const body = document.createElement('div');
+        body.className = 'course-group-body';
+
+        for (const node of group.nodes) {
+          const card = document.createElement('div');
+          card.className = `node-card ${node.id === appState.activeNodeId ? 'selected' : ''}`;
+
+          const score = Number(node.score_maitrise) || 0;
+          const segments = [1, 2, 3]
+            .map((lvl) => `<div class="mastery-seg ${score >= lvl ? `filled-${score}` : ''}"></div>`)
+            .join('');
+
+          const lastSeenText = node.last_seen
+            ? new Date(node.last_seen).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })
+            : 'Jamais révisé';
+
+          const statusHint = score === 2 ? ' ⚔️Boss' : score === 1 ? ' 🔥Faible' : '';
+
+          card.innerHTML = `
+            <div class="node-head">
+              <span class="node-title"></span>
+              <span class="badge ${node.type}">${node.type}</span>
+            </div>
+            <div class="node-resume"></div>
+            <div class="mastery-bar" title="Maîtrise ${score}/3">${segments}</div>
+            <div class="node-foot">
+              <span>Maîtrise ${score}/3${statusHint} &bull; ${lastSeenText}</span>
+              <div class="node-actions">
+                <button type="button" class="icon-btn score-minus-btn" title="Baisser le score">−</button>
+                <button type="button" class="icon-btn score-plus-btn" title="Monter le score">+</button>
+                <button type="button" class="icon-btn delete-node-btn" title="Supprimer">✕</button>
+              </div>
+            </div>
+          `;
+          card.querySelector('.node-title').textContent = node.titre;
+          card.querySelector('.node-resume').textContent = node.resume || '—';
+
+          card.addEventListener('click', (ev) => {
+            if (ev.target.closest('button')) return;
+            if ((node.profile_id || 'default') !== appState.activeProfileId) {
+              appendChat('system', 'ℹ️ Changez de profil enfant en haut (ou transférez ce cours) pour réviser cette fiche.');
+              return;
+            }
+            appState.activeNodeId = node.id;
+            els.activeNodeSelect.value = node.id;
+            sendWs({ type: 'set_state', nodeId: node.id });
+            renderGraph();
+          });
+
+          card.querySelector('.score-minus-btn').addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            adjustNodeScore(node, -1);
+          });
+          card.querySelector('.score-plus-btn').addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            adjustNodeScore(node, 1);
+          });
+          card.querySelector('.delete-node-btn').addEventListener('click', async (ev) => {
+            ev.stopPropagation();
+            await fetch(`/api/graph/nodes/${encodeURIComponent(node.id)}`, { method: 'DELETE' });
+            refreshGraph();
+          });
+
+          body.appendChild(card);
+        }
+
+        details.appendChild(body);
+        els.nodesGrid.appendChild(details);
+      }
+
+      els.edgesList.innerHTML = appState.edges
+        .slice(0, 20)
+        .map((e) => {
+          const s = titleById.get(e.source_id) || e.source_id;
+          const t = titleById.get(e.target_id) || e.target_id;
+          return `<span class="edge-chip">${escapeHtml(s)} <strong>${e.relation}</strong> ${escapeHtml(t)}</span>`;
+        })
+        .join('');
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;');
+    }
+
+    // Boutons d'action UI
+    els.connectBtn.addEventListener('click', () => connectWebSocket(false));
+
+    els.emotionButtons.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-emotion]');
+      if (!btn) return;
+      const emotion = btn.dataset.emotion;
+      setLocalEmotion(emotion);
+      sendWs({ type: 'set_state', emotion });
+    });
+
+    els.strictToggle.addEventListener('change', () => {
+      appState.strict = els.strictToggle.checked;
+      const nextEmotion = appState.strict ? 'serious' : 'idle';
+      setLocalEmotion(nextEmotion);
+      sendWs({ type: 'set_state', strict: appState.strict, emotion: nextEmotion });
+    });
+
+    els.bossBtn.addEventListener('click', () => {
+      if (!appState.connected) {
+        appendChat('system', 'Connectez le WebSocket pour lancer le Boss Final (10s chrono).');
+        return;
+      }
+      if (appState.boss.active) {
+        sendWs({ type: 'boss_stop' });
+      } else {
+        sendWs({ type: 'boss_start', nodeId: els.activeNodeSelect.value || null });
+      }
+    });
+
+    els.raidBtn.addEventListener('click', () => {
+      if (!appState.connected) {
+        appendChat('system', 'Connectez le WebSocket pour lancer le Raid Points Faibles (5 min).');
+        return;
+      }
+      sendWs({ type: 'raid', action: appState.raid.active ? 'stop' : 'start' });
+    });
+
+    let batteryTelemetryTimer = null;
+    let localLowBatteryAlerted = false;
+
+    function setBatteryLevel(level, broadcastChange = true) {
+      const safe = Math.max(0, Math.min(100, Math.round(Number(level) || 0)));
+      const wasAbove10 = appState.battery > 10;
+      appState.battery = safe;
+      const color = getBatteryColor(safe);
+      els.batterySlider.value = String(safe);
+      els.batterySlider.style.accentColor = color;
+      els.batteryValueLabel.textContent = `${safe}%`;
+      els.batteryValueLabel.style.color = color;
+
+      // Passage automatique au visage idle fatigué dès que la batterie atteint <= 10 %
+      if (safe <= 10 && wasAbove10) {
+        setLocalEmotion('idle');
+      }
+      if (safe > 15) {
+        localLowBatteryAlerted = false;
+      }
+      if (broadcastChange) {
+        clearTimeout(batteryTelemetryTimer);
+        batteryTelemetryTimer = setTimeout(() => {
+          if (appState.connected) {
+            sendWs({ type: 'device_telemetry', battery: appState.battery });
+          } else if (appState.battery <= 10 && !localLowBatteryAlerted) {
+            localLowBatteryAlerted = true;
+            const msg = `Ouaaah... bip-bip ! Oh là là, je viens de bâiller, il ne me reste plus que ${appState.battery} pour cent de batterie ! Tu peux me brancher pour me recharger s'il te plaît ?`;
+            appendChat('tutor', msg, `idle • 🪫 Batterie ${appState.battery}%`);
+            if (els.ttsToggle.checked) speakText(msg, { lowBattery: true });
+          }
+        }, 180);
+      }
+    }
+
+    els.batterySlider.addEventListener('input', () => {
+      setBatteryLevel(els.batterySlider.value, true);
+    });
+
+    els.toggleMenuBtn.addEventListener('click', () => {
+      if (appState.menu.open) closeScreenMenu();
+      else openScreenMenu();
+    });
+
+    els.modeSelect.addEventListener('change', () => {
+      const nextMode = els.modeSelect.value;
+      if (nextMode === 'libre' && appState.pomodoro.active && appState.connected) {
+        // Garde le mode travail affiché tant que l'enfant n'a pas confirmé l'arrêt de Focus
+        els.modeSelect.value = appState.mode;
+        sendWs({ type: 'pomodoro', action: 'request_exit', targetMode: 'libre' });
+        return;
+      }
+      stopBreathingLocal(true);
+      appState.mode = nextMode;
+      if (appState.mode === 'libre') {
+        stopFocusLocal(true, true);
+      } else {
+        appState.lastWorkMode = appState.mode;
+      }
+      sendWs({ type: 'set_state', mode: appState.mode });
+    });
+
+    els.activeNodeSelect.addEventListener('change', () => {
+      appState.activeNodeId = els.activeNodeSelect.value;
+      sendWs({ type: 'set_state', nodeId: appState.activeNodeId || null });
+      renderGraph();
+    });
+
+    els.nextReviewBtn.addEventListener('click', async () => {
+      const res = await fetch(`/api/graph/next?profileId=${encodeURIComponent(appState.activeProfileId || 'default')}`);
+      const { next } = await res.json();
+      if (!next) {
+        const activeName = getActiveProfileObj()?.name || 'cet enfant';
+        appendChat('system', `Aucune fiche disponible à réviser pour ${activeName}. Importez un cours d’abord.`);
+        return;
+      }
+      appState.activeNodeId = next.id;
+      els.activeNodeSelect.value = next.id;
+      sendWs({ type: 'set_state', nodeId: next.id });
+      renderGraph();
+      appendChat('system', `Prochain nœud prioritaire sélectionné : "${next.titre}" (maîtrise ${next.score_maitrise}/3).`);
+    });
+
+    els.pomoStartBtn.addEventListener('click', () => {
+      handleMenuTileAction('focus');
+    });
+
+    els.pomoPauseBtn.addEventListener('click', () => {
+      stopFocusLocal(false, true);
+    });
+
+    els.pomoNextBtn.addEventListener('click', () => {
+      if (!appState.pomodoro.active) {
+        appendChat('system', 'Lancez d’abord une session Focus pour avancer de phase.');
+        return;
+      }
+      sendWs({ type: 'pomodoro', action: 'next_phase' });
+    });
+
+    els.pomoResetBtn.addEventListener('click', () => {
+      appState.pomodoro.active = false;
+      stopFocusLocal(true, true);
+    });
+
+    els.breathBtn.addEventListener('click', () => {
+      if (appState.breathing.active) {
+        stopBreathingLocal(true);
+      } else {
+        stopFocusLocal(false, true);
+        stopBossAndRaidLocal();
+        appState.breathing.active = true;
+        appState.breathing.startedAtMs = performance.now();
+        els.breathBtn.classList.add('active');
+        sendWs({ type: 'breathing', action: 'start' });
+      }
+    });
+
+    els.sampleCourseBtn.addEventListener('click', () => {
+      els.courseTitleInput.value = 'La Photosynthèse';
+      els.courseTextInput.value =
+        'La photosynthèse permet aux plantes de transformer l énergie lumineuse en énergie chimique. ' +
+        'Elle se déroule dans les chloroplastes grâce à la chlorophylle qui absorbe la lumière. ' +
+        'La phase lumineuse produit de l ATP et du NADPH en décomposant l eau, ce qui libère du dioxygène (O2). ' +
+        'Ensuite, le cycle de Calvin utilise cet ATP et ce NADPH pour fixer le CO2 atmosphérique et synthétiser du glucose.';
+    });
+
+    // Gestion de la pièce jointe (clic + glisser-déposer)
+    let pendingUploadFile = null;
+
+    function formatBytes(bytes) {
+      if (bytes < 1024) return `${bytes} o`;
+      if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} Ko`;
+      return `${(bytes / (1024 * 1024)).toFixed(2)} Mo`;
+    }
+
+    function setPendingFile(file) {
+      pendingUploadFile = file || null;
+      if (!pendingUploadFile) {
+        els.courseFileInput.value = '';
+        els.selectedFileChip.style.display = 'none';
+        els.selectedFileName.textContent = '';
+        return;
+      }
+      els.selectedFileName.textContent = `${pendingUploadFile.name} (${formatBytes(pendingUploadFile.size)})`;
+      els.selectedFileChip.style.display = 'inline-flex';
+      if (!els.courseTitleInput.value.trim()) {
+        els.courseTitleInput.value = pendingUploadFile.name
+          .replace(/\.[^.]+$/, '')
+          .replace(/[_-]+/g, ' ')
+          .trim();
+      }
+    }
+
+    els.fileDropzone.addEventListener('click', (e) => {
+      if (e.target.closest('#clearFileBtn')) return;
+      els.courseFileInput.click();
+    });
+    els.fileDropzone.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        els.courseFileInput.click();
+      }
+    });
+    els.courseFileInput.addEventListener('change', () => {
+      const f = els.courseFileInput.files?.[0] || null;
+      setPendingFile(f);
+    });
+    els.clearFileBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setPendingFile(null);
+    });
+    els.fileDropzone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      els.fileDropzone.classList.add('dragover');
+    });
+    els.fileDropzone.addEventListener('dragleave', () => {
+      els.fileDropzone.classList.remove('dragover');
+    });
+    els.fileDropzone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      els.fileDropzone.classList.remove('dragover');
+      const f = e.dataTransfer?.files?.[0] || null;
+      if (f) setPendingFile(f);
+    });
+
+    els.ingestForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const title = els.courseTitleInput.value.trim();
+      const text = els.courseTextInput.value.trim();
+
+      if (!pendingUploadFile && (!title || !text)) {
+        els.ingestStatus.textContent = '⚠️ Renseignez un titre et un texte, ou joignez un fichier.';
+        return;
+      }
+
+      els.ingestSubmitBtn.disabled = true;
+      els.ingestStatus.textContent = pendingUploadFile
+        ? `Analyse sécurisée de "${pendingUploadFile.name}" et découpage en graphe...`
+        : 'Découpage du cours en graphe en cours...';
+      setLocalEmotion('thinking');
+
+      try {
+        let res;
+        if (pendingUploadFile) {
+          const formData = new FormData();
+          formData.append('file', pendingUploadFile);
+          formData.append('profileId', appState.activeProfileId || 'default');
+          if (title) formData.append('title', title);
+          if (text) formData.append('text', text);
+          res = await fetch('/api/graph/ingest-file', {
+            method: 'POST',
+            body: formData
+          });
+        } else {
+          res = await fetch('/api/graph/ingest', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ title, text, profileId: appState.activeProfileId || 'default' })
+          });
+        }
+
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.message || 'Erreur lors de l’ingestion');
+
+        const secCount = data.security?.neutralizedCount || 0;
+        const secNote =
+          secCount > 0 ? ` • 🛡️ ${secCount} tentative(s) d'injection neutralisée(s)` : '';
+        els.ingestStatus.textContent = `✓ ${data.nodes.length} nœuds et ${data.edges.length} liens ajoutés.${secNote}`;
+        els.courseTitleInput.value = '';
+        els.courseTextInput.value = '';
+        setPendingFile(null);
+        if (data.usage) updateQuotaDisplay(data.usage);
+        setLocalEmotion('happy');
+        await refreshGraph();
+      } catch (err) {
+        els.ingestStatus.textContent = `⚠️ ${err.message}`;
+        setLocalEmotion('idle');
+      } finally {
+        els.ingestSubmitBtn.disabled = false;
+      }
+    });
+
+    // =========================================================================
+    // 6. PROFILS ENFANTS, ALERTES PARENTS & MÉMOIRE LONGUE
+    // =========================================================================
+    function updateParentAlertBadge(count) {
+      if (!els.parentAlertBadge) return;
+      if (count > 0) {
+        els.parentAlertBadge.textContent = String(count);
+        els.parentAlertBadge.style.display = 'inline-block';
+      } else {
+        els.parentAlertBadge.style.display = 'none';
+      }
+    }
+
+    function renderProfilesSelector(profiles, activeId) {
+      appState.profiles = Array.isArray(profiles) ? profiles : [];
+      if (activeId) appState.activeProfileId = activeId;
+      els.profileSelect.innerHTML = '';
+      for (const p of appState.profiles) {
+        const opt = document.createElement('option');
+        opt.value = p.id;
+        opt.textContent = `${p.avatar || '🧒'} ${p.name}`;
+        els.profileSelect.appendChild(opt);
+      }
+      els.profileSelect.value = appState.activeProfileId;
+    }
+
+    els.profileSelect.addEventListener('change', async () => {
+      const nextId = els.profileSelect.value;
+      appState.activeProfileId = nextId;
+      appState.activeNodeId = '';
+      sendWs({ type: 'set_profile', profileId: nextId });
+      const res = await fetch(`/api/profiles/${encodeURIComponent(nextId)}/select`, { method: 'POST' });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.nodeId !== undefined) appState.activeNodeId = data.nodeId || '';
+        if (data.profile?.memory) {
+          appState.memory = data.profile.memory;
+          renderMemory(data.profile.memory);
+        }
+        await refreshGraph();
+        appendChat('system', `🧒 Interlocuteur actif : ${data.profile?.name || nextId}`);
+      }
+    });
+
+    els.addProfileBtn.addEventListener('click', async () => {
+      const name = prompt('Prénom du nouvel enfant (ex: Wissem, Jessim...) :');
+      if (!name || !name.trim()) return;
+      const res = await fetch('/api/profiles', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: name.trim(), avatar: '🧒' })
+      });
+      if (res.ok) {
+        const created = await res.json();
+        await fetch(`/api/profiles/${encodeURIComponent(created.id)}/select`, { method: 'POST' });
+        await refreshGraph();
+        appendChat('system', `🧒 Profil "${created.name}" créé et activé.`);
+      }
+    });
+
+    function renderMemory(memory) {
+      if (!memory) return;
+
+      if (memory.resume_global) {
+        els.memorySummaryBox.textContent = memory.resume_global;
+      } else {
+        els.memorySummaryBox.innerHTML =
+          'Discutez en mode <strong>Discussion libre</strong> (ou cliquez sur ✏️ Éditer) pour enrichir la mémoire du compagnon.';
+      }
+
+      const scalarCards = [
+        ['Nom', memory.nom],
+        ['Âge', memory.age],
+        ['Situation', memory.situation_familiale],
+        ['Personnalité', memory.personnalite],
+        ['Style social', memory.style_social]
+      ].filter(([, val]) => val && String(val).trim());
+
+      const listCards = [
+        ['🐾 Animaux', memory.animaux],
+        ['⭐ Centres d’intérêt', memory.centres_interet],
+        ['👥 Amis', memory.amis],
+        ['🎯 Objectifs & souhaits', memory.objectifs_souhaits],
+        ['💛 Besoins émotionnels', memory.besoins_emotionnels],
+        ['🍽️ Alimentation', memory.preferences_alimentaires],
+        ['📝 Souvenirs récents', (memory.notes || []).slice(-5)]
+      ].filter(([, arr]) => Array.isArray(arr) && arr.length > 0);
+
+      const parts = [];
+      for (const [label, val] of scalarCards) {
+        parts.push(
+          `<div class="memory-item"><strong>${escapeHtml(label)}</strong><span>${escapeHtml(val)}</span></div>`
+        );
+      }
+      for (const [label, arr] of listCards) {
+        const tags = arr
+          .map((item) => `<span class="memory-tag">${escapeHtml(item)}</span>`)
+          .join('');
+        parts.push(
+          `<div class="memory-item full"><strong>${escapeHtml(label)}</strong><div class="memory-tags">${tags}</div></div>`
+        );
+      }
+
+      els.memoryGrid.innerHTML = parts.join('');
+    }
+
+    function openMemoryEditor(show) {
+      const m = appState.memory || {};
+      if (show) {
+        els.memNom.value = m.nom || '';
+        els.memAge.value = m.age || '';
+        els.memSituation.value = m.situation_familiale || '';
+        els.memPersonnalite.value = m.personnalite || '';
+        els.memStyleSocial.value = m.style_social || '';
+        els.memEmotionnel.value = (m.besoins_emotionnels || []).join(', ');
+        els.memAnimaux.value = (m.animaux || []).join(', ');
+        els.memAmis.value = (m.amis || []).join(', ');
+        els.memInterets.value = (m.centres_interet || []).join(', ');
+        els.memObjectifs.value = (m.objectifs_souhaits || []).join(', ');
+        els.memAlimentation.value = (m.preferences_alimentaires || []).join(', ');
+        els.memResume.value = m.resume_global || '';
+      }
+      els.memoryView.style.display = show ? 'none' : 'block';
+      els.memoryEditForm.style.display = show ? 'flex' : 'none';
+    }
+
+    els.toggleMemoryEditBtn.addEventListener('click', () => {
+      const isEditing = els.memoryEditForm.style.display !== 'none';
+      openMemoryEditor(!isEditing);
+    });
+    els.cancelMemoryEditBtn.addEventListener('click', () => openMemoryEditor(false));
+
+    els.memoryEditForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const payload = {
+        nom: els.memNom.value.trim(),
+        age: els.memAge.value.trim(),
+        situation_familiale: els.memSituation.value.trim(),
+        personnalite: els.memPersonnalite.value.trim(),
+        style_social: els.memStyleSocial.value.trim(),
+        besoins_emotionnels: els.memEmotionnel.value,
+        animaux: els.memAnimaux.value,
+        amis: els.memAmis.value,
+        centres_interet: els.memInterets.value,
+        objectifs_souhaits: els.memObjectifs.value,
+        preferences_alimentaires: els.memAlimentation.value,
+        resume_global: els.memResume.value.trim()
+      };
+      const res = await fetch(`/api/memory?profileId=${encodeURIComponent(appState.activeProfileId)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (res.ok) {
+        appState.memory = await res.json();
+        renderMemory(appState.memory);
+        openMemoryEditor(false);
+        await refreshGraph();
+        appendChat('system', '🧠 Mémoire du compagnon mise à jour.');
+      }
+    });
+
+    els.consolidateMemoryBtn.addEventListener('click', async () => {
+      els.consolidateMemoryBtn.disabled = true;
+      els.consolidateMemoryBtn.textContent = '⏳ Tri...';
+      try {
+        const res = await fetch(`/api/memory/consolidate?profileId=${encodeURIComponent(appState.activeProfileId)}`, {
+          method: 'POST'
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.message || 'Erreur de consolidation');
+        if (data.memory) {
+          appState.memory = data.memory;
+          renderMemory(data.memory);
+        }
+        if (data.profiles) renderProfilesSelector(data.profiles, appState.activeProfileId);
+        if (data.usage) updateQuotaDisplay(data.usage);
+        const sibNote = data.transferredSiblings?.length
+          ? ` • Transféré vers : ${data.transferredSiblings.map((s) => s.name).join(', ')}`
+          : '';
+        appendChat(
+          'system',
+          `✨ Mémoire remise en ordre (${data.beforeNotesCount} → ${data.afterNotesCount} souvenirs nets)${sibNote}.`
+        );
+      } catch (err) {
+        appendChat('system', `⚠️ ${err.message}`);
+      } finally {
+        els.consolidateMemoryBtn.disabled = false;
+        els.consolidateMemoryBtn.textContent = '✨ Organiser';
+      }
+    });
+
+    els.resetMemoryBtn.addEventListener('click', async () => {
+      if (!confirm('Effacer la mémoire personnelle et l’historique de cet enfant ?')) return;
+      const res = await fetch(`/api/memory?profileId=${encodeURIComponent(appState.activeProfileId)}`, {
+        method: 'DELETE'
+      });
+      if (res.ok) {
+        appState.memory = await res.json();
+        renderMemory(appState.memory);
+        appendChat('system', '🗑️ Mémoire personnelle et historique réinitialisés.');
+      }
+    });
+
+    loadTtsVoices(false);
+    refreshGraph();
+
+    // =========================================================================
+    // 7. NAVIGATION STUDIO DESKTOP (NOTEBOOKLM) & WEBAPP MOBILE/TABLETTE
+    // =========================================================================
+    const studioShellEl = document.getElementById('studioShell');
+    const studioSegBtns = Array.from(document.querySelectorAll('[data-studio-tab]'));
+    const studioPanels = {
+      courses: document.getElementById('tab-courses'),
+      memory: document.getElementById('tab-memory'),
+      settings: document.getElementById('tab-settings')
+    };
+    const mobileTabBtns = Array.from(document.querySelectorAll('[data-mobile-tab]'));
+    const openSettingsShortcut = document.getElementById('openSettingsShortcut');
+
+    function activateStudioTab(tabName) {
+      const target = studioPanels[tabName] ? tabName : 'courses';
+      for (const btn of studioSegBtns) {
+        const isActive = btn.dataset.studioTab === target;
+        btn.classList.toggle('active', isActive);
+        btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+      }
+      for (const [key, panel] of Object.entries(studioPanels)) {
+        if (panel) panel.classList.toggle('active', key === target);
+      }
+    }
+
+    function activateMobileView(viewName) {
+      const valid = new Set(['companion', 'courses', 'memory', 'settings']);
+      const target = valid.has(viewName) ? viewName : 'companion';
+      if (studioShellEl) studioShellEl.dataset.mobileView = target;
+      for (const btn of mobileTabBtns) {
+        btn.classList.toggle('active', btn.dataset.mobileTab === target);
+      }
+      if (target !== 'companion') {
+        activateStudioTab(target);
+      }
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    }
+
+    for (const btn of studioSegBtns) {
+      btn.addEventListener('click', () => activateStudioTab(btn.dataset.studioTab));
+    }
+    for (const btn of mobileTabBtns) {
+      btn.addEventListener('click', () => activateMobileView(btn.dataset.mobileTab));
+    }
+    if (openSettingsShortcut) {
+      openSettingsShortcut.addEventListener('click', () => {
+        activateStudioTab('settings');
+        if (window.innerWidth < 1180) {
+          activateMobileView('settings');
+        }
+      });
+    }
+
+    // =========================================================================
+    // 8. THÈME CLAIR / SOMBRE SYNCHRONISÉ (SIMULATEUR + ESPACE PARENTS)
+    // =========================================================================
+    const themeToggleBtn = document.getElementById('themeToggleBtn');
+    const themeToggleIcon = document.getElementById('themeToggleIcon');
+    const metaThemeColor = document.querySelector('meta[name="theme-color"]');
+
+    function applyTheme(theme) {
+      const next = theme === 'dark' ? 'dark' : 'light';
+      document.documentElement.dataset.theme = next;
+      try { localStorage.setItem('peluche_theme', next); } catch { /* ignore */ }
+      if (themeToggleIcon) themeToggleIcon.textContent = next === 'dark' ? '☀️' : '🌙';
+      if (metaThemeColor) metaThemeColor.setAttribute('content', next === 'dark' ? '#000000' : '#f5f5f7');
+    }
+
+    const savedTheme = (() => {
+      try {
+        return localStorage.getItem('peluche_theme') ||
+          (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      } catch {
+        return 'light';
+      }
+    })();
+    applyTheme(savedTheme);
+
+    themeToggleBtn?.addEventListener('click', () => {
+      const current = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+      applyTheme(current === 'dark' ? 'light' : 'dark');
+    });
+
+    window.addEventListener('storage', (e) => {
+      if (e.key === 'peluche_theme' && e.newValue) {
+        applyTheme(e.newValue);
+      }
+    });
+  </script>
+</body>
+</html>
