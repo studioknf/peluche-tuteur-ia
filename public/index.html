@@ -2063,7 +2063,18 @@
       menu: {
         open: false,
         alpha: 0,
-        lastActivityMs: 0
+        lastActivityMs: 0,
+        view: 'home', // 'home' | 'xp' | 'courses'
+        homePage: 0, // 0 ou 1
+        homeSlide: 0,
+        courseStep: 'subjects', // 'subjects' | 'cards' | 'launch'
+        subjectIndex: 0,
+        subjectSlide: 0,
+        selectedSubject: null,
+        masteryFilter: 'all', // 'all' | 0 | 1 | 2 | 3
+        cardIndex: 0,
+        cardSlide: 0,
+        selectedNodeId: null
       },
       activeProfileId: 'default',
       profiles: [],
@@ -3119,14 +3130,126 @@
     }
 
     // =========================================================================
-    // MENU PRINCIPAL TACTILE 360x360 (4 TUILES NÉON + BARRE D'ÉTAT + FLÈCHE <)
+    // MENU TACTILE AUTONOME 360x360 (ZÉRO SMARTPHONE) :
+    // - Page 1 : LIBRE, COURS, HISTOIRE, NIVEAU XP
+    // - Page 2 : FOCUS, PAUSE, DÉFI 5 PTS, BOSS FINAL
+    // - Vue NIVEAU XP : effet WAHOO + 6 animations uniques par niveau + accessoires
+    // - Vue COURS : swipe Matières -> swipe Fiches + filtre Maîtrise -> Lancer Quiz/Feynman/Socratique/Boss
     // =========================================================================
-    const MENU_TILES = [
-      { id: 'libre', label: 'LIBRE', x: 56, y: 82, w: 116, h: 98, color: '#38bdf8', bg: 'rgba(14, 58, 86, 0.48)' },
-      { id: 'travail', label: 'TRAVAIL', x: 188, y: 82, w: 116, h: 98, color: '#a855f7', bg: 'rgba(59, 24, 96, 0.48)' },
-      { id: 'focus', label: 'FOCUS', x: 56, y: 190, w: 116, h: 98, color: '#ff4554', bg: 'rgba(92, 18, 28, 0.48)' },
-      { id: 'pause', label: 'PAUSE', x: 188, y: 190, w: 116, h: 98, color: '#34d399', bg: 'rgba(14, 72, 48, 0.48)' }
+    const MENU_HOME_PAGES = [
+      [
+        { id: 'libre', label: 'LIBRE', x: 56, y: 80, w: 116, h: 96, color: '#38bdf8', bg: 'rgba(14, 58, 86, 0.52)' },
+        { id: 'cours', label: 'COURS', x: 188, y: 80, w: 116, h: 96, color: '#a855f7', bg: 'rgba(59, 24, 96, 0.52)' },
+        { id: 'histoire', label: 'HISTOIRE', x: 56, y: 186, w: 116, h: 96, color: '#818cf8', bg: 'rgba(34, 32, 92, 0.56)' },
+        { id: 'xp', label: 'NIVEAU XP', x: 188, y: 186, w: 116, h: 96, color: '#fbbf24', bg: 'rgba(84, 56, 12, 0.52)' }
+      ],
+      [
+        { id: 'focus', label: 'FOCUS', x: 56, y: 80, w: 116, h: 96, color: '#ff4554', bg: 'rgba(92, 18, 28, 0.52)' },
+        { id: 'pause', label: 'PAUSE', x: 188, y: 80, w: 116, h: 96, color: '#34d399', bg: 'rgba(14, 72, 48, 0.52)' },
+        { id: 'defi', label: 'DÉFI 5 PTS', x: 56, y: 186, w: 116, h: 96, color: '#fb923c', bg: 'rgba(90, 40, 12, 0.52)' },
+        { id: 'boss', label: 'BOSS FINAL', x: 188, y: 186, w: 116, h: 96, color: '#ff2a36', bg: 'rgba(96, 12, 22, 0.56)' }
+      ]
     ];
+
+    const COURSE_FILTER_PILLS = [
+      { key: 'all', label: 'Tout', x: 56, y: 66, w: 56, h: 26, color: '#38bdf8' },
+      { key: 0, label: '0', x: 118, y: 66, w: 42, h: 26, color: '#94a3b8' },
+      { key: 1, label: '1', x: 166, y: 66, w: 42, h: 26, color: '#f43f5e' },
+      { key: 2, label: '2', x: 214, y: 66, w: 42, h: 26, color: '#f59e0b' },
+      { key: 3, label: '3', x: 262, y: 66, w: 42, h: 26, color: '#22c55e' }
+    ];
+
+    const COURSE_LAUNCH_TILES = [
+      { id: 'quiz', label: 'QUIZ', icon: '🎯', x: 56, y: 112, w: 116, h: 82, color: '#38bdf8', bg: 'rgba(14, 58, 86, 0.56)' },
+      { id: 'feynman', label: 'FEYNMAN', icon: '🧸', x: 188, y: 112, w: 116, h: 82, color: '#a855f7', bg: 'rgba(59, 24, 96, 0.56)' },
+      { id: 'socratique', label: 'SOCRATE', icon: '💡', x: 56, y: 204, w: 116, h: 82, color: '#34d399', bg: 'rgba(14, 72, 48, 0.56)' },
+      { id: 'challenge', label: 'BOSS / DÉFI', icon: '⚔️', x: 188, y: 204, w: 116, h: 82, color: '#ff2a36', bg: 'rgba(96, 14, 24, 0.58)' }
+    ];
+
+    const LEVEL_THEMES = [
+      { minLvl: 1, title: 'Apprenti Curieux', color: '#38bdf8', glow: '#0ea5e9', style: 'sparks' },
+      { minLvl: 2, title: 'Explorateur', color: '#34d399', glow: '#10b981', style: 'aurora' },
+      { minLvl: 3, title: 'Détective Malin', color: '#c084fc', glow: '#9333ea', style: 'constellation' },
+      { minLvl: 4, title: 'Champion', color: '#fbbf24', glow: '#f59e0b', style: 'sunburst' },
+      { minLvl: 5, title: 'Maître Galactique', color: '#f472b6', glow: '#ec4899', style: 'galaxy' },
+      { minLvl: 6, title: 'Légende Cosmique', color: '#fde047', glow: '#38bdf8', style: 'supernova' }
+    ];
+
+    function getLevelTheme(level = 1) {
+      const idx = Math.max(0, Math.min(LEVEL_THEMES.length - 1, (Number(level) || 1) - 1));
+      return LEVEL_THEMES[idx];
+    }
+
+    function wrapCanvasLines(text, maxWidth, maxLines = 2) {
+      const words = String(text || '').trim().split(/\s+/).filter(Boolean);
+      if (!words.length) return ['—'];
+      const lines = [];
+      let current = words[0];
+      for (let i = 1; i < words.length; i++) {
+        const test = `${current} ${words[i]}`;
+        if (ctx.measureText(test).width <= maxWidth) {
+          current = test;
+        } else {
+          lines.push(current);
+          current = words[i];
+          if (lines.length >= maxLines) break;
+        }
+      }
+      if (lines.length < maxLines && current) lines.push(current);
+      if (lines.length === maxLines) {
+        let last = lines[maxLines - 1];
+        const joined = lines.join(' ');
+        if (joined.length < words.join(' ').length) {
+          while (last.length > 4 && ctx.measureText(`${last}…`).width > maxWidth) {
+            last = last.slice(0, -1);
+          }
+          lines[maxLines - 1] = `${last.trim()}…`;
+        }
+      }
+      return lines;
+    }
+
+    function getScreenCourseSubjects() {
+      const activeNodes = appState.nodes.filter((n) => (n.profile_id || 'default') === appState.activeProfileId);
+      if (!activeNodes.length) return [];
+      const nodesById = new Map(activeNodes.map((n) => [n.id, n]));
+      const adjacency = new Map();
+      for (const e of appState.edges) {
+        if (!adjacency.has(e.source_id)) adjacency.set(e.source_id, []);
+        if (!adjacency.has(e.target_id)) adjacency.set(e.target_id, []);
+        adjacency.get(e.source_id).push(e.target_id);
+        adjacency.get(e.target_id).push(e.source_id);
+      }
+      const map = new Map();
+      for (const node of activeNodes) {
+        const subject = resolveNodeCourseGroupTitle(node, nodesById, adjacency);
+        const key = subject.toLowerCase();
+        if (!map.has(key)) map.set(key, { title: subject, nodes: [] });
+        map.get(key).nodes.push(node);
+      }
+      return Array.from(map.values()).map((g) => ({
+        title: g.title,
+        nodes: g.nodes,
+        total: g.nodes.length,
+        mastered: g.nodes.filter((n) => Number(n.score_maitrise) >= 3).length,
+        weak: g.nodes.filter((n) => Number(n.score_maitrise) <= 1).length
+      }));
+    }
+
+    function getFilteredSubjectCards() {
+      const subjects = getScreenCourseSubjects();
+      const current =
+        subjects.find((s) => s.title === appState.menu.selectedSubject) ||
+        subjects[appState.menu.subjectIndex] ||
+        subjects[0];
+      if (!current) return { subject: null, cards: [] };
+      const filt = appState.menu.masteryFilter;
+      const cards =
+        filt === 'all'
+          ? current.nodes
+          : current.nodes.filter((n) => Number(n.score_maitrise) === Number(filt));
+      return { subject: current, cards };
+    }
 
     function drawMenuTileIcon(id, cx, cy, color) {
       ctx.save();
@@ -3139,12 +3262,11 @@
       ctx.shadowBlur = 10;
 
       if (id === 'libre') {
-        // Bulle de discussion propre avec pointe en bas à gauche (sans croisement)
         const by = cy - 2;
         const rx = 21;
         const ry = 17;
-        const startA = 2.38; // ~136° (bas-gauche)
-        const endA = 1.88 + Math.PI * 2; // ~108° après tour complet horaire
+        const startA = 2.38;
+        const endA = 1.88 + Math.PI * 2;
         const startX = cx + rx * Math.cos(startA);
         const startY = by + ry * Math.sin(startA);
         ctx.beginPath();
@@ -3153,8 +3275,7 @@
         ctx.quadraticCurveTo(cx - 14.5, cy + 14, startX, startY);
         ctx.closePath();
         ctx.stroke();
-      } else if (id === 'travail') {
-        // Livre ouvert
+      } else if (id === 'cours' || id === 'travail') {
         ctx.beginPath();
         ctx.moveTo(cx, cy - 12);
         ctx.quadraticCurveTo(cx - 12, cy - 18, cx - 22, cy - 13);
@@ -3166,8 +3287,23 @@
         ctx.moveTo(cx, cy - 12);
         ctx.lineTo(cx, cy + 16);
         ctx.stroke();
+      } else if (id === 'histoire') {
+        // Croissant de lune lumineux + 2 petites étoiles
+        ctx.beginPath();
+        ctx.arc(cx - 2, cy + 1, 16, 0.45 * Math.PI, 1.78 * Math.PI, false);
+        ctx.arc(cx + 7, cy - 4, 13, 1.55 * Math.PI, 0.58 * Math.PI, true);
+        ctx.closePath();
+        ctx.stroke();
+        drawFourPointStar(cx + 14, cy - 10, 5, 5, 0.28);
+        drawFourPointStar(cx + 18, cy + 4, 3.5, 3.5, 0.28);
+      } else if (id === 'xp') {
+        // Grande étoile brillante XP
+        drawFourPointStar(cx, cy, 18, 18, 0.34);
+        ctx.beginPath();
+        ctx.arc(cx, cy, 21, 0, Math.PI * 2);
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
       } else if (id === 'focus') {
-        // Chronomètre / timer
         ctx.beginPath();
         ctx.arc(cx, cy + 3, 17, 0, Math.PI * 2);
         ctx.stroke();
@@ -3182,7 +3318,6 @@
         ctx.lineTo(cx, cy - 6);
         ctx.stroke();
       } else if (id === 'pause') {
-        // Icône poumons (respiration)
         ctx.beginPath();
         ctx.moveTo(cx, cy - 18);
         ctx.lineTo(cx, cy + 1);
@@ -3191,24 +3326,521 @@
         ctx.moveTo(cx, cy - 4);
         ctx.lineTo(cx + 8, cy + 2);
         ctx.stroke();
-
-        // Poumon gauche
         ctx.beginPath();
         ctx.moveTo(cx - 4, cy - 10);
         ctx.bezierCurveTo(cx - 20, cy - 12, cx - 24, cy + 8, cx - 18, cy + 17);
         ctx.quadraticCurveTo(cx - 10, cy + 20, cx - 4, cy + 12);
         ctx.closePath();
         ctx.stroke();
-
-        // Poumon droit
         ctx.beginPath();
         ctx.moveTo(cx + 4, cy - 10);
         ctx.bezierCurveTo(cx + 20, cy - 12, cx + 24, cy + 8, cx + 18, cy + 17);
         ctx.quadraticCurveTo(cx + 10, cy + 20, cx + 4, cy + 12);
         ctx.closePath();
         ctx.stroke();
+      } else if (id === 'defi') {
+        // Flamme / éclair défi
+        ctx.beginPath();
+        ctx.moveTo(cx + 2, cy - 18);
+        ctx.lineTo(cx - 12, cy + 2);
+        ctx.lineTo(cx - 1, cy + 2);
+        ctx.lineTo(cx - 5, cy + 18);
+        ctx.lineTo(cx + 12, cy - 3);
+        ctx.lineTo(cx + 1, cy - 3);
+        ctx.closePath();
+        ctx.stroke();
+      } else if (id === 'boss') {
+        // Couronne de Boss Final
+        ctx.beginPath();
+        ctx.moveTo(cx - 18, cy + 11);
+        ctx.lineTo(cx - 15, cy - 9);
+        ctx.lineTo(cx - 6, cy + 1);
+        ctx.lineTo(cx, cy - 14);
+        ctx.lineTo(cx + 6, cy + 1);
+        ctx.lineTo(cx + 15, cy - 9);
+        ctx.lineTo(cx + 18, cy + 11);
+        ctx.closePath();
+        ctx.stroke();
       }
       ctx.restore();
+    }
+
+    function drawSideChevrons(hasPrev, hasNext, y = 184) {
+      ctx.save();
+      ctx.lineWidth = 3;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      if (hasPrev) {
+        ctx.strokeStyle = 'rgba(226, 232, 240, 0.72)';
+        ctx.beginPath();
+        ctx.moveTo(28, y - 10);
+        ctx.lineTo(18, y);
+        ctx.lineTo(28, y + 10);
+        ctx.stroke();
+      }
+      if (hasNext) {
+        ctx.strokeStyle = 'rgba(226, 232, 240, 0.72)';
+        ctx.beginPath();
+        ctx.moveTo(332, y - 10);
+        ctx.lineTo(342, y);
+        ctx.lineTo(332, y + 10);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    function drawBackChevron() {
+      ctx.save();
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 3.2;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(185, 319);
+      ctx.lineTo(173, 330);
+      ctx.lineTo(185, 341);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawXpLevelBackground(now, level, theme) {
+      ctx.save();
+      const t = now / 1000;
+      if (theme.style === 'sparks') {
+        // Niveau 1 : étincelles cyan montantes
+        for (let i = 0; i < 16; i++) {
+          const seed = i * 47.3;
+          const x = 60 + ((seed * 19) % 240);
+          const progress = (t * 0.28 + i * 0.13) % 1;
+          const y = 310 - progress * 250;
+          const alpha = Math.sin(progress * Math.PI) * 0.65;
+          ctx.fillStyle = `rgba(56, 189, 248, ${alpha.toFixed(2)})`;
+          ctx.beginPath();
+          ctx.arc(x + Math.sin(t * 2 + i) * 8, y, 2.2 + (i % 3), 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (theme.style === 'aurora') {
+        // Niveau 2 : anneaux ondulants émeraude
+        for (let i = 0; i < 4; i++) {
+          const p = (t * 0.45 + i * 0.25) % 1;
+          const r = 34 + p * 124;
+          ctx.strokeStyle = `rgba(52, 211, 153, ${((1 - p) * 0.48).toFixed(2)})`;
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          ctx.arc(180, 174, r, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      } else if (theme.style === 'constellation') {
+        // Niveau 3 : constellation géométrique violette en rotation
+        const pts = [];
+        for (let i = 0; i < 7; i++) {
+          const a = t * 0.35 + (i * Math.PI * 2) / 7;
+          const r = i % 2 === 0 ? 116 : 86;
+          pts.push({ x: 180 + Math.cos(a) * r, y: 174 + Math.sin(a) * r });
+        }
+        ctx.strokeStyle = 'rgba(192, 132, 252, 0.28)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        pts.forEach((p, idx) => {
+          const next = pts[(idx + 1) % pts.length];
+          ctx.moveTo(p.x, p.y);
+          ctx.lineTo(next.x, next.y);
+        });
+        ctx.stroke();
+        ctx.fillStyle = '#d8b4fe';
+        for (const p of pts) drawFourPointStar(p.x, p.y, 6, 6, 0.3);
+      } else if (theme.style === 'sunburst') {
+        // Niveau 4 : rayons de gloire dorés rotatifs + étincelles d'or
+        ctx.translate(180, 174);
+        ctx.rotate(t * 0.28);
+        for (let i = 0; i < 12; i++) {
+          ctx.rotate((Math.PI * 2) / 12);
+          const g = ctx.createLinearGradient(0, 35, 0, 150);
+          g.addColorStop(0, 'rgba(251, 191, 36, 0.26)');
+          g.addColorStop(1, 'rgba(251, 191, 36, 0)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.moveTo(-6, 36);
+          ctx.lineTo(6, 36);
+          ctx.lineTo(18, 150);
+          ctx.lineTo(-18, 150);
+          ctx.closePath();
+          ctx.fill();
+        }
+      } else if (theme.style === 'galaxy') {
+        // Niveau 5 : galaxie spirale rose/cyan
+        for (let arm = 0; arm < 2; arm++) {
+          for (let i = 0; i < 16; i++) {
+            const frac = i / 16;
+            const angle = t * 0.65 + arm * Math.PI + frac * 3.8;
+            const r = 34 + frac * 116;
+            const sx = 180 + Math.cos(angle) * r;
+            const sy = 174 + Math.sin(angle) * r;
+            ctx.fillStyle = arm === 0 ? `rgba(244, 114, 182, ${(0.85 - frac * 0.5).toFixed(2)})` : `rgba(56, 189, 248, ${(0.85 - frac * 0.5).toFixed(2)})`;
+            ctx.beginPath();
+            ctx.arc(sx, sy, 2 + (1 - frac) * 3, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      } else {
+        // Niveau 6+ : supernova arc-en-ciel + double anneau orbital
+        for (let i = 0; i < 18; i++) {
+          const angle = t * 0.8 + (i * Math.PI * 2) / 18;
+          const r = 84 + Math.sin(t * 3 + i) * 36;
+          const hue = (now / 18 + i * 20) % 360;
+          ctx.fillStyle = `hsla(${hue}, 95%, 68%, 0.78)`;
+          drawFourPointStar(180 + Math.cos(angle) * r, 174 + Math.sin(angle) * r, 6.5, 6.5, 0.28);
+        }
+      }
+      ctx.restore();
+    }
+
+    function drawXpMenuView(now) {
+      const g = appState.gamification || { xp: 0, level: 1, levelProgressXp: 0, nextLevelXp: 50, streakDays: 0, equippedAccessory: 'none', accessories: [] };
+      const level = Number(g.level || 1);
+      const xp = Number(g.xp || 0);
+      const progXp = Number(g.levelProgressXp ?? (xp % 50));
+      const maxXp = Number(g.nextLevelXp || 50);
+      const ratio = Math.max(0.03, Math.min(1, progXp / Math.max(1, maxXp)));
+      const theme = getLevelTheme(level);
+      const pulse = 1 + Math.sin(now / 360) * 0.035;
+
+      // 1. Animation de fond unique selon le niveau
+      drawXpLevelBackground(now, level, theme);
+
+      // 2. Anneau de progression XP circulaire lumineux
+      ctx.save();
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
+      ctx.lineWidth = 9;
+      ctx.beginPath();
+      ctx.arc(180, 180, 168, 0, Math.PI * 2);
+      ctx.stroke();
+
+      const startA = -Math.PI / 2;
+      const endA = startA + Math.PI * 2 * ratio;
+      ctx.strokeStyle = theme.color;
+      ctx.lineWidth = 9;
+      ctx.lineCap = 'round';
+      ctx.shadowColor = theme.glow;
+      ctx.shadowBlur = 16;
+      ctx.beginPath();
+      ctx.arc(180, 180, 168, startA, endA);
+      ctx.stroke();
+
+      // Orbe brillante à la pointe de progression
+      const tipX = 180 + Math.cos(endA) * 168;
+      const tipY = 180 + Math.sin(endA) * 168;
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(tipX, tipY, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // 3. Badge Niveau central effet WAHOO
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      ctx.fillStyle = theme.color;
+      ctx.font = '700 11px Inter, system-ui, sans-serif';
+      ctx.fillText(`⭐ ${theme.title.toUpperCase()}`, 180, 62);
+
+      ctx.save();
+      ctx.translate(180, 114);
+      ctx.scale(pulse, pulse);
+      ctx.fillStyle = '#ffffff';
+      ctx.shadowColor = theme.glow;
+      ctx.shadowBlur = 22;
+      ctx.font = '800 44px Inter, system-ui, sans-serif';
+      ctx.fillText(`NIV. ${level}`, 0, 0);
+      ctx.restore();
+
+      // Pilule XP + Série
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.8)';
+      ctx.strokeStyle = theme.color;
+      ctx.lineWidth = 1.6;
+      drawRoundedRect(88, 148, 184, 34, 17);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = '700 14.5px Inter, system-ui, sans-serif';
+      ctx.fillText(`${xp} XP  •  🔥 ${g.streakDays || 0}j`, 180, 165);
+
+      // Prochain jalon (niveau suivant + prochain accessoire)
+      const remainNextLvl = Math.max(0, maxXp - progXp);
+      ctx.fillStyle = '#cbd5e1';
+      ctx.font = '600 12px Inter, system-ui, sans-serif';
+      ctx.fillText(`Encore ${remainNextLvl} XP → Niveau ${level + 1}`, 180, 202);
+
+      const nextGift = g.nextUnlock;
+      ctx.fillStyle = theme.color;
+      ctx.font = '700 12px Inter, system-ui, sans-serif';
+      ctx.fillText(
+        nextGift
+          ? `Jalon : ${nextGift.icon} ${nextGift.name} (${nextGift.requiredXp} XP)`
+          : '🏆 Tous les accessoires débloqués !',
+        180,
+        222
+      );
+
+      // 4. Sélecteur rapide d'accessoires au doigt (5 pastilles cliquables)
+      const accs = Array.isArray(g.accessories) ? g.accessories : [];
+      if (accs.length > 0) {
+        const startX = 180 - ((accs.length - 1) * 48) / 2;
+        accs.forEach((acc, i) => {
+          const cx = startX + i * 48;
+          const cy = 266;
+          const isEq = acc.id === g.equippedAccessory;
+          ctx.save();
+          ctx.fillStyle = isEq ? 'rgba(251, 191, 36, 0.25)' : 'rgba(30, 41, 59, 0.72)';
+          ctx.strokeStyle = isEq ? '#fbbf24' : acc.unlocked ? 'rgba(148, 163, 184, 0.45)' : 'rgba(71, 85, 105, 0.35)';
+          ctx.lineWidth = isEq ? 2.5 : 1.4;
+          ctx.beginPath();
+          ctx.arc(cx, cy, 19, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.globalAlpha = acc.unlocked ? 1 : 0.38;
+          ctx.font = '18px Inter, system-ui, sans-serif';
+          ctx.fillText(acc.icon, cx, cy + 1);
+          if (!acc.unlocked) {
+            ctx.globalAlpha = 0.9;
+            ctx.fillStyle = '#94a3b8';
+            ctx.font = '700 9px Inter, system-ui, sans-serif';
+            ctx.fillText(`${acc.requiredXp}`, cx, cy + 27);
+          }
+          ctx.restore();
+        });
+      }
+
+      ctx.restore();
+      drawBackChevron();
+    }
+
+    function drawCoursesMenuView(now) {
+      const subjects = getScreenCourseSubjects();
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      if (subjects.length === 0) {
+        ctx.fillStyle = '#a855f7';
+        ctx.font = '700 14px Inter, system-ui, sans-serif';
+        ctx.fillText('📚 MES COURS', 180, 86);
+        ctx.fillStyle = '#e2e8f0';
+        ctx.font = '600 14px Inter, system-ui, sans-serif';
+        ctx.fillText('Aucun cours sur ce profil', 180, 174);
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '500 12px Inter, system-ui, sans-serif';
+        ctx.fillText('Importez un cours une fois', 180, 200);
+        ctx.fillText('puis révisez 100 % sur la peluche !', 180, 218);
+        ctx.restore();
+        drawBackChevron();
+        return;
+      }
+
+      // ÉTAPE 1 : CARROUSEL DES MATIÈRES (SWIPE ← →)
+      if (appState.menu.courseStep === 'subjects') {
+        appState.menu.subjectIndex = Math.max(0, Math.min(subjects.length - 1, appState.menu.subjectIndex));
+        appState.menu.subjectSlide += (appState.menu.subjectIndex - appState.menu.subjectSlide) * 0.22;
+        const sub = subjects[appState.menu.subjectIndex];
+        const offsetPx = (appState.menu.subjectIndex - appState.menu.subjectSlide) * 90;
+
+        ctx.fillStyle = '#c084fc';
+        ctx.font = '700 13px Inter, system-ui, sans-serif';
+        ctx.fillText(`📚 MATIÈRES  (${appState.menu.subjectIndex + 1}/${subjects.length})`, 180, 56);
+
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '500 11px Inter, system-ui, sans-serif';
+        ctx.fillText('Glisse ← → ou touche pour ouvrir', 180, 76);
+
+        // Grande carte matière au centre
+        ctx.save();
+        ctx.translate(offsetPx, 0);
+        ctx.fillStyle = 'rgba(59, 24, 96, 0.56)';
+        ctx.strokeStyle = '#a855f7';
+        ctx.lineWidth = 2.6;
+        ctx.shadowColor = '#a855f7';
+        ctx.shadowBlur = 16;
+        drawRoundedRect(50, 96, 260, 168, 24);
+        ctx.fill();
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '700 18px Inter, system-ui, sans-serif';
+        const titleLines = wrapCanvasLines(sub.title, 224, 2);
+        titleLines.forEach((line, idx) => {
+          ctx.fillText(line, 180, 134 + idx * 24);
+        });
+
+        ctx.fillStyle = '#cbd5e1';
+        ctx.font = '600 13px Inter, system-ui, sans-serif';
+        ctx.fillText(`${sub.total} fiche${sub.total > 1 ? 's' : ''}  •  ${sub.mastered}/${sub.total} maîtrisées`, 180, 190);
+
+        // Barre de maîtrise globale de la matière
+        const ratio = sub.total > 0 ? sub.mastered / sub.total : 0;
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.2)';
+        drawRoundedRect(86, 210, 188, 8, 4);
+        ctx.fill();
+        ctx.fillStyle = '#34d399';
+        drawRoundedRect(86, 210, Math.max(8, 188 * ratio), 8, 4);
+        ctx.fill();
+
+        ctx.fillStyle = '#d8b4fe';
+        ctx.font = '700 12.5px Inter, system-ui, sans-serif';
+        ctx.fillText('OUVRIR LES FICHES  ›', 180, 242);
+        ctx.restore();
+
+        drawSideChevrons(appState.menu.subjectIndex > 0, appState.menu.subjectIndex < subjects.length - 1, 180);
+
+        // Points de pagination matières
+        const dotCount = Math.min(subjects.length, 7);
+        const dotStart = 180 - ((dotCount - 1) * 14) / 2;
+        for (let i = 0; i < dotCount; i++) {
+          ctx.fillStyle = i === appState.menu.subjectIndex ? '#c084fc' : 'rgba(148, 163, 184, 0.35)';
+          ctx.beginPath();
+          ctx.arc(dotStart + i * 14, 286, i === appState.menu.subjectIndex ? 4 : 2.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.restore();
+        drawBackChevron();
+        return;
+      }
+
+      // ÉTAPE 2 : CARROUSEL DES FICHES + FILTRE MAÎTRISE (Tout / 0 / 1 / 2 / 3)
+      if (appState.menu.courseStep === 'cards') {
+        const { subject, cards } = getFilteredSubjectCards();
+        const subTitle = subject?.title || 'Cours';
+
+        ctx.fillStyle = '#c084fc';
+        ctx.font = '700 12px Inter, system-ui, sans-serif';
+        ctx.fillText(wrapCanvasLines(subTitle, 210, 1)[0], 180, 44);
+
+        // 5 Pilules de filtre Maîtrise cliquables au doigt
+        for (const p of COURSE_FILTER_PILLS) {
+          const active = String(appState.menu.masteryFilter) === String(p.key);
+          ctx.save();
+          ctx.fillStyle = active ? p.color : 'rgba(30, 41, 59, 0.8)';
+          ctx.strokeStyle = active ? '#ffffff' : p.color;
+          ctx.lineWidth = active ? 2 : 1.3;
+          drawRoundedRect(p.x, p.y, p.w, p.h, 13);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = active ? '#04060b' : '#f8fafc';
+          ctx.font = '700 11.5px Inter, system-ui, sans-serif';
+          ctx.fillText(p.label, p.x + p.w / 2, p.y + p.h / 2 + 0.5);
+          ctx.restore();
+        }
+
+        if (cards.length === 0) {
+          ctx.fillStyle = '#e2e8f0';
+          ctx.font = '600 14px Inter, system-ui, sans-serif';
+          ctx.fillText(`Aucune fiche au niveau ${appState.menu.masteryFilter}/3`, 180, 178);
+          ctx.fillStyle = '#94a3b8';
+          ctx.font = '500 12px Inter, system-ui, sans-serif';
+          ctx.fillText('Touche "Tout" ou un autre niveau', 180, 204);
+          ctx.restore();
+          drawBackChevron();
+          return;
+        }
+
+        appState.menu.cardIndex = Math.max(0, Math.min(cards.length - 1, appState.menu.cardIndex));
+        appState.menu.cardSlide += (appState.menu.cardIndex - appState.menu.cardSlide) * 0.24;
+        const card = cards[appState.menu.cardIndex];
+        const score = Number(card.score_maitrise || 0);
+        const scoreColor = score === 3 ? '#22c55e' : score === 2 ? '#f59e0b' : score === 1 ? '#f43f5e' : '#64748b';
+        const offsetPx = (appState.menu.cardIndex - appState.menu.cardSlide) * 90;
+
+        ctx.save();
+        ctx.translate(offsetPx, 0);
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+        ctx.strokeStyle = scoreColor;
+        ctx.lineWidth = 2.6;
+        ctx.shadowColor = scoreColor;
+        ctx.shadowBlur = 14;
+        drawRoundedRect(46, 102, 268, 172, 22);
+        ctx.fill();
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+
+        // Type + index
+        ctx.fillStyle = scoreColor;
+        ctx.font = '700 11px Inter, system-ui, sans-serif';
+        ctx.fillText(`${String(card.type || 'notion').toUpperCase()}  •  ${appState.menu.cardIndex + 1}/${cards.length}`, 180, 120);
+
+        // Titre lisible
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '700 16px Inter, system-ui, sans-serif';
+        const cTitleLines = wrapCanvasLines(card.titre, 238, 2);
+        cTitleLines.forEach((line, idx) => {
+          ctx.fillText(line, 180, 144 + idx * 20);
+        });
+
+        // Résumé court lisible
+        ctx.fillStyle = '#cbd5e1';
+        ctx.font = '500 12px Inter, system-ui, sans-serif';
+        const resLines = wrapCanvasLines(card.resume || 'Prêt à réviser cette fiche !', 238, 2);
+        const resBaseY = cTitleLines.length > 1 ? 190 : 176;
+        resLines.forEach((line, idx) => {
+          ctx.fillText(line, 180, resBaseY + idx * 16);
+        });
+
+        // 3 segments visuels de maîtrise
+        for (let s = 1; s <= 3; s++) {
+          ctx.fillStyle = score >= s ? scoreColor : 'rgba(148, 163, 184, 0.22)';
+          drawRoundedRect(92 + (s - 1) * 60, 230, 52, 7, 3.5);
+          ctx.fill();
+        }
+
+        ctx.fillStyle = '#38bdf8';
+        ctx.font = '700 12px Inter, system-ui, sans-serif';
+        ctx.fillText(`MAÎTRISE ${score}/3  •  ▶ RÉVISER`, 180, 256);
+        ctx.restore();
+
+        drawSideChevrons(appState.menu.cardIndex > 0, appState.menu.cardIndex < cards.length - 1, 188);
+
+        ctx.restore();
+        drawBackChevron();
+        return;
+      }
+
+      // ÉTAPE 3 : LANCER QUIZ / FEYNMAN / SOCRATIQUE / BOSS SUR LA FICHE CHOISIE
+      const chosenNode = appState.nodes.find((n) => n.id === appState.menu.selectedNodeId);
+      const chosenScore = Number(chosenNode?.score_maitrise || 0);
+      ctx.fillStyle = '#38bdf8';
+      ctx.font = '700 11.5px Inter, system-ui, sans-serif';
+      ctx.fillText(`CHOISIS TON MODE (${chosenScore}/3)`, 180, 52);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 15px Inter, system-ui, sans-serif';
+      const chosenLines = wrapCanvasLines(chosenNode?.titre || 'Fiche active', 228, 2);
+      chosenLines.forEach((line, idx) => ctx.fillText(line, 180, 74 + idx * 18));
+
+      for (const tile of COURSE_LAUNCH_TILES) {
+        const dynamicLabel = tile.id === 'challenge' ? (chosenScore === 2 ? 'BOSS FINAL' : 'DÉFI 5 PTS') : tile.label;
+        ctx.save();
+        ctx.fillStyle = tile.bg;
+        ctx.strokeStyle = tile.color;
+        ctx.lineWidth = 2.4;
+        ctx.shadowColor = tile.color;
+        ctx.shadowBlur = 12;
+        drawRoundedRect(tile.x, tile.y, tile.w, tile.h, 18);
+        ctx.fill();
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+        ctx.font = '24px Inter, system-ui, sans-serif';
+        ctx.fillText(tile.icon, tile.x + tile.w / 2, tile.y + 32);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '700 13px Inter, system-ui, sans-serif';
+        ctx.fillText(dynamicLabel, tile.x + tile.w / 2, tile.y + 62);
+        ctx.restore();
+      }
+
+      ctx.restore();
+      drawBackChevron();
     }
 
     function drawMainMenu(now) {
@@ -3219,8 +3851,8 @@
         return;
       }
 
-      // Fermeture automatique après 5 s d'inactivité
-      if (appState.menu.open && now - appState.menu.lastActivityMs >= 5000) {
+      // Fermeture auto après 15 s d'inactivité (laisse le temps de lire ses fiches / XP sans pression)
+      if (appState.menu.open && now - appState.menu.lastActivityMs >= 15000) {
         closeScreenMenu();
       }
 
@@ -3229,14 +3861,25 @@
       ctx.translate(0, (1 - appState.menu.alpha) * -18);
 
       // Fond OLED sombre recouvrant le visage
-      ctx.fillStyle = 'rgba(4, 6, 11, 0.96)';
+      ctx.fillStyle = 'rgba(4, 6, 11, 0.97)';
       ctx.fillRect(0, 0, 360, 360);
 
-      // Barre d'état en haut : Wi-Fi + Batterie %
-      drawWifiIcon(122, 31, appState.connected);
-      drawBatteryIndicator(192, 31, appState.battery, 15);
+      if (appState.menu.view === 'xp') {
+        drawXpMenuView(now);
+        ctx.restore();
+        return;
+      }
 
-      // Date et heure locales en temps réel sous la barre d'état
+      if (appState.menu.view === 'courses') {
+        drawCoursesMenuView(now);
+        ctx.restore();
+        return;
+      }
+
+      // VUE ACCUEIL : Barre d'état Wi-Fi + Batterie % + Date/Heure + 2 Pages de 4 Tuiles
+      drawWifiIcon(122, 29, appState.connected);
+      drawBatteryIndicator(192, 29, appState.battery, 14);
+
       const currentDate = new Date();
       const timeLabel = currentDate.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
       const rawDateLabel = currentDate.toLocaleDateString('fr-FR', {
@@ -3248,37 +3891,42 @@
 
       ctx.save();
       ctx.textBaseline = 'middle';
-      ctx.font = '700 17px Inter, system-ui, sans-serif';
+      ctx.font = '700 16px Inter, system-ui, sans-serif';
       const timeWidth = ctx.measureText(timeLabel).width;
-      ctx.font = '500 13px Inter, system-ui, sans-serif';
+      ctx.font = '500 12.5px Inter, system-ui, sans-serif';
       const sepLabel = '  •  ';
       const sepWidth = ctx.measureText(sepLabel).width;
       const dateWidth = ctx.measureText(dateLabel).width;
-      const totalWidth = timeWidth + sepWidth + dateWidth;
-      let cursorX = 180 - totalWidth / 2;
+      let cursorX = 180 - (timeWidth + sepWidth + dateWidth) / 2;
 
       ctx.textAlign = 'left';
-      ctx.font = '700 17px Inter, system-ui, sans-serif';
+      ctx.font = '700 16px Inter, system-ui, sans-serif';
       ctx.fillStyle = '#f8fafc';
-      ctx.fillText(timeLabel, cursorX, 58);
+      ctx.fillText(timeLabel, cursorX, 55);
       cursorX += timeWidth;
-
-      ctx.font = '500 13px Inter, system-ui, sans-serif';
+      ctx.font = '500 12.5px Inter, system-ui, sans-serif';
       ctx.fillStyle = '#64748b';
-      ctx.fillText(sepLabel, cursorX, 58);
+      ctx.fillText(sepLabel, cursorX, 55);
       cursorX += sepWidth;
-
       ctx.fillStyle = '#cbd5e1';
-      ctx.fillText(dateLabel, cursorX, 58);
+      ctx.fillText(dateLabel, cursorX, 55);
       ctx.restore();
 
-      // Tuile active cohérente avec la machine à états (1 seule tuile allumée à la fois)
-      for (const tile of MENU_TILES) {
+      // Glissement horizontal fluide entre Page 1 et Page 2
+      appState.menu.homeSlide += (appState.menu.homePage - appState.menu.homeSlide) * 0.24;
+      const activeTiles = MENU_HOME_PAGES[appState.menu.homePage] || MENU_HOME_PAGES[0];
+      const slideOffset = (appState.menu.homePage - appState.menu.homeSlide) * 110;
+
+      ctx.save();
+      ctx.translate(slideOffset, 0);
+      for (const tile of activeTiles) {
         const isTileActive =
           (tile.id === 'pause' && appState.breathing.active) ||
           (tile.id === 'focus' && !appState.breathing.active && appState.pomodoro.running) ||
           (tile.id === 'libre' && !appState.breathing.active && !appState.pomodoro.running && appState.mode === 'libre') ||
-          (tile.id === 'travail' && !appState.breathing.active && !appState.pomodoro.running && appState.mode !== 'libre');
+          (tile.id === 'histoire' && appState.mode === 'histoire') ||
+          (tile.id === 'defi' && appState.raid.active) ||
+          (tile.id === 'boss' && appState.boss.active);
 
         ctx.save();
         ctx.fillStyle = tile.bg;
@@ -3291,42 +3939,67 @@
         ctx.stroke();
         ctx.restore();
 
-        drawMenuTileIcon(tile.id, tile.x + tile.w / 2, tile.y + 37, tile.color);
+        drawMenuTileIcon(tile.id, tile.x + tile.w / 2, tile.y + 36, tile.color);
 
         ctx.save();
         ctx.fillStyle = '#f8fafc';
-        ctx.font = '700 15px Inter, system-ui, sans-serif';
+        ctx.font = '700 13.5px Inter, system-ui, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(tile.label, tile.x + tile.w / 2, tile.y + 79);
+        ctx.fillText(tile.label, tile.x + tile.w / 2, tile.y + 77);
         ctx.restore();
       }
-
-      // Flèche retour < en bas
-      ctx.save();
-      ctx.strokeStyle = '#cbd5e1';
-      ctx.lineWidth = 3.2;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.beginPath();
-      ctx.moveTo(185, 318);
-      ctx.lineTo(173, 329);
-      ctx.lineTo(185, 340);
-      ctx.stroke();
       ctx.restore();
 
+      drawSideChevrons(appState.menu.homePage > 0, appState.menu.homePage < MENU_HOME_PAGES.length - 1, 184);
+
+      // Points de pagination Page 1 / Page 2
+      for (let i = 0; i < MENU_HOME_PAGES.length; i++) {
+        ctx.fillStyle = i === appState.menu.homePage ? '#ffffff' : 'rgba(148, 163, 184, 0.35)';
+        ctx.beginPath();
+        ctx.arc(172 + i * 16, 297, i === appState.menu.homePage ? 4.2 : 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      drawBackChevron();
       ctx.restore();
     }
 
-    function openScreenMenu() {
+    function openScreenMenu(initialView = 'home') {
       appState.menu.open = true;
+      appState.menu.view = initialView;
+      appState.menu.courseStep = 'subjects';
       appState.menu.lastActivityMs = performance.now();
       els.toggleMenuBtn.textContent = '✕ Fermer Menu';
+      refreshEssentials();
     }
 
     function closeScreenMenu() {
       appState.menu.open = false;
+      appState.menu.view = 'home';
+      appState.menu.courseStep = 'subjects';
       els.toggleMenuBtn.textContent = '☰ Ouvrir Menu';
+    }
+
+    function goBackInMenu() {
+      appState.menu.lastActivityMs = performance.now();
+      if (appState.menu.view === 'courses') {
+        if (appState.menu.courseStep === 'launch') {
+          appState.menu.courseStep = 'cards';
+          return;
+        }
+        if (appState.menu.courseStep === 'cards') {
+          appState.menu.courseStep = 'subjects';
+          return;
+        }
+        appState.menu.view = 'home';
+        return;
+      }
+      if (appState.menu.view === 'xp') {
+        appState.menu.view = 'home';
+        return;
+      }
+      closeScreenMenu();
     }
 
     /**
@@ -3372,6 +4045,55 @@
     }
 
     function handleMenuTileAction(tileId) {
+      if (tileId === 'cours') {
+        appState.menu.view = 'courses';
+        appState.menu.courseStep = 'subjects';
+        appState.menu.subjectIndex = 0;
+        appState.menu.subjectSlide = 0;
+        appState.menu.lastActivityMs = performance.now();
+        refreshGraph();
+        return;
+      }
+      if (tileId === 'xp') {
+        appState.menu.view = 'xp';
+        appState.menu.lastActivityMs = performance.now();
+        refreshEssentials();
+        return;
+      }
+      if (tileId === 'histoire') {
+        stopBreathingLocal(true);
+        stopFocusLocal(true, true);
+        stopBossAndRaidLocal();
+        appState.mode = 'histoire';
+        els.modeSelect.value = 'histoire';
+        setLocalEmotion('happy');
+        sendWs({ type: 'set_state', mode: 'histoire', emotion: 'happy' });
+        closeScreenMenu();
+        sendUserMessage('Raconte-moi une belle histoire interactive du soir où je suis le héros !');
+        return;
+      }
+      if (tileId === 'defi') {
+        stopBreathingLocal(true);
+        stopFocusLocal(false, true);
+        closeScreenMenu();
+        if (appState.raid.active) {
+          sendWs({ type: 'raid', action: 'stop' });
+        } else {
+          sendWs({ type: 'raid', action: 'start' });
+        }
+        return;
+      }
+      if (tileId === 'boss') {
+        stopBreathingLocal(true);
+        stopFocusLocal(false, true);
+        closeScreenMenu();
+        if (appState.boss.active) {
+          sendWs({ type: 'boss_stop' });
+        } else {
+          sendWs({ type: 'boss_start', nodeId: els.activeNodeSelect.value || null });
+        }
+        return;
+      }
       if (tileId === 'libre') {
         // Si une session Focus est en cours, on avertit l'enfant et on demande confirmation + raison !
         if (appState.pomodoro.active && appState.connected) {
@@ -3388,15 +4110,6 @@
         setLocalEmotion('idle');
         sendWs({ type: 'set_state', mode: 'libre', emotion: 'idle' });
         appendChat('system', '💬 Mode actif : Discussion libre.');
-      } else if (tileId === 'travail') {
-        stopBreathingLocal(true);
-        // Garde Focus actif s'il est en cours (Focus encadre le mode Travail !)
-        const workMode = appState.lastWorkMode || 'quiz';
-        appState.mode = workMode;
-        els.modeSelect.value = workMode;
-        setLocalEmotion('idle');
-        sendWs({ type: 'set_state', mode: workMode, emotion: 'idle' });
-        appendChat('system', `📖 Mode actif : Travail (${workMode}).`);
       } else if (tileId === 'focus') {
         stopBreathingLocal(true);
         stopBossAndRaidLocal();
@@ -3719,6 +4432,65 @@
       }
     });
 
+    function launchSelectedCourseCard(actionId) {
+      const node = appState.nodes.find((n) => n.id === appState.menu.selectedNodeId);
+      if (!node) {
+        closeScreenMenu();
+        return;
+      }
+      stopBreathingLocal(true);
+      appState.activeNodeId = node.id;
+      els.activeNodeSelect.value = node.id;
+
+      if (actionId === 'challenge') {
+        closeScreenMenu();
+        if (Number(node.score_maitrise) === 2) {
+          sendWs({ type: 'boss_start', nodeId: node.id });
+        } else {
+          sendWs({ type: 'raid', action: 'start' });
+        }
+        return;
+      }
+
+      stopBossAndRaidLocal();
+      const targetMode = ['quiz', 'feynman', 'socratique'].includes(actionId) ? actionId : 'quiz';
+      appState.mode = targetMode;
+      appState.lastWorkMode = targetMode;
+      els.modeSelect.value = targetMode;
+      sendWs({ type: 'set_state', mode: targetMode, nodeId: node.id });
+      renderGraph();
+      closeScreenMenu();
+
+      const starters = {
+        quiz: `On révise « ${node.titre} » ! Pose-moi une première question courte.`,
+        feynman: `Je vais t'expliquer « ${node.titre} » simplement. Demande-moi par où commencer !`,
+        socratique: `Guide-moi sur « ${node.titre} » avec un premier indice sans me donner la réponse !`
+      };
+      sendUserMessage(starters[targetMode] || starters.quiz);
+    }
+
+    function handleMenuHorizontalSwipe(dir) {
+      // dir = +1 (swipe vers la gauche -> élément suivant) ou -1 (swipe vers la droite -> élément précédent)
+      appState.menu.lastActivityMs = performance.now();
+      if (appState.menu.view === 'home') {
+        appState.menu.homePage = Math.max(0, Math.min(MENU_HOME_PAGES.length - 1, appState.menu.homePage + dir));
+        return;
+      }
+      if (appState.menu.view === 'courses') {
+        if (appState.menu.courseStep === 'subjects') {
+          const subjects = getScreenCourseSubjects();
+          if (subjects.length > 0) {
+            appState.menu.subjectIndex = Math.max(0, Math.min(subjects.length - 1, appState.menu.subjectIndex + dir));
+          }
+        } else if (appState.menu.courseStep === 'cards') {
+          const { cards } = getFilteredSubjectCards();
+          if (cards.length > 0) {
+            appState.menu.cardIndex = Math.max(0, Math.min(cards.length - 1, appState.menu.cardIndex + dir));
+          }
+        }
+      }
+    }
+
     canvas.addEventListener('pointerup', (e) => {
       if (!gesture.active) return;
       gesture.active = false;
@@ -3748,20 +4520,129 @@
         return;
       }
 
+      // Swipe horizontal (doigt vers la gauche / droite) dans le menu !
+      if (appState.menu.open && Math.abs(dx) > 34 && Math.abs(dx) > Math.abs(dy)) {
+        handleMenuHorizontalSwipe(dx < 0 ? 1 : -1);
+        return;
+      }
+
       // Tap simple
-      if (dist < 20) {
+      if (dist < 22) {
         if (appState.menu.open) {
           appState.menu.lastActivityMs = performance.now();
           // Flèche retour < en bas
-          if (y >= 302) {
-            closeScreenMenu();
+          if (y >= 306) {
+            goBackInMenu();
             return;
           }
-          // Hit-test des 4 tuiles
-          for (const tile of MENU_TILES) {
-            if (x >= tile.x && x <= tile.x + tile.w && y >= tile.y && y <= tile.y + tile.h) {
-              handleMenuTileAction(tile.id);
+
+          // VUE 1 : MENU ACCUEIL (2 pages)
+          if (appState.menu.view === 'home') {
+            if (x < 42) {
+              handleMenuHorizontalSwipe(-1);
               return;
+            }
+            if (x > 318) {
+              handleMenuHorizontalSwipe(1);
+              return;
+            }
+            // Tap sur les points de pagination
+            if (y >= 286 && y <= 306) {
+              appState.menu.homePage = appState.menu.homePage === 0 ? 1 : 0;
+              return;
+            }
+            const activeTiles = MENU_HOME_PAGES[appState.menu.homePage] || MENU_HOME_PAGES[0];
+            for (const tile of activeTiles) {
+              if (x >= tile.x && x <= tile.x + tile.w && y >= tile.y && y <= tile.y + tile.h) {
+                handleMenuTileAction(tile.id);
+                return;
+              }
+            }
+            return;
+          }
+
+          // VUE 2 : NIVEAU XP (équipement direct des accessoires débloqués)
+          if (appState.menu.view === 'xp') {
+            const accs = Array.isArray(appState.gamification?.accessories) ? appState.gamification.accessories : [];
+            if (accs.length > 0 && y >= 242 && y <= 292) {
+              const startX = 180 - ((accs.length - 1) * 48) / 2;
+              for (let i = 0; i < accs.length; i++) {
+                const cx = startX + i * 48;
+                if (Math.hypot(x - cx, y - 266) <= 22 && accs[i].unlocked) {
+                  fetch('/api/gamification/accessory', {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ profileId: appState.activeProfileId, accessoryId: accs[i].id })
+                  })
+                    .then((r) => (r.ok ? r.json() : null))
+                    .then((g) => {
+                      if (g) renderGamification(g);
+                    })
+                    .catch(() => {});
+                  return;
+                }
+              }
+            }
+            return;
+          }
+
+          // VUE 3 : COURS (Matières -> Fiches + Filtre -> Lancement Mode)
+          if (appState.menu.view === 'courses') {
+            if (appState.menu.courseStep === 'subjects') {
+              if (x < 46) {
+                handleMenuHorizontalSwipe(-1);
+                return;
+              }
+              if (x > 314) {
+                handleMenuHorizontalSwipe(1);
+                return;
+              }
+              const subjects = getScreenCourseSubjects();
+              const sub = subjects[appState.menu.subjectIndex];
+              if (sub && x >= 50 && x <= 310 && y >= 96 && y <= 264) {
+                appState.menu.selectedSubject = sub.title;
+                appState.menu.masteryFilter = 'all';
+                appState.menu.cardIndex = 0;
+                appState.menu.cardSlide = 0;
+                appState.menu.courseStep = 'cards';
+              }
+              return;
+            }
+
+            if (appState.menu.courseStep === 'cards') {
+              // Hit-test des 5 pilules de filtre Maîtrise
+              for (const p of COURSE_FILTER_PILLS) {
+                if (x >= p.x && x <= p.x + p.w && y >= p.y && y <= p.y + p.h) {
+                  appState.menu.masteryFilter = p.key;
+                  appState.menu.cardIndex = 0;
+                  appState.menu.cardSlide = 0;
+                  return;
+                }
+              }
+              if (x < 44) {
+                handleMenuHorizontalSwipe(-1);
+                return;
+              }
+              if (x > 316) {
+                handleMenuHorizontalSwipe(1);
+                return;
+              }
+              const { cards } = getFilteredSubjectCards();
+              const card = cards[appState.menu.cardIndex];
+              if (card && x >= 46 && x <= 314 && y >= 102 && y <= 274) {
+                appState.menu.selectedNodeId = card.id;
+                appState.menu.courseStep = 'launch';
+              }
+              return;
+            }
+
+            if (appState.menu.courseStep === 'launch') {
+              for (const tile of COURSE_LAUNCH_TILES) {
+                if (x >= tile.x && x <= tile.x + tile.w && y >= tile.y && y <= tile.y + tile.h) {
+                  launchSelectedCourseCard(tile.id);
+                  return;
+                }
+              }
             }
           }
         } else {
