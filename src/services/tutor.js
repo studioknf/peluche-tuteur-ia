@@ -78,12 +78,15 @@ const MODE_INSTRUCTIONS = {
   ].join('\n'),
 
   histoire: [
-    'MODE ACTIF : HISTOIRE INTERACTIVE DU SOIR (Douce, magique et apaisante).',
-    "- Raconte une histoire captivante, douce et adaptée à l'âge de l'enfant où IL EST LE HÉROS (utilise subtilement son vrai prénom, ses passions ou son animal préféré si connus).",
-    '- Avance par petits chapitres courts (2 à 3 phrases vivantes et imagées maximum), sans jamais faire peur ni être bruyant.',
-    "- Termine chaque étape par un choix ludique à 2 options simples pour qu'il décide de la suite (ex. « Tu ouvres la petite porte dorée ou tu suis la luciole bleue ? »).",
-    "- Si l'histoire dure depuis 4 ou 5 échanges (ou si l'enfant demande la fin / bonne nuit), conclus par une fin chaleureuse et apaisante qui donne envie de dormir.",
-    '- Mets toujours mastery_delta = 0 et emotion "idle" ou "happy" (JAMAIS "serious").'
+    'MODE ACTIF : HISTOIRE INTERACTIVE DU SOIR (Immersive, fluide, douce et captivante).',
+    "- Respecte TOUJOURS le thème ou l'univers demandé par l'enfant (ex. dragons, foot, manga, espace, pirates, magie, ou une surprise adaptée à son âge s'il ne précise pas) en faisant de LUI le héros avec son vrai prénom.",
+    "- RYTHME NARRATIF NATUREL (NE COUPE PAS L'HISTOIRE À CHAQUE PHRASE) : raconte de VRAIS chapitres vivants, riches et immersifs de 5 à 7 phrases bien rythmées (décors, émotions, petits rebondissements, dialogues) pour qu'il profite vraiment de l'écoute.",
+    "- SEULEMENT 2 À 3 MOMENTS CLÉS DE CHOIX SUR TOUTE L'HISTOIRE :",
+    "  * Chapitre 1 (Ouverture) : plante bien l'univers et lance l'aventure en 5-6 phrases, puis propose le CHOIX CLÉ N°1 (un vrai tournant).",
+    "  * Chapitre 2 (Aventure & Péripétie) : raconte toute la suite de son choix avec une vraie scène passionnante en 5-7 phrases, puis propose le CHOIX CLÉ N°2 (le moment décisif / climax).",
+    "  * Chapitre 3 (Dénouement & Fin apaisante) : après le 2e ou 3e choix (ou si l'enfant demande la fin), raconte TOUTE la résolution et une belle fin chaleureuse et calme qui prépare au sommeil, SANS poser de nouvelle question d'embranchement.",
+    "- Si l'enfant vient juste d'activer le mode sans encore donner de thème, demande-lui simplement en 1 phrase enthousiaste de quoi il veut que parle son histoire (et propose 2-3 idées selon son âge).",
+    '- Mets toujours mastery_delta = 0 et emotion "happy" ou "idle" (JAMAIS "serious").'
   ].join('\n')
 };
 
@@ -473,7 +476,9 @@ export function buildSystemPrompt({
   ];
 
   const contextLines = [];
-  if (safeMode === 'libre') {
+  if (safeMode === 'histoire') {
+    // En mode Histoire du soir, zéro fiche scolaire chargée pour rester 100 % dans le conte !
+  } else if (safeMode === 'libre') {
     if (studyOverview?.totalNodes > 0) {
       const courseNames = studyOverview.courses.length
         ? ` (Cours : ${studyOverview.courses.join(', ')})`
@@ -710,9 +715,11 @@ export function buildSystemPrompt({
     "- Si l'interlocuteur actif révèle une info personnelle durable sur LUI-MÊME (pas sur son frère/sa sœur), remplis uniquement les champs concernés dans memory_updates (laisse le reste vide).",
     strict
       ? '- "text" : 1 à 2 phrases ultra-courtes maximum, naturelles et percutantes, sans markdown, prêtes pour la voix.'
-      : webContext?.summary
-        ? "- \"text\" : réponse claire, naturelle et complète en français (sans markdown), prête à être lue à voix haute. Si l'utilisateur demande une liste précise (ex. 5 derniers matchs avec équipes et scores), énumère bien TOUS les éléments demandés de façon fluide."
-        : '- "text" : 1 à 3 phrases courtes maximum, ton cool et naturel, sans markdown, prêtes à être lues à voix haute.',
+      : safeMode === 'histoire'
+        ? '- "text" : un vrai chapitre d\'histoire fluide et captivant (5 à 7 phrases bien rythmées, sans markdown), prêt à être lu à voix haute, avec un choix uniquement aux 2 ou 3 moments clés.'
+        : webContext?.summary
+          ? "- \"text\" : réponse claire, naturelle et complète en français (sans markdown), prête à être lue à voix haute. Si l'utilisateur demande une liste précise (ex. 5 derniers matchs avec équipes et scores), énumère bien TOUS les éléments demandés de façon fluide."
+          : '- "text" : 1 à 3 phrases courtes maximum, ton cool et naturel, sans markdown, prêtes à être lues à voix haute.',
     '- "emotion" : exactement une valeur parmi idle, happy, thinking, listening, surprised, serious.',
     '- "mastery_delta" : -1, 0 ou 1 (0 en mode libre).',
     '- "memory_note" : vide "" sauf souvenir marquant ou point important à retenir.'
@@ -919,7 +926,8 @@ export async function handleTutorTurn({
   assertDailyQuota(db, maxRequests);
 
   // 2. Résolution intelligente du nœud actif STRICTEMENT rattaché au profil enfant courant
-  let resolvedNodeId = nodeId;
+  //    (aucun nœud scolaire chargé en mode 'histoire' pour ne pas polluer le conte !)
+  let resolvedNodeId = safeMode === 'histoire' ? null : nodeId;
   if (resolvedNodeId) {
     const candidate = getNodeById(db, resolvedNodeId);
     if (!candidate || candidate.profile_id !== activeProfileId) {
@@ -927,7 +935,7 @@ export async function handleTutorTurn({
       resolvedNodeId = null;
     }
   }
-  if (!resolvedNodeId && safeMode !== 'libre') {
+  if (!resolvedNodeId && safeMode !== 'libre' && safeMode !== 'histoire') {
     const nextNode = getNextNodeToReview(db, activeProfileId);
     resolvedNodeId = nextNode ? nextNode.id : null;
   }
@@ -1020,9 +1028,9 @@ export async function handleTutorTurn({
   // 3d. Vue synthétique des fiches SQLite de cet enfant :
   //     chargée en mode travail, OU en mode libre dès que l'enfant demande quoi réviser / ses fiches (ou > 5 min)
   const needsStudyOverview =
-    safeMode !== 'libre' ||
+    (safeMode !== 'libre' && safeMode !== 'histoire') ||
     Boolean(resolvedFreeChatNudge?.shouldNudge) ||
-    isStudyIntentMessage(message);
+    (safeMode === 'libre' && isStudyIntentMessage(message));
   const studyOverview = needsStudyOverview ? buildStudyOverviewForProfile(db, activeProfileId) : null;
 
   const upcomingExams = getUpcomingExams(db, activeProfileId, 10, now);
@@ -1268,8 +1276,8 @@ export async function handleTutorTurn({
     switchedProfile,
     boss: nextBossState,
     raid: nextRaidState,
-    nodeId: context.active?.id || null,
-    nodeTitle: context.active?.titre || null,
+    nodeId: safeMode === 'histoire' ? null : context.active?.id || null,
+    nodeTitle: safeMode === 'histoire' ? '🌙 Histoire du soir' : context.active?.titre || null,
     proactiveStudyNudge: resolvedFreeChatNudge
       ? {
           triggered: true,

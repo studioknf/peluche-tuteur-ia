@@ -1915,15 +1915,18 @@ test('Pack Essentiel : Code PIN Parent, Mode Dodo (0 token), Histoire du soir, R
   assert.match(promptWithExam, /Contrôle Géographie/);
   assert.match(promptWithExam, /dans 3 jours/);
 
-  // 5. XP, Niveau & Accessoires débloquables
+  // 5. XP, Niveau & Boutique d'accessoires tendance (dont Sans rien + Casquette + Super Saiyan)
   recordChallengeResult(db, { profileId: 'default', speakerName: 'Milan', challengeType: 'raid_duel', topic: 'Géo', userScore: 5, bossScore: 1, targetScore: 5, winner: 'user' });
   const gami = getProfileGamification(db, 'default', dayTime);
   assert.ok(gami.xp >= 40, `XP attendus >= 40 (15 fiche + 25 victoire), reçu ${gami.xp}`);
-  assert.equal(gami.accessories.find((a) => a.id === 'glasses').unlocked, true);
-  assert.equal(gami.accessories.find((a) => a.id === 'bowtie').unlocked, false);
-  assert.throws(() => equipAccessory(db, 'default', 'bowtie'), /verrouillé/i);
-  const equipped = equipAccessory(db, 'default', 'glasses');
-  assert.equal(equipped.equippedAccessory, 'glasses');
+  assert.equal(gami.accessories.find((a) => a.id === 'none').unlocked, true);
+  assert.equal(gami.accessories.find((a) => a.id === 'cap').unlocked, true);
+  assert.equal(gami.accessories.find((a) => a.id === 'tattoo_curse').unlocked, false);
+  assert.throws(() => equipAccessory(db, 'default', 'tattoo_curse'), /verrouillé/i);
+  const equipped = equipAccessory(db, 'default', 'cap');
+  assert.equal(equipped.equippedAccessory, 'cap');
+  const backToClassic = equipAccessory(db, 'default', 'none');
+  assert.equal(backToClassic.equippedAccessory, 'none');
 
   // 6. Endpoint REST Aide aux Devoirs Photo (Socratique Vision en RAM uniquement)
   const instance = createTuteurServer({ dbPath: ':memory:', provider: createMockProvider(), deviceToken: 'tok-hw', maxRequests: 50 });

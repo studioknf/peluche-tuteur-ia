@@ -181,14 +181,19 @@ export function deleteExam(db, examId) {
 }
 
 // ----------------------------------------------------------------------------
-// 4. XP, NIVEAU, SÉRIE (STREAK) & ACCESSOIRES DÉBLOQUABLES (CANVAS 360x360)
+// 4. XP, NIVEAU, SÉRIE (STREAK) & BOUTIQUE D'ACCESSOIRES TENDANCE (ÉCO OLED)
 // ----------------------------------------------------------------------------
 export const ACCESSORIES_CATALOG = [
-  { id: 'none', name: 'Classique', icon: '✨', requiredXp: 0, description: 'Visage OLED pur' },
-  { id: 'glasses', name: 'Lunettes Détective', icon: '👓', requiredXp: 30, description: 'Look curieux & malin' },
-  { id: 'crown', name: 'Couronne Champion', icon: '👑', requiredXp: 80, description: 'Vainqueur des défis' },
-  { id: 'halo', name: 'Aura Galactique', icon: '🌟', requiredXp: 150, description: 'Étoiles en orbite' },
-  { id: 'bowtie', name: 'Nœud Savant', icon: '🎀', requiredXp: 220, description: 'Maître des révisions' }
+  { id: 'none', name: 'Sans rien (Classique)', icon: '✨', requiredXp: 0, description: 'Visage OLED pur, batterie max' },
+  { id: 'cap', name: 'Casquette Street', icon: '🧢', requiredXp: 20, description: 'Style urbain au-dessus des yeux' },
+  { id: 'tattoo_bolt', name: 'Tatouage Éclair', icon: '⚡', requiredXp: 40, description: 'Rune éclair magique sur le front' },
+  { id: 'ssj_gold', name: 'Super Saiyan Or', icon: '🔥', requiredXp: 60, description: 'Cheveux manga dorés légendaires' },
+  { id: 'ssj_blue', name: 'Super Saiyan Blue', icon: '💎', requiredXp: 100, description: 'Cheveux manga bleu divin' },
+  { id: 'ssj_red', name: 'Super Saiyan God', icon: '❤️', requiredXp: 140, description: 'Cheveux manga rouge flamme' },
+  { id: 'ssj_silver', name: 'Ultra Instinct Argent', icon: '🌪️', requiredXp: 180, description: 'Cheveux manga argent cosmique' },
+  { id: 'crown', name: 'Couronne Royale', icon: '👑', requiredXp: 220, description: 'Couronne dorée de champion' },
+  { id: 'headphones', name: 'Casque Gaming', icon: '🎧', requiredXp: 260, description: 'Arceau néon gamer éco-OLED' },
+  { id: 'tattoo_curse', name: 'Runes Manga', icon: '🌀', requiredXp: 300, description: 'Tatouages magiques symétriques' }
 ];
 
 function computeDailyStreak(dayStrings = [], now = new Date()) {

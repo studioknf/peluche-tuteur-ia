@@ -347,7 +347,7 @@ export function createElevenLabsProvider(config = {}) {
         throw err;
       }
 
-      const cleanText = sanitizeAssistantOutput(text || '').trim().slice(0, 1000);
+      const cleanText = sanitizeAssistantOutput(text || '').trim().slice(0, 1400);
       if (!cleanText) {
         const err = new Error('Texte vide pour la synthèse vocale.');
         err.status = 400;

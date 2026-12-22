@@ -232,7 +232,7 @@ export function createGeminiProvider({ apiKey, model = 'gemini-2.5-flash', timeo
     /**
      * Génère une réponse pédagogique structurée à très faible latence.
      */
-    async generateTutorReply({ systemPrompt, userMessage, history = [], strict = false, strictContext = null }) {
+    async generateTutorReply({ systemPrompt, userMessage, history = [], mode = 'quiz', strict = false, strictContext = null }) {
       const contents = [];
 
       // Conserve uniquement les 6 derniers échanges pour minimiser latence et coût tokens
@@ -256,8 +256,8 @@ export function createGeminiProvider({ apiKey, model = 'gemini-2.5-flash', timeo
         },
         contents,
         generationConfig: {
-          temperature: strictContext?.reason === 'boss_final' ? 0.15 : strict ? 0.25 : 0.6,
-          maxOutputTokens: strict ? 380 : 640,
+          temperature: strictContext?.reason === 'boss_final' ? 0.15 : strict ? 0.25 : mode === 'histoire' ? 0.78 : 0.6,
+          maxOutputTokens: strict ? 380 : mode === 'histoire' ? 820 : 640,
           responseMimeType: 'application/json',
           responseSchema: TUTOR_RESPONSE_SCHEMA,
           // Désactive le budget de réflexion longue pour une latence vocale minimale sur Gemini 2.5 Flash

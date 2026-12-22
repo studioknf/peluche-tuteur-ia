@@ -2064,9 +2064,11 @@
         open: false,
         alpha: 0,
         lastActivityMs: 0,
-        view: 'home', // 'home' | 'xp' | 'courses'
+        view: 'home', // 'home' | 'xp' | 'shop' | 'courses'
         homePage: 0, // 0 ou 1
         homeSlide: 0,
+        shopIndex: 0,
+        shopSlide: 0,
         courseStep: 'subjects', // 'subjects' | 'cards' | 'launch'
         subjectIndex: 0,
         subjectSlide: 0,
@@ -3144,10 +3146,10 @@
         { id: 'xp', label: 'NIVEAU XP', x: 188, y: 186, w: 116, h: 96, color: '#fbbf24', bg: 'rgba(84, 56, 12, 0.52)' }
       ],
       [
-        { id: 'focus', label: 'FOCUS', x: 56, y: 80, w: 116, h: 96, color: '#ff4554', bg: 'rgba(92, 18, 28, 0.52)' },
-        { id: 'pause', label: 'PAUSE', x: 188, y: 80, w: 116, h: 96, color: '#34d399', bg: 'rgba(14, 72, 48, 0.52)' },
-        { id: 'defi', label: 'DÉFI 5 PTS', x: 56, y: 186, w: 116, h: 96, color: '#fb923c', bg: 'rgba(90, 40, 12, 0.52)' },
-        { id: 'boss', label: 'BOSS FINAL', x: 188, y: 186, w: 116, h: 96, color: '#ff2a36', bg: 'rgba(96, 12, 22, 0.56)' }
+        { id: 'shop', label: 'BOUTIQUE', x: 56, y: 80, w: 116, h: 96, color: '#f472b6', bg: 'rgba(88, 22, 62, 0.52)' },
+        { id: 'defi', label: 'DÉFI 5 PTS', x: 188, y: 80, w: 116, h: 96, color: '#fb923c', bg: 'rgba(90, 40, 12, 0.52)' },
+        { id: 'focus', label: 'FOCUS', x: 56, y: 186, w: 116, h: 96, color: '#ff4554', bg: 'rgba(92, 18, 28, 0.52)' },
+        { id: 'pause', label: 'PAUSE', x: 188, y: 186, w: 116, h: 96, color: '#34d399', bg: 'rgba(14, 72, 48, 0.52)' }
       ]
     ];
 
@@ -3288,14 +3290,23 @@
         ctx.lineTo(cx, cy + 16);
         ctx.stroke();
       } else if (id === 'histoire') {
-        // Croissant de lune lumineux + 2 petites étoiles
+        // Vrai croissant de lune parfait en courbes de Bézier (zéro croisement) + 2 petites étoiles
         ctx.beginPath();
-        ctx.arc(cx - 2, cy + 1, 16, 0.45 * Math.PI, 1.78 * Math.PI, false);
-        ctx.arc(cx + 7, cy - 4, 13, 1.55 * Math.PI, 0.58 * Math.PI, true);
+        ctx.moveTo(cx + 2, cy - 17);
+        ctx.bezierCurveTo(cx - 19, cy - 16, cx - 22, cy + 16, cx + 2, cy + 17);
+        ctx.bezierCurveTo(cx - 9, cy + 11, cx - 9, cy - 11, cx + 2, cy - 17);
         ctx.closePath();
         ctx.stroke();
-        drawFourPointStar(cx + 14, cy - 10, 5, 5, 0.28);
-        drawFourPointStar(cx + 18, cy + 4, 3.5, 3.5, 0.28);
+        drawFourPointStar(cx + 12, cy - 9, 5.2, 5.2, 0.28);
+        drawFourPointStar(cx + 17, cy + 4, 3.6, 3.6, 0.28);
+      } else if (id === 'shop') {
+        // Sac boutique néon épuré + étoile au centre
+        drawRoundedRect(cx - 15, cy - 7, 30, 24, 6);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(cx, cy - 7, 8, Math.PI, 0, false);
+        ctx.stroke();
+        drawFourPointStar(cx, cy + 5, 5.5, 5.5, 0.3);
       } else if (id === 'xp') {
         // Grande étoile brillante XP
         drawFourPointStar(cx, cy, 18, 18, 0.34);
@@ -3578,40 +3589,126 @@
       ctx.font = '700 12px Inter, system-ui, sans-serif';
       ctx.fillText(
         nextGift
-          ? `Jalon : ${nextGift.icon} ${nextGift.name} (${nextGift.requiredXp} XP)`
-          : '🏆 Tous les accessoires débloqués !',
+          ? `Prochain item : ${nextGift.icon} ${nextGift.name} (${nextGift.requiredXp} XP)`
+          : '🏆 Toute la Boutique est débloquée !',
         180,
         222
       );
 
-      // 4. Sélecteur rapide d'accessoires au doigt (5 pastilles cliquables)
-      const accs = Array.isArray(g.accessories) ? g.accessories : [];
-      if (accs.length > 0) {
-        const startX = 180 - ((accs.length - 1) * 48) / 2;
-        accs.forEach((acc, i) => {
-          const cx = startX + i * 48;
-          const cy = 266;
-          const isEq = acc.id === g.equippedAccessory;
-          ctx.save();
-          ctx.fillStyle = isEq ? 'rgba(251, 191, 36, 0.25)' : 'rgba(30, 41, 59, 0.72)';
-          ctx.strokeStyle = isEq ? '#fbbf24' : acc.unlocked ? 'rgba(148, 163, 184, 0.45)' : 'rgba(71, 85, 105, 0.35)';
-          ctx.lineWidth = isEq ? 2.5 : 1.4;
-          ctx.beginPath();
-          ctx.arc(cx, cy, 19, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
+      // Bouton direct vers la Boutique d'accessoires (séparée de la vue XP !)
+      ctx.save();
+      ctx.fillStyle = 'rgba(244, 114, 182, 0.22)';
+      ctx.strokeStyle = '#f472b6';
+      ctx.lineWidth = 2;
+      ctx.shadowColor = '#f472b6';
+      ctx.shadowBlur = 10;
+      drawRoundedRect(92, 252, 176, 38, 19);
+      ctx.fill();
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 13px Inter, system-ui, sans-serif';
+      ctx.fillText('🛍️  OUVRIR BOUTIQUE', 180, 271);
+      ctx.restore();
 
-          ctx.globalAlpha = acc.unlocked ? 1 : 0.38;
-          ctx.font = '18px Inter, system-ui, sans-serif';
-          ctx.fillText(acc.icon, cx, cy + 1);
-          if (!acc.unlocked) {
-            ctx.globalAlpha = 0.9;
-            ctx.fillStyle = '#94a3b8';
-            ctx.font = '700 9px Inter, system-ui, sans-serif';
-            ctx.fillText(`${acc.requiredXp}`, cx, cy + 27);
-          }
-          ctx.restore();
-        });
+      ctx.restore();
+      drawBackChevron();
+    }
+
+    function drawShopMenuView(now) {
+      const g = appState.gamification || { xp: 0, equippedAccessory: 'none', accessories: [] };
+      const accs = Array.isArray(g.accessories) && g.accessories.length > 0
+        ? g.accessories
+        : [{ id: 'none', name: 'Sans rien (Classique)', icon: '✨', requiredXp: 0, unlocked: true, description: 'Visage OLED pur' }];
+
+      appState.menu.shopIndex = Math.max(0, Math.min(accs.length - 1, appState.menu.shopIndex));
+      appState.menu.shopSlide += (appState.menu.shopIndex - appState.menu.shopSlide) * 0.24;
+      const item = accs[appState.menu.shopIndex];
+      const isEquipped = item.id === g.equippedAccessory;
+      const offsetPx = (appState.menu.shopIndex - appState.menu.shopSlide) * 95;
+      const accent = isEquipped ? '#34d399' : item.unlocked ? '#f472b6' : '#64748b';
+
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      ctx.fillStyle = '#f472b6';
+      ctx.font = '700 13px Inter, system-ui, sans-serif';
+      ctx.fillText(`🛍️ BOUTIQUE  (${appState.menu.shopIndex + 1}/${accs.length})`, 180, 48);
+
+      ctx.fillStyle = '#cbd5e1';
+      ctx.font = '600 11.5px Inter, system-ui, sans-serif';
+      ctx.fillText(`Tes XP : ${g.xp || 0} XP  •  Glisse ← →`, 180, 68);
+
+      // Carte centrale de l'item avec aperçu vectoriel en direct !
+      ctx.save();
+      ctx.translate(offsetPx, 0);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = isEquipped ? 3 : 2.2;
+      ctx.shadowColor = accent;
+      ctx.shadowBlur = isEquipped ? 16 : 10;
+      drawRoundedRect(48, 86, 264, 194, 24);
+      ctx.fill();
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      // Zone d'aperçu visuel de l'accessoire (mini visage + accessoire réel)
+      ctx.save();
+      ctx.translate(180, 146);
+      ctx.scale(0.46, 0.46);
+      ctx.translate(-180, -142);
+      // Mini yeux blancs de repère pour voir immédiatement le rendu sur le visage !
+      ctx.fillStyle = item.unlocked ? 'rgba(255, 255, 255, 0.85)' : 'rgba(148, 163, 184, 0.35)';
+      drawRoundedRect(180 - 72 - 28, 166 - 42, 56, 84, 28);
+      ctx.fill();
+      drawRoundedRect(180 + 72 - 28, 166 - 42, 56, 84, 28);
+      ctx.fill();
+      if (item.id !== 'none') {
+        ctx.globalAlpha = item.unlocked ? 1 : 0.45;
+        drawEquippedAccessory(now, item.id, true);
+      }
+      ctx.restore();
+
+      // Nom & description
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 15px Inter, system-ui, sans-serif';
+      ctx.fillText(`${item.icon} ${item.name}`, 180, 206);
+
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '500 11px Inter, system-ui, sans-serif';
+      ctx.fillText(wrapCanvasLines(item.description || '', 238, 1)[0], 180, 226);
+
+      // Bouton d'état en bas de carte
+      ctx.fillStyle = isEquipped
+        ? 'rgba(52, 211, 153, 0.22)'
+        : item.unlocked
+          ? 'rgba(244, 114, 182, 0.24)'
+          : 'rgba(51, 65, 85, 0.55)';
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 1.6;
+      drawRoundedRect(88, 242, 184, 28, 14);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = isEquipped ? '#34d399' : item.unlocked ? '#ffffff' : '#cbd5e1';
+      ctx.font = '700 11.5px Inter, system-ui, sans-serif';
+      ctx.fillText(
+        isEquipped ? '✓ ÉQUIPÉ' : item.unlocked ? '▶ TOUCHER POUR ÉQUIPER' : `🔒 DÉBLOQUÉ À ${item.requiredXp} XP`,
+        180,
+        256
+      );
+      ctx.restore();
+
+      drawSideChevrons(appState.menu.shopIndex > 0, appState.menu.shopIndex < accs.length - 1, 184);
+
+      // Points de pagination boutique
+      const dotStart = 180 - ((accs.length - 1) * 11) / 2;
+      for (let i = 0; i < accs.length; i++) {
+        ctx.fillStyle = i === appState.menu.shopIndex ? '#f472b6' : accs[i].unlocked ? 'rgba(226, 232, 240, 0.45)' : 'rgba(100, 116, 139, 0.35)';
+        ctx.beginPath();
+        ctx.arc(dotStart + i * 11, 296, i === appState.menu.shopIndex ? 3.8 : 2.3, 0, Math.PI * 2);
+        ctx.fill();
       }
 
       ctx.restore();
@@ -3870,6 +3967,12 @@
         return;
       }
 
+      if (appState.menu.view === 'shop') {
+        drawShopMenuView(now);
+        ctx.restore();
+        return;
+      }
+
       if (appState.menu.view === 'courses') {
         drawCoursesMenuView(now);
         ctx.restore();
@@ -3995,7 +4098,7 @@
         appState.menu.view = 'home';
         return;
       }
-      if (appState.menu.view === 'xp') {
+      if (appState.menu.view === 'xp' || appState.menu.view === 'shop') {
         appState.menu.view = 'home';
         return;
       }
@@ -4060,6 +4163,12 @@
         refreshEssentials();
         return;
       }
+      if (tileId === 'shop') {
+        appState.menu.view = 'shop';
+        appState.menu.lastActivityMs = performance.now();
+        refreshEssentials();
+        return;
+      }
       if (tileId === 'histoire') {
         stopBreathingLocal(true);
         stopFocusLocal(true, true);
@@ -4069,7 +4178,13 @@
         setLocalEmotion('happy');
         sendWs({ type: 'set_state', mode: 'histoire', emotion: 'happy' });
         closeScreenMenu();
-        sendUserMessage('Raconte-moi une belle histoire interactive du soir où je suis le héros !');
+        // Demande à l'enfant de choisir librement son thème d'histoire (0 token LLM dépensé !)
+        const childName = appState.memory?.nom && appState.memory.nom !== 'Étudiant' ? ` ${appState.memory.nom}` : '';
+        const askStoryTheme = `Mode Histoire du soir activé${childName} ! De quoi veux-tu que parle ton histoire — des dragons, l'espace, un manga, le foot, des pirates, ou tu veux une surprise ?`;
+        appendChat('tutor', askStoryTheme, 'happy • 🌙 Histoire du soir • 0 ms');
+        if (els.ttsToggle.checked) {
+          speakText(askStoryTheme, { lowBattery: appState.battery <= 10, redMode: false });
+        }
         return;
       }
       if (tileId === 'defi') {
@@ -4237,70 +4352,173 @@
       ctx.restore();
     }
 
-    function drawEquippedAccessory(now, accessoryId) {
-      if (!accessoryId || accessoryId === 'none' || appState.breathing.active || appState.sleepMode) return;
-      const floatY = Math.sin(now / 900) * 3.5;
+    /**
+     * Dessine les accessoires tendance ÉCO-BATTERIE OLED (tracés fins, peu de pixels allumés,
+     * 100 % positionnés HORS de la zone des yeux -> compatibles avec TOUTES les expressions :
+     * Idle Blanc, Happy Vert, Thinking Violet, Listening Cyan, Surprised Jaune, Serious Rouge !).
+     */
+    function drawSuperSaiyanHair(strokeColor, glowColor, floatY) {
       ctx.save();
-      if (accessoryId === 'glasses') {
+      ctx.strokeStyle = strokeColor;
+      ctx.fillStyle = `${strokeColor}22`; // remplissage très léger = économie batterie OLED maximale !
+      ctx.shadowColor = glowColor;
+      ctx.shadowBlur = 10;
+      ctx.lineWidth = 3.2;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      const y = 104 + floatY * 0.65;
+      // Coupe hérissée iconique style Son Goku / Super Saiyan au-dessus du front (y: 40..104)
+      ctx.beginPath();
+      ctx.moveTo(92, y + 4);
+      ctx.lineTo(74, y - 22);
+      ctx.lineTo(106, y - 16);
+      ctx.lineTo(102, y - 48);
+      ctx.lineTo(136, y - 28);
+      ctx.lineTo(156, y - 62);
+      ctx.lineTo(176, y - 34);
+      ctx.lineTo(194, y - 66);
+      ctx.lineTo(212, y - 30);
+      ctx.lineTo(246, y - 50);
+      ctx.lineTo(244, y - 18);
+      ctx.lineTo(284, y - 24);
+      ctx.lineTo(268, y + 4);
+      // 2 mèches frontales discrètes au milieu (bien au-dessus des yeux)
+      ctx.lineTo(222, y - 6);
+      ctx.lineTo(198, y + 6);
+      ctx.lineTo(180, y - 10);
+      ctx.lineTo(162, y + 6);
+      ctx.lineTo(138, y - 6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawEquippedAccessory(now, accessoryId, isPreview = false) {
+      if (!accessoryId || accessoryId === 'none') return;
+      if (!isPreview && (appState.breathing.active || appState.sleepMode)) return;
+      const floatY = isPreview ? 0 : Math.sin(now / 1100) * 2.5;
+      ctx.save();
+
+      if (accessoryId === 'cap') {
+        // Casquette Street posée haut sur le front (y: 56..104, zéro gêne sur les yeux)
+        const y = 98 + floatY * 0.6;
         ctx.strokeStyle = '#38bdf8';
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
         ctx.shadowColor = '#38bdf8';
-        ctx.shadowBlur = 12;
-        ctx.lineWidth = 4.5;
+        ctx.shadowBlur = 9;
+        ctx.lineWidth = 3.2;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        // Dôme de la casquette
         ctx.beginPath();
-        ctx.arc(110, 170 + floatY, 46, 0, Math.PI * 2);
+        ctx.arc(180, y, 66, Math.PI * 1.05, Math.PI * 1.95, false);
+        ctx.closePath();
+        ctx.fill();
         ctx.stroke();
+        // Visière street inclinée vers la droite
         ctx.beginPath();
-        ctx.arc(250, 170 + floatY, 46, 0, Math.PI * 2);
+        ctx.moveTo(116, y - 2);
+        ctx.quadraticCurveTo(196, y - 14, 272, y + 4);
+        ctx.quadraticCurveTo(214, y + 10, 128, y + 3);
         ctx.stroke();
+        // Petit badge bouton au sommet
+        ctx.fillStyle = '#ffffff';
         ctx.beginPath();
-        ctx.moveTo(156, 170 + floatY);
-        ctx.lineTo(204, 170 + floatY);
-        ctx.stroke();
-      } else if (accessoryId === 'crown') {
-        const y = 92 + floatY * 0.7;
-        ctx.fillStyle = '#fbbf24';
+        ctx.arc(180, y - 66, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (accessoryId === 'tattoo_bolt') {
+        // Tatouage Éclair Magique centré haut du front (y: 72..106)
+        const y = 72 + floatY * 0.6;
+        ctx.strokeStyle = '#fde047';
+        ctx.fillStyle = 'rgba(253, 224, 71, 0.24)';
         ctx.shadowColor = '#f59e0b';
-        ctx.shadowBlur = 14;
+        ctx.shadowBlur = 10;
+        ctx.lineWidth = 2.6;
+        ctx.lineJoin = 'round';
         ctx.beginPath();
-        ctx.moveTo(146, y);
-        ctx.lineTo(152, y - 26);
-        ctx.lineTo(168, y - 12);
-        ctx.lineTo(180, y - 32);
-        ctx.lineTo(192, y - 12);
-        ctx.lineTo(208, y - 26);
-        ctx.lineTo(214, y);
+        ctx.moveTo(185, y);
+        ctx.lineTo(169, y + 18);
+        ctx.lineTo(180, y + 18);
+        ctx.lineTo(175, y + 36);
+        ctx.lineTo(193, y + 15);
+        ctx.lineTo(182, y + 15);
         ctx.closePath();
         ctx.fill();
-      } else if (accessoryId === 'halo') {
-        for (let i = 0; i < 6; i++) {
-          const angle = now / 1800 + (i * Math.PI * 2) / 6;
-          const sx = 180 + Math.cos(angle) * 124;
-          const sy = 176 + Math.sin(angle) * 112;
-          ctx.fillStyle = i % 2 === 0 ? '#fde047' : '#7dd3fc';
-          ctx.shadowColor = ctx.fillStyle;
-          ctx.shadowBlur = 10;
-          drawFourPointStar(sx, sy, 6.5, 6.5, 0.28);
+        ctx.stroke();
+      } else if (accessoryId === 'ssj_gold') {
+        drawSuperSaiyanHair('#fbbf24', '#f59e0b', floatY);
+      } else if (accessoryId === 'ssj_blue') {
+        drawSuperSaiyanHair('#38bdf8', '#0ea5e9', floatY);
+      } else if (accessoryId === 'ssj_red') {
+        drawSuperSaiyanHair('#ff3b5c', '#e11d48', floatY);
+      } else if (accessoryId === 'ssj_silver') {
+        drawSuperSaiyanHair('#e2e8f0', '#94a3b8', floatY);
+      } else if (accessoryId === 'crown') {
+        // Couronne Royale éco-OLED au-dessus du front (y: 62..96)
+        const y = 96 + floatY * 0.65;
+        ctx.strokeStyle = '#fbbf24';
+        ctx.fillStyle = 'rgba(251, 191, 36, 0.18)';
+        ctx.shadowColor = '#f59e0b';
+        ctx.shadowBlur = 10;
+        ctx.lineWidth = 3;
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(142, y);
+        ctx.lineTo(148, y - 28);
+        ctx.lineTo(165, y - 12);
+        ctx.lineTo(180, y - 34);
+        ctx.lineTo(195, y - 12);
+        ctx.lineTo(212, y - 28);
+        ctx.lineTo(218, y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else if (accessoryId === 'headphones') {
+        // Casque Gaming Néon : arceau fin en haut + coussinets sur les bords gauche/droit (loin des yeux !)
+        ctx.strokeStyle = '#a855f7';
+        ctx.fillStyle = 'rgba(168, 85, 247, 0.22)';
+        ctx.shadowColor = '#a855f7';
+        ctx.shadowBlur = 9;
+        ctx.lineWidth = 4;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(180, 174 + floatY * 0.5, 134, Math.PI * 1.12, Math.PI * 1.88, false);
+        ctx.stroke();
+        // Coussinets gauche & droit
+        ctx.lineWidth = 2.8;
+        drawRoundedRect(34, 146 + floatY * 0.5, 16, 56, 8);
+        ctx.fill();
+        ctx.stroke();
+        drawRoundedRect(310, 146 + floatY * 0.5, 16, 56, 8);
+        ctx.fill();
+        ctx.stroke();
+      } else if (accessoryId === 'tattoo_curse') {
+        // Runes Manga symétriques (front + joues basses, zéro collision avec les yeux)
+        ctx.strokeStyle = '#c084fc';
+        ctx.shadowColor = '#9333ea';
+        ctx.shadowBlur = 9;
+        ctx.lineWidth = 2.6;
+        ctx.lineCap = 'round';
+        const yTop = 86 + floatY * 0.6;
+        // Losange magique sur le front
+        ctx.beginPath();
+        ctx.moveTo(180, yTop - 13);
+        ctx.lineTo(190, yTop);
+        ctx.lineTo(180, yTop + 13);
+        ctx.lineTo(170, yTop);
+        ctx.closePath();
+        ctx.stroke();
+        // Doubles marques symétriques sur les tempes/joues basses (y: 244)
+        const yBot = 246 + floatY * 0.4;
+        for (const dir of [-1, 1]) {
+          ctx.beginPath();
+          ctx.moveTo(180 + dir * 72, yBot);
+          ctx.lineTo(180 + dir * 94, yBot - 6);
+          ctx.moveTo(180 + dir * 68, yBot + 11);
+          ctx.lineTo(180 + dir * 88, yBot + 6);
+          ctx.stroke();
         }
-      } else if (accessoryId === 'bowtie') {
-        const y = 278 + floatY * 0.5;
-        ctx.fillStyle = '#fb7185';
-        ctx.shadowColor = '#f43f5e';
-        ctx.shadowBlur = 12;
-        ctx.beginPath();
-        ctx.moveTo(180, y);
-        ctx.lineTo(150, y - 13);
-        ctx.lineTo(150, y + 13);
-        ctx.closePath();
-        ctx.fill();
-        ctx.beginPath();
-        ctx.moveTo(180, y);
-        ctx.lineTo(210, y - 13);
-        ctx.lineTo(210, y + 13);
-        ctx.closePath();
-        ctx.fill();
-        ctx.beginPath();
-        ctx.arc(180, y, 6.5, 0, Math.PI * 2);
-        ctx.fill();
       }
       ctx.restore();
     }
@@ -4476,6 +4694,13 @@
         appState.menu.homePage = Math.max(0, Math.min(MENU_HOME_PAGES.length - 1, appState.menu.homePage + dir));
         return;
       }
+      if (appState.menu.view === 'shop') {
+        const accs = Array.isArray(appState.gamification?.accessories) ? appState.gamification.accessories : [];
+        if (accs.length > 0) {
+          appState.menu.shopIndex = Math.max(0, Math.min(accs.length - 1, appState.menu.shopIndex + dir));
+        }
+        return;
+      }
       if (appState.menu.view === 'courses') {
         if (appState.menu.courseStep === 'subjects') {
           const subjects = getScreenCourseSubjects();
@@ -4561,27 +4786,39 @@
             return;
           }
 
-          // VUE 2 : NIVEAU XP (équipement direct des accessoires débloqués)
+          // VUE 2 : NIVEAU XP (bouton direct vers la Boutique d'accessoires)
           if (appState.menu.view === 'xp') {
+            if (x >= 92 && x <= 268 && y >= 250 && y <= 294) {
+              appState.menu.view = 'shop';
+              appState.menu.lastActivityMs = performance.now();
+              refreshEssentials();
+            }
+            return;
+          }
+
+          // VUE 2b : BOUTIQUE D'ACCESSOIRES (swipe ← → + tap pour équiper)
+          if (appState.menu.view === 'shop') {
+            if (x < 44) {
+              handleMenuHorizontalSwipe(-1);
+              return;
+            }
+            if (x > 316) {
+              handleMenuHorizontalSwipe(1);
+              return;
+            }
             const accs = Array.isArray(appState.gamification?.accessories) ? appState.gamification.accessories : [];
-            if (accs.length > 0 && y >= 242 && y <= 292) {
-              const startX = 180 - ((accs.length - 1) * 48) / 2;
-              for (let i = 0; i < accs.length; i++) {
-                const cx = startX + i * 48;
-                if (Math.hypot(x - cx, y - 266) <= 22 && accs[i].unlocked) {
-                  fetch('/api/gamification/accessory', {
-                    method: 'PUT',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ profileId: appState.activeProfileId, accessoryId: accs[i].id })
-                  })
-                    .then((r) => (r.ok ? r.json() : null))
-                    .then((g) => {
-                      if (g) renderGamification(g);
-                    })
-                    .catch(() => {});
-                  return;
-                }
-              }
+            const item = accs[appState.menu.shopIndex];
+            if (item && item.unlocked && x >= 48 && x <= 312 && y >= 86 && y <= 284) {
+              fetch('/api/gamification/accessory', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ profileId: appState.activeProfileId, accessoryId: item.id })
+              })
+                .then((r) => (r.ok ? r.json() : null))
+                .then((g) => {
+                  if (g) renderGamification(g);
+                })
+                .catch(() => {});
             }
             return;
           }
