@@ -2187,15 +2187,15 @@
     // Catalogue de sprites 3D HD détourés (pré-rendus style Apple Memoji / Pixar)
     // Positionnés HORS zone des yeux -> compatibles avec les 6 expressions (Blanc, Vert, Violet, Cyan, Jaune, Rouge)
     const ACCESSORY_SPRITE_SPECS = {
-      cap: { src: '/assets/accessories/cap.png', x: 180, y: 66, w: 158, h: 112, rot: -0.08 },
-      ssj_gold: { src: '/assets/accessories/ssj_gold.png', x: 180, y: 74, w: 196, h: 146, rot: 0 },
-      ssj_blue: { src: '/assets/accessories/ssj_blue.png', x: 180, y: 74, w: 196, h: 146, rot: 0 },
-      ssj_red: { src: '/assets/accessories/ssj_red.png', x: 180, y: 74, w: 196, h: 146, rot: 0 },
-      ssj_silver: { src: '/assets/accessories/ssj_silver.png', x: 180, y: 74, w: 196, h: 146, rot: 0 },
-      crown: { src: '/assets/accessories/crown.png', x: 180, y: 62, w: 112, h: 90, rot: -0.03 },
-      headphones: { src: '/assets/accessories/headphones.png', x: 180, y: 174, w: 326, h: 316, rot: 0, behindEyes: true },
-      tattoo_bolt: { src: '/assets/accessories/tattoo_bolt.png', x: 180, y: 74, w: 46, h: 52, rot: 0 },
-      tattoo_curse: { src: '/assets/accessories/tattoo_curse.png', x: 180, y: 74, w: 74, h: 66, rot: 0 }
+      cap: { src: '/assets/accessories/cap.png?v=2', x: 180, y: 66, w: 158, h: 112, rot: -0.08 },
+      ssj_gold: { src: '/assets/accessories/ssj_gold.png?v=2', x: 180, y: 84, w: 278, h: 166, rot: 0, behindEyes: true },
+      ssj_blue: { src: '/assets/accessories/ssj_blue.png?v=2', x: 180, y: 84, w: 278, h: 166, rot: 0, behindEyes: true },
+      ssj_red: { src: '/assets/accessories/ssj_red.png?v=2', x: 180, y: 84, w: 278, h: 166, rot: 0, behindEyes: true },
+      ssj_silver: { src: '/assets/accessories/ssj_silver.png?v=2', x: 180, y: 84, w: 278, h: 166, rot: 0, behindEyes: true },
+      crown: { src: '/assets/accessories/crown.png?v=2', x: 180, y: 62, w: 112, h: 90, rot: -0.03 },
+      headphones: { src: '/assets/accessories/headphones.png?v=2', x: 180, y: 174, w: 326, h: 316, rot: 0, behindEyes: true },
+      tattoo_bolt: { src: '/assets/accessories/tattoo_bolt.png?v=2', x: 180, y: 74, w: 46, h: 52, rot: 0 },
+      tattoo_curse: { src: '/assets/accessories/tattoo_curse.png?v=2', x: 180, y: 74, w: 74, h: 66, rot: 0 }
     };
 
     const ACCESSORY_SPRITES = {};
@@ -3921,8 +3921,8 @@
 
       // Aperçu en direct : mini visage Pixar + vrai sprite 3D HD !
       ctx.save();
-      ctx.translate(180, 148);
-      ctx.scale(0.45, 0.45);
+      ctx.translate(180, 156);
+      ctx.scale(0.42, 0.42);
       ctx.translate(-180, -142);
 
       const drawBehind = Boolean(ACCESSORY_SPRITE_SPECS[item.id]?.behindEyes);
