@@ -2155,6 +2155,12 @@
       gazeY: 0,
       targetGazeX: 0,
       targetGazeY: 0,
+      eyeSpring: {
+        scaleX: 1,
+        scaleY: 1,
+        vx: 0,
+        vy: 0
+      },
       blinkValue: 0, // 0 = ouvert, 1 = fermé
       nextBlinkAt: performance.now() + 2600,
       blinkStart: 0,
@@ -2165,16 +2171,40 @@
     els.tokenInput.value = localStorage.getItem('tuteur_device_token') || 'dev-local-token';
 
     // =========================================================================
-    // 2. RENDU CANVAS 360x360 (BLANC IDLE, JAUNE SURPRIS, VIOLET THINKING, ROUGE SERIOUS)
+    // 2. RENDU CANVAS 360x360 — APPLE WATCHOS × PIXAR + SPRITES 3D HD PRÉ-RENDUS
     // =========================================================================
+    const SF_FONT = '-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", Inter, system-ui, sans-serif';
+
     const EMOTION_COLORS = {
       idle: '#ffffff',
-      happy: '#34d399',
+      happy: '#30d158',
       thinking: '#c06cff',
-      listening: '#22d3ee',
+      listening: '#32d2f2',
       surprised: '#ffd84d',
-      serious: '#ff2a36'
+      serious: '#ff2d3b'
     };
+
+    // Catalogue de sprites 3D HD détourés (pré-rendus style Apple Memoji / Pixar)
+    // Positionnés HORS zone des yeux -> compatibles avec les 6 expressions (Blanc, Vert, Violet, Cyan, Jaune, Rouge)
+    const ACCESSORY_SPRITE_SPECS = {
+      cap: { src: '/assets/accessories/cap.png', x: 180, y: 66, w: 158, h: 112, rot: -0.08 },
+      ssj_gold: { src: '/assets/accessories/ssj_gold.png', x: 180, y: 74, w: 196, h: 146, rot: 0 },
+      ssj_blue: { src: '/assets/accessories/ssj_blue.png', x: 180, y: 74, w: 196, h: 146, rot: 0 },
+      ssj_red: { src: '/assets/accessories/ssj_red.png', x: 180, y: 74, w: 196, h: 146, rot: 0 },
+      ssj_silver: { src: '/assets/accessories/ssj_silver.png', x: 180, y: 74, w: 196, h: 146, rot: 0 },
+      crown: { src: '/assets/accessories/crown.png', x: 180, y: 62, w: 112, h: 90, rot: -0.03 },
+      headphones: { src: '/assets/accessories/headphones.png', x: 180, y: 174, w: 326, h: 316, rot: 0, behindEyes: true },
+      tattoo_bolt: { src: '/assets/accessories/tattoo_bolt.png', x: 180, y: 74, w: 46, h: 52, rot: 0 },
+      tattoo_curse: { src: '/assets/accessories/tattoo_curse.png', x: 180, y: 74, w: 74, h: 66, rot: 0 }
+    };
+
+    const ACCESSORY_SPRITES = {};
+    for (const [id, spec] of Object.entries(ACCESSORY_SPRITE_SPECS)) {
+      const img = new Image();
+      img.decoding = 'async';
+      img.src = spec.src;
+      ACCESSORY_SPRITES[id] = img;
+    }
 
     function formatMMSS(sec) {
       const s = Math.max(0, Math.ceil(sec));
@@ -2273,9 +2303,17 @@
         }
       }
 
-      // Micro-mouvements du regard
+      // Micro-mouvements du regard + ressort organique Pixar (squash & stretch)
       appState.gazeX += (appState.targetGazeX - appState.gazeX) * 0.1;
       appState.gazeY += (appState.targetGazeY - appState.gazeY) * 0.1;
+
+      const sp = appState.eyeSpring;
+      sp.vx += (1 - sp.scaleX) * 0.18;
+      sp.vy += (1 - sp.scaleY) * 0.18;
+      sp.vx *= 0.72;
+      sp.vy *= 0.72;
+      sp.scaleX += sp.vx;
+      sp.scaleY += sp.vy;
     }
 
     /**
@@ -2295,7 +2333,27 @@
     }
 
     /**
-     * Dessine un œil demi-lune violet à bord supérieur plat légèrement arrondi (mode Réflexion).
+     * Reflet spéculaire Pixar doux sur un œil volumétrique.
+     */
+    function drawPixarCatchlight(cx, cy, rx, ry, alpha = 0.88) {
+      if (ry < 2.2) return;
+      ctx.save();
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = `rgba(255, 255, 255, ${alpha.toFixed(2)})`;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx, ry, -0.35, 0, Math.PI * 2);
+      ctx.fill();
+      if (rx > 5 && ry > 3.5) {
+        ctx.fillStyle = `rgba(255, 255, 255, ${(alpha * 0.65).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(cx + rx * 1.15, cy + ry * 1.25, Math.max(1.8, rx * 0.28), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    /**
+     * Dessine un œil demi-lune violet volumétrique Pixar à bord supérieur plat légèrement arrondi (mode Réflexion).
      */
     function drawThinkingHalfMoonEye(cx, cy, rx, ry, tiltRad, blink) {
       ctx.save();
@@ -2304,11 +2362,12 @@
       const scaleY = Math.max(0.1, 1 - blink * 0.9);
       ctx.scale(1, scaleY);
 
-      // Dégradé doux lavande -> violet lumineux fidèle au visuel
+      // Dégradé volumétrique lavande lumineux -> violet profond
       const grad = ctx.createLinearGradient(0, -10, 0, ry);
-      grad.addColorStop(0, '#d896ff');
-      grad.addColorStop(0.55, '#c06cff');
-      grad.addColorStop(1, '#b155ff');
+      grad.addColorStop(0, '#f3d9ff');
+      grad.addColorStop(0.28, '#d896ff');
+      grad.addColorStop(0.72, '#b95eff');
+      grad.addColorStop(1, '#8b3dff');
       ctx.fillStyle = grad;
 
       const cornerR = 11;
@@ -2322,10 +2381,15 @@
       ctx.quadraticCurveTo(-rx, topY, -rx + cornerR, topY);
       ctx.closePath();
       ctx.fill();
+
+      // Reflet spéculaire Pixar discret en haut de la demi-lune
+      if (scaleY > 0.45) {
+        drawPixarCatchlight(-rx * 0.38, topY + 13, 10, 4.2, 0.55);
+      }
       ctx.restore();
     }
     /**
-     * Dessine un œil mi-clos avec paupière oblique (mode Rouge Serious).
+     * Dessine un œil mi-clos volumétrique avec paupière oblique (mode Rouge Serious).
      */
     function drawSlantedHalfEye(cx, cy, radius, isRight, style, blink) {
       ctx.save();
@@ -2346,7 +2410,7 @@
         ctx.lineTo(radius * 1.25, radius * 1.3);
         ctx.lineTo(-radius * 1.25, radius * 1.3);
       } else {
-        // Paupière douce légèrement bombée et inclinée (fidèle au visuel Violet Thinking)
+        // Paupière douce légèrement bombée et inclinée
         const outerY = -radius * 0.16 + blinkDrop;
         const innerY = radius * 0.08 + blinkDrop * 0.5;
         ctx.moveTo(-radius * 1.25, outerY);
@@ -2357,6 +2421,16 @@
       ctx.closePath();
       ctx.clip();
 
+      // Dégradé volumétrique rouge ardent Pixar
+      if (style === 'serious') {
+        const g = ctx.createLinearGradient(0, -radius * 0.7, 0, radius);
+        g.addColorStop(0, '#ff858d');
+        g.addColorStop(0.32, '#ff2d3b');
+        g.addColorStop(0.85, '#e11d2e');
+        g.addColorStop(1, '#991b1b');
+        ctx.fillStyle = g;
+      }
+
       // Forme arrondie inférieure lumineuse
       ctx.beginPath();
       if (style === 'serious') {
@@ -2365,6 +2439,11 @@
         ctx.ellipse(0, -radius * 0.02, radius * 1.02, radius * 0.88, 0, 0, Math.PI * 2);
       }
       ctx.fill();
+
+      // Reflet spéculaire perçant côté externe
+      if (style === 'serious' && blink < 0.45) {
+        drawPixarCatchlight(-radius * 0.45, -radius * 0.06 + blinkDrop * 0.4, 9.5, 4.2, 0.48);
+      }
       ctx.restore();
     }
 
@@ -2374,15 +2453,22 @@
       const centerX = 180;
       const gx = appState.gazeX * 8;
       const gy = appState.gazeY * 6;
+      const talkPulse = appState.tts.speaking ? 1 + Math.sin(now / 115) * 0.024 : 1;
+      const spX = (appState.eyeSpring?.scaleX || 1) * talkPulse;
+      const spY = (appState.eyeSpring?.scaleY || 1) * talkPulse;
 
       ctx.save();
+      ctx.translate(centerX, 178);
+      ctx.scale(spX, spY);
+      ctx.translate(-centerX, -178);
+
       ctx.shadowColor = color;
-      ctx.shadowBlur = emotion === 'serious' ? 28 : 24;
+      ctx.shadowBlur = emotion === 'serious' ? 28 : 22;
       ctx.fillStyle = color;
       ctx.strokeStyle = color;
 
       // =======================================================================
-      // 1. IDLE (BLANC — ou mode FATIGUÉ automatique si batterie <= 10 %)
+      // 1. IDLE (BLANC PIXAR EVE — ou mode FATIGUÉ automatique si batterie <= 10 %)
       // =======================================================================
       if (emotion === 'idle') {
         if (appState.battery <= 10) {
@@ -2397,16 +2483,34 @@
         const baseH = 98;
         const h = Math.max(8, baseH * (1 - appState.blinkValue * 0.92));
 
-        drawRoundedRect(centerX - eyeOffset - w / 2 + gx, cy - h / 2 + gy, w, h, 34);
+        const eyeGrad = ctx.createLinearGradient(0, cy - h / 2 + gy, 0, cy + h / 2 + gy);
+        eyeGrad.addColorStop(0, '#ffffff');
+        eyeGrad.addColorStop(0.65, '#f4f7fb');
+        eyeGrad.addColorStop(1, '#cfd9e8');
+        ctx.fillStyle = eyeGrad;
+
+        const leftX = centerX - eyeOffset - w / 2 + gx;
+        const rightX = centerX + eyeOffset - w / 2 + gx;
+        const topY = cy - h / 2 + gy;
+
+        drawRoundedRect(leftX, topY, w, h, 34);
         ctx.fill();
-        drawRoundedRect(centerX + eyeOffset - w / 2 + gx, cy - h / 2 + gy, w, h, 34);
+        drawRoundedRect(rightX, topY, w, h, 34);
         ctx.fill();
 
-        // Sourire blanc net et centré
-        ctx.lineWidth = 9;
+        // Reflets spéculaires Pixar discrets (uniquement quand les yeux sont ouverts)
+        if (h > 34) {
+          drawPixarCatchlight(leftX + 20, topY + 21, 9, 5.2, 0.92);
+          drawPixarCatchlight(rightX + 20, topY + 21, 9, 5.2, 0.92);
+        }
+
+        // Sourire blanc net et centré (légèrement animé quand la peluche parle)
+        const mouthBounce = appState.tts.speaking ? Math.abs(Math.sin(now / 95)) * 4 : 0;
+        ctx.strokeStyle = '#f8fafc';
+        ctx.lineWidth = 8.5;
         ctx.lineCap = 'round';
         ctx.beginPath();
-        ctx.arc(centerX + gx * 0.35, 224 + floatY * 0.5 + gy * 0.3, 34, Math.PI * 0.22, Math.PI * 0.78);
+        ctx.arc(centerX + gx * 0.35, 224 + floatY * 0.5 + gy * 0.3 + mouthBounce * 0.5, 34, Math.PI * 0.22, Math.PI * 0.78);
         ctx.stroke();
 
         ctx.restore();
@@ -2414,7 +2518,7 @@
       }
 
       // =======================================================================
-      // 2. SURPRISED (JAUNE — yeux en étoile ✦ ✦ avec clignement + bouche ouverte ovale jaune)
+      // 2. SURPRISED (JAUNE PIXAR — yeux en étoile ✦ ✦ avec clignement + bouche ouverte ovale)
       // =======================================================================
       if (emotion === 'surprised') {
         const twinkle = 1 + Math.sin(now / 150) * 0.04;
@@ -2424,14 +2528,31 @@
         const starRx = 56 * twinkle;
         const starRy = 62 * twinkle * blinkScale;
 
-        drawFourPointStar(centerX - eyeOffset + gx * 0.5, cy + gy * 0.5, starRx, starRy, 0.24);
-        drawFourPointStar(centerX + eyeOffset + gx * 0.5, cy + gy * 0.5, starRx, starRy, 0.24);
+        for (const side of [-1, 1]) {
+          const sx = centerX + side * eyeOffset + gx * 0.5;
+          const sy = cy + gy * 0.5;
+          const sg = ctx.createRadialGradient(sx, sy - 6, 4, sx, sy, Math.max(starRx, 28));
+          sg.addColorStop(0, '#fffdf0');
+          sg.addColorStop(0.35, '#ffe066');
+          sg.addColorStop(0.82, '#fbbf24');
+          sg.addColorStop(1, '#f59e0b');
+          ctx.fillStyle = sg;
+          drawFourPointStar(sx, sy, starRx, starRy, 0.24);
+          if (blinkScale > 0.45) {
+            drawPixarCatchlight(sx - 6, sy - 10, 7, 4.5, 0.78);
+          }
+        }
 
         // Bouche ouverte ovale jaune brillante centrée sous les yeux étoilés
         const mx = centerX + gx * 0.3;
         const my = 248 + gy * 0.3;
         const mrx = 23 * (1 + Math.sin(now / 150 + 0.8) * 0.03);
         const mry = 29 * (1 + Math.sin(now / 150 + 0.8) * 0.03);
+        const mg = ctx.createRadialGradient(mx - 4, my - 8, 3, mx, my, mry);
+        mg.addColorStop(0, '#fff7cc');
+        mg.addColorStop(0.55, '#ffd84d');
+        mg.addColorStop(1, '#f59e0b');
+        ctx.fillStyle = mg;
 
         ctx.beginPath();
         ctx.ellipse(mx, my, mrx, mry, 0, 0, Math.PI * 2);
@@ -2461,11 +2582,10 @@
       // 4. THINKING (VIOLET — deux yeux demi-lune inclinés qui regardent de côté ↔)
       // =======================================================================
       if (emotion === 'thinking') {
-        // Regard qui glisse sur le côté gauche <-> droit avec une petite pause de réflexion de chaque côté
         const glance = Math.tanh(Math.sin(now / 1200) * 2.1); // -1 (gauche) .. +1 (droite)
         const glanceX = glance * 24;
         const tiltRad = -glance * 0.14;
-        const verticalShift = glance * 9; // œil droit légèrement plus haut quand il regarde à droite (fidèle au visuel)
+        const verticalShift = glance * 9;
         const cy = 176 + floatY * 0.4;
         const eyeOffset = 74;
 
@@ -2487,15 +2607,15 @@
           appState.blinkValue
         );
 
-        // Petites orbes violettes qui tournoient en bas
+        // Petites orbes violettes vitrifiées qui tournoient en bas
         for (let i = 0; i < 3; i++) {
           const angle = now / 480 + (i * Math.PI * 2) / 3;
           const dx = centerX + Math.cos(angle) * 26;
           const dy = 266 + Math.sin(angle) * 6;
-          const alpha = 0.25 + ((Math.sin(angle) + 1) / 2) * 0.65;
-          ctx.fillStyle = `rgba(192, 108, 255, ${alpha.toFixed(2)})`;
+          const alpha = 0.28 + ((Math.sin(angle) + 1) / 2) * 0.68;
+          ctx.fillStyle = `rgba(216, 150, 255, ${alpha.toFixed(2)})`;
           ctx.beginPath();
-          ctx.arc(dx, dy, 4.5, 0, Math.PI * 2);
+          ctx.arc(dx, dy, 4.6, 0, Math.PI * 2);
           ctx.fill();
         }
 
@@ -2504,30 +2624,49 @@
       }
 
       // =======================================================================
-      // 5. HAPPY (VERT ÉMERAUDE — arcs joyeux ^ ^ + joues rosées)
+      // 5. HAPPY (VERT APPLE ÉMERAUDE — arcs joyeux volumétriques ^ ^ + joues rosées)
       // =======================================================================
       if (emotion === 'happy') {
         const cy = 178 + floatY;
         const eyeOffset = 64;
+        const lx = centerX - eyeOffset + gx * 0.4;
+        const rx = centerX + eyeOffset + gx * 0.4;
+        const ay = cy + 12 + gy * 0.4;
 
-        ctx.lineWidth = 12;
         ctx.lineCap = 'round';
+        // Couche externe lumineuse émeraude
+        ctx.strokeStyle = '#30d158';
+        ctx.lineWidth = 13;
         ctx.beginPath();
-        ctx.arc(centerX - eyeOffset + gx * 0.4, cy + 12 + gy * 0.4, 30, Math.PI * 1.12, Math.PI * 1.88, false);
+        ctx.arc(lx, ay, 30, Math.PI * 1.12, Math.PI * 1.88, false);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(rx, ay, 30, Math.PI * 1.12, Math.PI * 1.88, false);
         ctx.stroke();
 
-        ctx.beginPath();
-        ctx.arc(centerX + eyeOffset + gx * 0.4, cy + 12 + gy * 0.4, 30, Math.PI * 1.12, Math.PI * 1.88, false);
-        ctx.stroke();
-
+        // Reflet spéculaire clair au cœur de l'arc
         ctx.save();
-        ctx.shadowBlur = 10;
-        ctx.fillStyle = 'rgba(251, 113, 133, 0.35)';
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = 'rgba(212, 255, 224, 0.72)';
+        ctx.lineWidth = 4.5;
         ctx.beginPath();
-        ctx.ellipse(centerX - eyeOffset - 16, cy + 36, 15, 7, 0, 0, Math.PI * 2);
+        ctx.arc(lx, ay - 1, 30, Math.PI * 1.24, Math.PI * 1.76, false);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(rx, ay - 1, 30, Math.PI * 1.24, Math.PI * 1.76, false);
+        ctx.stroke();
+        ctx.restore();
+
+        // Joues rosées douces style Pixar
+        ctx.save();
+        ctx.shadowBlur = 12;
+        ctx.shadowColor = 'rgba(255, 100, 130, 0.45)';
+        ctx.fillStyle = 'rgba(255, 115, 145, 0.36)';
+        ctx.beginPath();
+        ctx.ellipse(centerX - eyeOffset - 16, cy + 36, 16, 7.5, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.beginPath();
-        ctx.ellipse(centerX + eyeOffset + 16, cy + 36, 15, 7, 0, 0, Math.PI * 2);
+        ctx.ellipse(centerX + eyeOffset + 16, cy + 36, 16, 7.5, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
 
@@ -2536,22 +2675,39 @@
       }
 
       // =======================================================================
-      // 6. LISTENING (CYAN — yeux attentifs + onde vocale réactive)
+      // 6. LISTENING (CYAN APPLE INTELLIGENCE — yeux attentifs volumétriques + égaliseur)
       // =======================================================================
       const cy = 166 + floatY;
       const eyeOffset = 66;
-      const w = 56;
-      const h = Math.max(8, 82 * (1 - appState.blinkValue * 0.92));
+      const w = 58;
+      const h = Math.max(8, 84 * (1 - appState.blinkValue * 0.92));
+      const leftX = centerX - eyeOffset - w / 2 + gx;
+      const rightX = centerX + eyeOffset - w / 2 + gx;
+      const topY = cy - h / 2 + gy;
 
-      drawRoundedRect(centerX - eyeOffset - w / 2 + gx, cy - h / 2 + gy, w, h, 28);
+      const cyanGrad = ctx.createLinearGradient(0, topY, 0, topY + h);
+      cyanGrad.addColorStop(0, '#e0f7ff');
+      cyanGrad.addColorStop(0.32, '#5ce1ff');
+      cyanGrad.addColorStop(0.85, '#0ea5e9');
+      cyanGrad.addColorStop(1, '#0284c7');
+      ctx.fillStyle = cyanGrad;
+
+      drawRoundedRect(leftX, topY, w, h, 29);
       ctx.fill();
-      drawRoundedRect(centerX + eyeOffset - w / 2 + gx, cy - h / 2 + gy, w, h, 28);
+      drawRoundedRect(rightX, topY, w, h, 29);
       ctx.fill();
 
-      ctx.lineWidth = 3.5;
+      if (h > 30) {
+        drawPixarCatchlight(leftX + 18, topY + 18, 8, 4.6, 0.88);
+        drawPixarCatchlight(rightX + 18, topY + 18, 8, 4.6, 0.88);
+      }
+
+      ctx.strokeStyle = '#5ce1ff';
+      ctx.lineWidth = 4;
       ctx.lineCap = 'round';
       for (let i = -4; i <= 4; i++) {
-        const amp = 8 + Math.abs(Math.sin(now / 130 + i * 0.7)) * 20;
+        const envelope = 1 - Math.abs(i) * 0.12;
+        const amp = (8 + Math.abs(Math.sin(now / 125 + i * 0.72)) * 22) * envelope;
         const x = centerX + i * 12;
         ctx.beginPath();
         ctx.moveTo(x, 266 - amp / 2);
@@ -2986,49 +3142,45 @@
     }
 
     function getBatteryColor(level) {
-      if (level <= 15) return '#ff3b47';
-      if (level <= 30) return '#f59e0b';
-      return '#34d399';
+      if (level <= 15) return '#ff453a';
+      if (level <= 30) return '#ff9f0a';
+      return '#30d158';
     }
 
     /**
-     * Icône batterie vectorielle + pourcentage (vert > 30 %, orange 16-30 %, rouge <= 15 %).
+     * Icône batterie Apple iOS / WatchOS épurée + pourcentage (vert > 30 %, orange 16-30 %, rouge <= 15 %).
      */
-    function drawBatteryIndicator(x, y, level, fontSize = 18) {
+    function drawBatteryIndicator(x, y, level, fontSize = 14) {
       const safeLevel = Math.max(0, Math.min(100, Math.round(level)));
       const color = getBatteryColor(safeLevel);
-      const bw = 34;
-      const bh = 18;
+      const bw = 32;
+      const bh = 16;
 
       ctx.save();
-      ctx.strokeStyle = safeLevel <= 15 ? '#94a3b8' : color;
-      ctx.lineWidth = 2;
-      drawRoundedRect(x, y - bh / 2, bw, bh, 4);
+      ctx.strokeStyle = 'rgba(235, 235, 245, 0.45)';
+      ctx.lineWidth = 1.6;
+      drawRoundedRect(x, y - bh / 2, bw, bh, 5);
       ctx.stroke();
 
-      // Borne positive à droite
-      ctx.fillStyle = safeLevel <= 15 ? '#94a3b8' : color;
-      drawRoundedRect(x + bw + 2, y - 4, 3, 8, 1.5);
+      // Borne positive discrète à droite
+      ctx.fillStyle = 'rgba(235, 235, 245, 0.45)';
+      drawRoundedRect(x + bw + 2, y - 3.2, 2.6, 6.4, 1.3);
       ctx.fill();
 
-      // Barre interne proportionnelle
-      const fillW = Math.max(safeLevel > 0 ? 4 : 0, ((bw - 6) * safeLevel) / 100);
+      // Remplissage interne net (style iOS)
+      const fillW = Math.max(safeLevel > 0 ? 4 : 0, ((bw - 5) * safeLevel) / 100);
       if (fillW > 0) {
         ctx.fillStyle = color;
-        ctx.shadowColor = color;
-        ctx.shadowBlur = 8;
-        drawRoundedRect(x + 3, y - bh / 2 + 3, fillW, bh - 6, 2);
+        drawRoundedRect(x + 2.5, y - bh / 2 + 2.5, fillW, bh - 5, 2.8);
         ctx.fill();
       }
 
-      // Pourcentage
-      ctx.shadowBlur = 6;
-      ctx.shadowColor = color;
-      ctx.fillStyle = color;
-      ctx.font = `700 ${fontSize}px Inter, system-ui, sans-serif`;
+      // Pourcentage net SF Pro
+      ctx.fillStyle = safeLevel <= 15 ? '#ff453a' : '#f5f5f7';
+      ctx.font = `600 ${fontSize}px ${SF_FONT}`;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillText(`${safeLevel}%`, x + bw + 11, y + 1);
+      ctx.fillText(`${safeLevel}%`, x + bw + 9, y + 0.5);
       ctx.restore();
     }
 
@@ -3132,49 +3284,47 @@
     }
 
     // =========================================================================
-    // MENU TACTILE AUTONOME 360x360 (ZÉRO SMARTPHONE) :
+    // MENU TACTILE AUTONOME 360x360 — DESIGN APPLE WATCHOS (MATTE CARBON + SF SYMBOLS)
     // - Page 1 : LIBRE, COURS, HISTOIRE, NIVEAU XP
-    // - Page 2 : FOCUS, PAUSE, DÉFI 5 PTS, BOSS FINAL
-    // - Vue NIVEAU XP : effet WAHOO + 6 animations uniques par niveau + accessoires
-    // - Vue COURS : swipe Matières -> swipe Fiches + filtre Maîtrise -> Lancer Quiz/Feynman/Socratique/Boss
+    // - Page 2 : BOUTIQUE 3D, DÉFI 5 PTS, FOCUS, PAUSE
     // =========================================================================
     const MENU_HOME_PAGES = [
       [
-        { id: 'libre', label: 'LIBRE', x: 56, y: 80, w: 116, h: 96, color: '#38bdf8', bg: 'rgba(14, 58, 86, 0.52)' },
-        { id: 'cours', label: 'COURS', x: 188, y: 80, w: 116, h: 96, color: '#a855f7', bg: 'rgba(59, 24, 96, 0.52)' },
-        { id: 'histoire', label: 'HISTOIRE', x: 56, y: 186, w: 116, h: 96, color: '#818cf8', bg: 'rgba(34, 32, 92, 0.56)' },
-        { id: 'xp', label: 'NIVEAU XP', x: 188, y: 186, w: 116, h: 96, color: '#fbbf24', bg: 'rgba(84, 56, 12, 0.52)' }
+        { id: 'libre', label: 'Libre', x: 56, y: 80, w: 116, h: 96, color: '#0a84ff', colorDark: '#0062d6' },
+        { id: 'cours', label: 'Cours', x: 188, y: 80, w: 116, h: 96, color: '#bf5af2', colorDark: '#9534d4' },
+        { id: 'histoire', label: 'Histoire', x: 56, y: 186, w: 116, h: 96, color: '#5e5ce6', colorDark: '#3c3abf' },
+        { id: 'xp', label: 'Niveau XP', x: 188, y: 186, w: 116, h: 96, color: '#ffd60a', colorDark: '#e09a00' }
       ],
       [
-        { id: 'shop', label: 'BOUTIQUE', x: 56, y: 80, w: 116, h: 96, color: '#f472b6', bg: 'rgba(88, 22, 62, 0.52)' },
-        { id: 'defi', label: 'DÉFI 5 PTS', x: 188, y: 80, w: 116, h: 96, color: '#fb923c', bg: 'rgba(90, 40, 12, 0.52)' },
-        { id: 'focus', label: 'FOCUS', x: 56, y: 186, w: 116, h: 96, color: '#ff4554', bg: 'rgba(92, 18, 28, 0.52)' },
-        { id: 'pause', label: 'PAUSE', x: 188, y: 186, w: 116, h: 96, color: '#34d399', bg: 'rgba(14, 72, 48, 0.52)' }
+        { id: 'shop', label: 'Boutique', x: 56, y: 80, w: 116, h: 96, color: '#ff375f', colorDark: '#d61c46' },
+        { id: 'defi', label: 'Défi 5 pts', x: 188, y: 80, w: 116, h: 96, color: '#ff9f0a', colorDark: '#db6c00' },
+        { id: 'focus', label: 'Focus', x: 56, y: 186, w: 116, h: 96, color: '#ff453a', colorDark: '#d42018' },
+        { id: 'pause', label: 'Pause', x: 188, y: 186, w: 116, h: 96, color: '#30d158', colorDark: '#199e3d' }
       ]
     ];
 
     const COURSE_FILTER_PILLS = [
-      { key: 'all', label: 'Tout', x: 56, y: 66, w: 56, h: 26, color: '#38bdf8' },
-      { key: 0, label: '0', x: 118, y: 66, w: 42, h: 26, color: '#94a3b8' },
-      { key: 1, label: '1', x: 166, y: 66, w: 42, h: 26, color: '#f43f5e' },
-      { key: 2, label: '2', x: 214, y: 66, w: 42, h: 26, color: '#f59e0b' },
-      { key: 3, label: '3', x: 262, y: 66, w: 42, h: 26, color: '#22c55e' }
+      { key: 'all', label: 'Tout', x: 56, y: 66, w: 56, h: 26, color: '#0a84ff' },
+      { key: 0, label: '0', x: 118, y: 66, w: 42, h: 26, color: '#8e8e93' },
+      { key: 1, label: '1', x: 166, y: 66, w: 42, h: 26, color: '#ff453a' },
+      { key: 2, label: '2', x: 214, y: 66, w: 42, h: 26, color: '#ff9f0a' },
+      { key: 3, label: '3', x: 262, y: 66, w: 42, h: 26, color: '#30d158' }
     ];
 
     const COURSE_LAUNCH_TILES = [
-      { id: 'quiz', label: 'QUIZ', icon: '🎯', x: 56, y: 112, w: 116, h: 82, color: '#38bdf8', bg: 'rgba(14, 58, 86, 0.56)' },
-      { id: 'feynman', label: 'FEYNMAN', icon: '🧸', x: 188, y: 112, w: 116, h: 82, color: '#a855f7', bg: 'rgba(59, 24, 96, 0.56)' },
-      { id: 'socratique', label: 'SOCRATE', icon: '💡', x: 56, y: 204, w: 116, h: 82, color: '#34d399', bg: 'rgba(14, 72, 48, 0.56)' },
-      { id: 'challenge', label: 'BOSS / DÉFI', icon: '⚔️', x: 188, y: 204, w: 116, h: 82, color: '#ff2a36', bg: 'rgba(96, 14, 24, 0.58)' }
+      { id: 'quiz', label: 'Quiz', x: 56, y: 112, w: 116, h: 82, color: '#0a84ff', colorDark: '#0062d6' },
+      { id: 'feynman', label: 'Feynman', x: 188, y: 112, w: 116, h: 82, color: '#bf5af2', colorDark: '#9534d4' },
+      { id: 'socratique', label: 'Socrate', x: 56, y: 204, w: 116, h: 82, color: '#30d158', colorDark: '#199e3d' },
+      { id: 'challenge', label: 'Boss / Défi', x: 188, y: 204, w: 116, h: 82, color: '#ff453a', colorDark: '#d42018' }
     ];
 
     const LEVEL_THEMES = [
-      { minLvl: 1, title: 'Apprenti Curieux', color: '#38bdf8', glow: '#0ea5e9', style: 'sparks' },
-      { minLvl: 2, title: 'Explorateur', color: '#34d399', glow: '#10b981', style: 'aurora' },
-      { minLvl: 3, title: 'Détective Malin', color: '#c084fc', glow: '#9333ea', style: 'constellation' },
-      { minLvl: 4, title: 'Champion', color: '#fbbf24', glow: '#f59e0b', style: 'sunburst' },
-      { minLvl: 5, title: 'Maître Galactique', color: '#f472b6', glow: '#ec4899', style: 'galaxy' },
-      { minLvl: 6, title: 'Légende Cosmique', color: '#fde047', glow: '#38bdf8', style: 'supernova' }
+      { minLvl: 1, title: 'Apprenti Curieux', color: '#0a84ff', glow: '#38bdf8', style: 'sparks' },
+      { minLvl: 2, title: 'Explorateur', color: '#30d158', glow: '#34d399', style: 'aurora' },
+      { minLvl: 3, title: 'Détective Malin', color: '#bf5af2', glow: '#a855f7', style: 'constellation' },
+      { minLvl: 4, title: 'Champion', color: '#ffd60a', glow: '#f59e0b', style: 'sunburst' },
+      { minLvl: 5, title: 'Maître Galactique', color: '#ff375f', glow: '#f472b6', style: 'galaxy' },
+      { minLvl: 6, title: 'Légende Cosmique', color: '#ffd60a', glow: '#0a84ff', style: 'supernova' }
     ];
 
     function getLevelTheme(level = 1) {
@@ -3253,148 +3403,251 @@
       return { subject: current, cards };
     }
 
-    function drawMenuTileIcon(id, cx, cy, color) {
+    /**
+     * Tuile Apple WatchOS mate (#1c1c1e, bordure verre subtile 1px, sans contour néon agressif).
+     */
+    function drawWatchTileCard(x, y, w, h, r, accentColor, isActive = false) {
       ctx.save();
-      ctx.strokeStyle = color;
-      ctx.fillStyle = color;
-      ctx.lineWidth = 3;
+      const grad = ctx.createLinearGradient(x, y, x, y + h);
+      grad.addColorStop(0, isActive ? '#2b2b30' : '#242428');
+      grad.addColorStop(1, isActive ? '#1c1c21' : '#161619');
+      ctx.fillStyle = grad;
+      drawRoundedRect(x, y, w, h, r);
+      ctx.fill();
+
+      // Légère teinte ambiante quand le mode est actif
+      if (isActive && accentColor) {
+        ctx.save();
+        drawRoundedRect(x, y, w, h, r);
+        ctx.clip();
+        const tint = ctx.createRadialGradient(x + w / 2, y + 36, 4, x + w / 2, y + 36, 72);
+        tint.addColorStop(0, `${accentColor}30`);
+        tint.addColorStop(1, `${accentColor}00`);
+        ctx.fillStyle = tint;
+        ctx.fillRect(x, y, w, h);
+        ctx.restore();
+      }
+
+      ctx.strokeStyle = isActive && accentColor ? accentColor : 'rgba(255, 255, 255, 0.11)';
+      ctx.lineWidth = isActive ? 2 : 1;
+      drawRoundedRect(x, y, w, h, r);
+      ctx.stroke();
+
+      // Pastille active WatchOS en haut à droite
+      if (isActive && accentColor) {
+        ctx.fillStyle = accentColor;
+        ctx.shadowColor = accentColor;
+        ctx.shadowBlur = 6;
+        ctx.beginPath();
+        ctx.arc(x + w - 13, y + 13, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    /**
+     * Pastille circulaire Apple colorée avec symbole SF Symbols blanc plein et ultra-net.
+     */
+    function drawAppleBadgeIcon(id, cx, cy, colorTop, colorBottom, radius = 21) {
+      ctx.save();
+      const bg = ctx.createLinearGradient(cx, cy - radius, cx, cy + radius);
+      bg.addColorStop(0, colorTop);
+      bg.addColorStop(1, colorBottom || colorTop);
+      ctx.fillStyle = bg;
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.35)';
+      ctx.shadowBlur = 8;
+      ctx.shadowOffsetY = 3;
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetY = 0;
+
+      // Reflet de verre Apple très discret en haut de la pastille
+      const gloss = ctx.createLinearGradient(cx, cy - radius, cx, cy);
+      gloss.addColorStop(0, 'rgba(255, 255, 255, 0.28)');
+      gloss.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      ctx.fillStyle = gloss;
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius - 0.5, Math.PI, 0, false);
+      ctx.closePath();
+      ctx.fill();
+
+      // Symbole SF blanc net à l'intérieur
+      const s = radius / 21;
+      ctx.translate(cx, cy);
+      ctx.scale(s, s);
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#ffffff';
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      ctx.shadowColor = color;
-      ctx.shadowBlur = 10;
 
       if (id === 'libre') {
-        const by = cy - 2;
-        const rx = 21;
-        const ry = 17;
-        const startA = 2.38;
-        const endA = 1.88 + Math.PI * 2;
-        const startX = cx + rx * Math.cos(startA);
-        const startY = by + ry * Math.sin(startA);
+        // Bulle de discussion pleine façon iMessage
         ctx.beginPath();
-        ctx.ellipse(cx, by, rx, ry, 0, startA, endA, false);
-        ctx.quadraticCurveTo(cx - 11.5, cy + 17.5, cx - 17.5, cy + 19);
-        ctx.quadraticCurveTo(cx - 14.5, cy + 14, startX, startY);
+        ctx.ellipse(0, -1, 11, 8.8, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(-4, 6);
+        ctx.lineTo(-10.5, 10.5);
+        ctx.lineTo(-8.2, 3.8);
         ctx.closePath();
-        ctx.stroke();
+        ctx.fill();
+        // 3 petits points teintés à l'intérieur
+        ctx.fillStyle = colorBottom || colorTop;
+        for (const dx of [-4.2, 0, 4.2]) {
+          ctx.beginPath();
+          ctx.arc(dx, -1, 1.35, 0, Math.PI * 2);
+          ctx.fill();
+        }
       } else if (id === 'cours' || id === 'travail') {
+        // Livre ouvert SF Symbols plein
         ctx.beginPath();
-        ctx.moveTo(cx, cy - 12);
-        ctx.quadraticCurveTo(cx - 12, cy - 18, cx - 22, cy - 13);
-        ctx.lineTo(cx - 22, cy + 14);
-        ctx.quadraticCurveTo(cx - 12, cy + 10, cx, cy + 16);
-        ctx.quadraticCurveTo(cx + 12, cy + 10, cx + 22, cy + 14);
-        ctx.lineTo(cx + 22, cy - 13);
-        ctx.quadraticCurveTo(cx + 12, cy - 18, cx, cy - 12);
-        ctx.moveTo(cx, cy - 12);
-        ctx.lineTo(cx, cy + 16);
-        ctx.stroke();
-      } else if (id === 'histoire') {
-        // Vrai croissant de lune parfait en courbes de Bézier (zéro croisement) + 2 petites étoiles
-        ctx.beginPath();
-        ctx.moveTo(cx + 2, cy - 17);
-        ctx.bezierCurveTo(cx - 19, cy - 16, cx - 22, cy + 16, cx + 2, cy + 17);
-        ctx.bezierCurveTo(cx - 9, cy + 11, cx - 9, cy - 11, cx + 2, cy - 17);
+        ctx.moveTo(-1, -6.5);
+        ctx.quadraticCurveTo(-6, -9.5, -11, -7);
+        ctx.lineTo(-11, 7.5);
+        ctx.quadraticCurveTo(-6, 5.2, -1, 8.2);
         ctx.closePath();
-        ctx.stroke();
-        drawFourPointStar(cx + 12, cy - 9, 5.2, 5.2, 0.28);
-        drawFourPointStar(cx + 17, cy + 4, 3.6, 3.6, 0.28);
-      } else if (id === 'shop') {
-        // Sac boutique néon épuré + étoile au centre
-        drawRoundedRect(cx - 15, cy - 7, 30, 24, 6);
-        ctx.stroke();
+        ctx.fill();
         ctx.beginPath();
-        ctx.arc(cx, cy - 7, 8, Math.PI, 0, false);
-        ctx.stroke();
-        drawFourPointStar(cx, cy + 5, 5.5, 5.5, 0.3);
+        ctx.moveTo(1, -6.5);
+        ctx.quadraticCurveTo(6, -9.5, 11, -7);
+        ctx.lineTo(11, 7.5);
+        ctx.quadraticCurveTo(6, 5.2, 1, 8.2);
+        ctx.closePath();
+        ctx.fill();
+      } else if (id === 'histoire') {
+        // Croissant de lune plein ultra-net + 2 étoiles scintillantes
+        ctx.beginPath();
+        ctx.moveTo(1.5, -10.5);
+        ctx.bezierCurveTo(-11, -10, -12.5, 10, 1.5, 10.5);
+        ctx.bezierCurveTo(-5.8, 7.2, -5.8, -7.2, 1.5, -10.5);
+        ctx.closePath();
+        ctx.fill();
+        drawFourPointStar(7.5, -5.5, 3.5, 3.5, 0.28);
+        drawFourPointStar(10.5, 2.8, 2.3, 2.3, 0.28);
       } else if (id === 'xp') {
-        // Grande étoile brillante XP
-        drawFourPointStar(cx, cy, 18, 18, 0.34);
+        // Étoile SF pleine éclatante
+        drawFourPointStar(0, 0, 11.5, 11.5, 0.36);
+      } else if (id === 'shop') {
+        // Sac Apple Store plein
+        ctx.lineWidth = 2.1;
         ctx.beginPath();
-        ctx.arc(cx, cy, 21, 0, Math.PI * 2);
-        ctx.lineWidth = 1.6;
+        ctx.arc(0, -4.5, 4.6, Math.PI, 0, false);
         ctx.stroke();
+        drawRoundedRect(-9, -4.2, 18, 14.2, 3.8);
+        ctx.fill();
+        ctx.fillStyle = colorBottom || colorTop;
+        drawFourPointStar(0, 3, 3.8, 3.8, 0.3);
+      } else if (id === 'defi' || id === 'challenge') {
+        // Éclair SF plein ultra dynamique
+        ctx.beginPath();
+        ctx.moveTo(1.8, -11.2);
+        ctx.lineTo(-8, 1.2);
+        ctx.lineTo(-0.8, 1.2);
+        ctx.lineTo(-2.6, 11.2);
+        ctx.lineTo(8, -1.6);
+        ctx.lineTo(0.8, -1.6);
+        ctx.closePath();
+        ctx.fill();
       } else if (id === 'focus') {
+        // Chronomètre SF WatchOS
+        ctx.lineWidth = 2.2;
         ctx.beginPath();
-        ctx.arc(cx, cy + 3, 17, 0, Math.PI * 2);
+        ctx.arc(0, 1.8, 8.6, 0, Math.PI * 2);
         ctx.stroke();
         ctx.beginPath();
-        ctx.moveTo(cx - 6, cy - 18);
-        ctx.lineTo(cx + 6, cy - 18);
-        ctx.moveTo(cx, cy - 18);
-        ctx.lineTo(cx, cy - 14);
-        ctx.moveTo(cx + 12, cy - 9);
-        ctx.lineTo(cx + 16, cy - 13);
-        ctx.moveTo(cx, cy + 3);
-        ctx.lineTo(cx, cy - 6);
+        ctx.moveTo(-3.4, -10.4);
+        ctx.lineTo(3.4, -10.4);
+        ctx.moveTo(0, -10.4);
+        ctx.lineTo(0, -7);
+        ctx.moveTo(6.6, -5.2);
+        ctx.lineTo(9.2, -7.8);
+        ctx.moveTo(0, 1.8);
+        ctx.lineTo(0, -3.2);
         ctx.stroke();
       } else if (id === 'pause') {
+        // Poumons / respiration zen SF
+        ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.moveTo(cx, cy - 18);
-        ctx.lineTo(cx, cy + 1);
-        ctx.moveTo(cx, cy - 4);
-        ctx.lineTo(cx - 8, cy + 2);
-        ctx.moveTo(cx, cy - 4);
-        ctx.lineTo(cx + 8, cy + 2);
+        ctx.moveTo(0, -9.8);
+        ctx.lineTo(0, 0.5);
+        ctx.moveTo(0, -2.5);
+        ctx.lineTo(-4.2, 1);
+        ctx.moveTo(0, -2.5);
+        ctx.lineTo(4.2, 1);
         ctx.stroke();
         ctx.beginPath();
-        ctx.moveTo(cx - 4, cy - 10);
-        ctx.bezierCurveTo(cx - 20, cy - 12, cx - 24, cy + 8, cx - 18, cy + 17);
-        ctx.quadraticCurveTo(cx - 10, cy + 20, cx - 4, cy + 12);
+        ctx.moveTo(-2.2, -5);
+        ctx.bezierCurveTo(-11, -6.2, -12.5, 4.5, -9.2, 9.2);
+        ctx.quadraticCurveTo(-5, 10.6, -2.2, 6.2);
         ctx.closePath();
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(2.2, -5);
+        ctx.bezierCurveTo(11, -6.2, 12.5, 4.5, 9.2, 9.2);
+        ctx.quadraticCurveTo(5, 10.6, 2.2, 6.2);
+        ctx.closePath();
+        ctx.fill();
+      } else if (id === 'quiz') {
+        // Cible SF (Quiz)
+        ctx.lineWidth = 2.1;
+        ctx.beginPath();
+        ctx.arc(0, 0, 9.2, 0, Math.PI * 2);
         ctx.stroke();
         ctx.beginPath();
-        ctx.moveTo(cx + 4, cy - 10);
-        ctx.bezierCurveTo(cx + 20, cy - 12, cx + 24, cy + 8, cx + 18, cy + 17);
-        ctx.quadraticCurveTo(cx + 10, cy + 20, cx + 4, cy + 12);
-        ctx.closePath();
+        ctx.arc(0, 0, 4.8, 0, Math.PI * 2);
         ctx.stroke();
-      } else if (id === 'defi') {
-        // Flamme / éclair défi
         ctx.beginPath();
-        ctx.moveTo(cx + 2, cy - 18);
-        ctx.lineTo(cx - 12, cy + 2);
-        ctx.lineTo(cx - 1, cy + 2);
-        ctx.lineTo(cx - 5, cy + 18);
-        ctx.lineTo(cx + 12, cy - 3);
-        ctx.lineTo(cx + 1, cy - 3);
-        ctx.closePath();
-        ctx.stroke();
-      } else if (id === 'boss') {
-        // Couronne de Boss Final
+        ctx.arc(0, 0, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (id === 'feynman') {
+        // Micro / prof Feynman (explique-moi)
+        drawRoundedRect(-4, -9.5, 8, 12.5, 4);
+        ctx.fill();
+        ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.moveTo(cx - 18, cy + 11);
-        ctx.lineTo(cx - 15, cy - 9);
-        ctx.lineTo(cx - 6, cy + 1);
-        ctx.lineTo(cx, cy - 14);
-        ctx.lineTo(cx + 6, cy + 1);
-        ctx.lineTo(cx + 15, cy - 9);
-        ctx.lineTo(cx + 18, cy + 11);
-        ctx.closePath();
+        ctx.arc(0, -1, 7.2, 0.15 * Math.PI, 0.85 * Math.PI, false);
         ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(0, 6.2);
+        ctx.lineTo(0, 10);
+        ctx.moveTo(-4, 10);
+        ctx.lineTo(4, 10);
+        ctx.stroke();
+      } else if (id === 'socratique') {
+        // Ampoule SF pleine (Socrate)
+        ctx.beginPath();
+        ctx.arc(0, -2.5, 7.2, Math.PI * 0.78, Math.PI * 2.22, false);
+        ctx.lineTo(3.6, 5.5);
+        ctx.lineTo(-3.6, 5.5);
+        ctx.closePath();
+        ctx.fill();
+        drawRoundedRect(-3.4, 7.2, 6.8, 2.6, 1.3);
+        ctx.fill();
       }
       ctx.restore();
     }
 
     function drawSideChevrons(hasPrev, hasNext, y = 184) {
       ctx.save();
-      ctx.lineWidth = 3;
+      ctx.lineWidth = 2.6;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       if (hasPrev) {
-        ctx.strokeStyle = 'rgba(226, 232, 240, 0.72)';
+        ctx.strokeStyle = 'rgba(235, 235, 245, 0.55)';
         ctx.beginPath();
-        ctx.moveTo(28, y - 10);
+        ctx.moveTo(27, y - 9);
         ctx.lineTo(18, y);
-        ctx.lineTo(28, y + 10);
+        ctx.lineTo(27, y + 9);
         ctx.stroke();
       }
       if (hasNext) {
-        ctx.strokeStyle = 'rgba(226, 232, 240, 0.72)';
+        ctx.strokeStyle = 'rgba(235, 235, 245, 0.55)';
         ctx.beginPath();
-        ctx.moveTo(332, y - 10);
+        ctx.moveTo(333, y - 9);
         ctx.lineTo(342, y);
-        ctx.lineTo(332, y + 10);
+        ctx.lineTo(333, y + 9);
         ctx.stroke();
       }
       ctx.restore();
@@ -3402,14 +3655,22 @@
 
     function drawBackChevron() {
       ctx.save();
-      ctx.strokeStyle = '#cbd5e1';
-      ctx.lineWidth = 3.2;
+      // Pilule retour WatchOS discrète et tactile
+      ctx.fillStyle = 'rgba(44, 44, 46, 0.88)';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
+      ctx.lineWidth = 1;
+      drawRoundedRect(156, 316, 48, 26, 13);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.strokeStyle = '#f5f5f7';
+      ctx.lineWidth = 2.4;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       ctx.beginPath();
-      ctx.moveTo(185, 319);
-      ctx.lineTo(173, 330);
-      ctx.lineTo(185, 341);
+      ctx.moveTo(183, 323);
+      ctx.lineTo(175, 329);
+      ctx.lineTo(183, 335);
       ctx.stroke();
       ctx.restore();
     }
@@ -3512,103 +3773,107 @@
       const xp = Number(g.xp || 0);
       const progXp = Number(g.levelProgressXp ?? (xp % 50));
       const maxXp = Number(g.nextLevelXp || 50);
-      const ratio = Math.max(0.03, Math.min(1, progXp / Math.max(1, maxXp)));
+      const ratio = Math.max(0.04, Math.min(1, progXp / Math.max(1, maxXp)));
       const theme = getLevelTheme(level);
-      const pulse = 1 + Math.sin(now / 360) * 0.035;
+      const pulse = 1 + Math.sin(now / 380) * 0.025;
 
-      // 1. Animation de fond unique selon le niveau
+      // 1. Animation d'ambiance unique par niveau (subtile façon Apple Watch)
       drawXpLevelBackground(now, level, theme);
 
-      // 2. Anneau de progression XP circulaire lumineux
+      // 2. Anneau Apple Fitness Activity Ring
       ctx.save();
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
-      ctx.lineWidth = 9;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.09)';
+      ctx.lineWidth = 11;
       ctx.beginPath();
-      ctx.arc(180, 180, 168, 0, Math.PI * 2);
+      ctx.arc(180, 180, 166, 0, Math.PI * 2);
       ctx.stroke();
 
       const startA = -Math.PI / 2;
       const endA = startA + Math.PI * 2 * ratio;
-      ctx.strokeStyle = theme.color;
-      ctx.lineWidth = 9;
+      const ringGrad = ctx.createLinearGradient(40, 40, 320, 320);
+      ringGrad.addColorStop(0, theme.color);
+      ringGrad.addColorStop(1, theme.glow);
+      ctx.strokeStyle = ringGrad;
+      ctx.lineWidth = 11;
       ctx.lineCap = 'round';
       ctx.shadowColor = theme.glow;
-      ctx.shadowBlur = 16;
+      ctx.shadowBlur = 12;
       ctx.beginPath();
-      ctx.arc(180, 180, 168, startA, endA);
+      ctx.arc(180, 180, 166, startA, endA);
       ctx.stroke();
 
-      // Orbe brillante à la pointe de progression
-      const tipX = 180 + Math.cos(endA) * 168;
-      const tipY = 180 + Math.sin(endA) * 168;
+      // Pointe lumineuse Apple Activity
+      const tipX = 180 + Math.cos(endA) * 166;
+      const tipY = 180 + Math.sin(endA) * 166;
+      ctx.shadowBlur = 0;
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
-      ctx.arc(tipX, tipY, 5.5, 0, Math.PI * 2);
+      ctx.arc(tipX, tipY, 4.2, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
 
-      // 3. Badge Niveau central effet WAHOO
+      // 3. Affichage Niveau central SF Pro + carte pilule WatchOS
       ctx.save();
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
 
       ctx.fillStyle = theme.color;
-      ctx.font = '700 11px Inter, system-ui, sans-serif';
-      ctx.fillText(`⭐ ${theme.title.toUpperCase()}`, 180, 62);
+      ctx.font = `700 11px ${SF_FONT}`;
+      ctx.fillText(theme.title.toUpperCase(), 180, 62);
 
       ctx.save();
-      ctx.translate(180, 114);
+      ctx.translate(180, 110);
       ctx.scale(pulse, pulse);
       ctx.fillStyle = '#ffffff';
       ctx.shadowColor = theme.glow;
-      ctx.shadowBlur = 22;
-      ctx.font = '800 44px Inter, system-ui, sans-serif';
+      ctx.shadowBlur = 16;
+      ctx.font = `800 44px ${SF_FONT}`;
       ctx.fillText(`NIV. ${level}`, 0, 0);
       ctx.restore();
 
-      // Pilule XP + Série
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.8)';
-      ctx.strokeStyle = theme.color;
-      ctx.lineWidth = 1.6;
-      drawRoundedRect(88, 148, 184, 34, 17);
+      // Pilule XP + Série style WatchOS matte
+      ctx.fillStyle = 'rgba(28, 28, 30, 0.92)';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
+      ctx.lineWidth = 1;
+      drawRoundedRect(88, 146, 184, 34, 17);
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = '#f8fafc';
-      ctx.font = '700 14.5px Inter, system-ui, sans-serif';
-      ctx.fillText(`${xp} XP  •  🔥 ${g.streakDays || 0}j`, 180, 165);
+      ctx.fillStyle = '#f5f5f7';
+      ctx.font = `600 14px ${SF_FONT}`;
+      ctx.fillText(`${xp} XP  •  🔥 ${g.streakDays || 0} j`, 180, 163.5);
 
-      // Prochain jalon (niveau suivant + prochain accessoire)
+      // Prochain jalon
       const remainNextLvl = Math.max(0, maxXp - progXp);
-      ctx.fillStyle = '#cbd5e1';
-      ctx.font = '600 12px Inter, system-ui, sans-serif';
-      ctx.fillText(`Encore ${remainNextLvl} XP → Niveau ${level + 1}`, 180, 202);
+      ctx.fillStyle = 'rgba(235, 235, 245, 0.72)';
+      ctx.font = `500 12px ${SF_FONT}`;
+      ctx.fillText(`Encore ${remainNextLvl} XP → Niveau ${level + 1}`, 180, 200);
 
       const nextGift = g.nextUnlock;
       ctx.fillStyle = theme.color;
-      ctx.font = '700 12px Inter, system-ui, sans-serif';
+      ctx.font = `600 11.5px ${SF_FONT}`;
       ctx.fillText(
         nextGift
-          ? `Prochain item : ${nextGift.icon} ${nextGift.name} (${nextGift.requiredXp} XP)`
-          : '🏆 Toute la Boutique est débloquée !',
+          ? `Prochain : ${nextGift.name} (${nextGift.requiredXp} XP)`
+          : 'Toute la Boutique est débloquée',
         180,
-        222
+        220
       );
 
-      // Bouton direct vers la Boutique d'accessoires (séparée de la vue XP !)
+      // Bouton pilule Apple Store vers la Boutique 3D
       ctx.save();
-      ctx.fillStyle = 'rgba(244, 114, 182, 0.22)';
-      ctx.strokeStyle = '#f472b6';
-      ctx.lineWidth = 2;
-      ctx.shadowColor = '#f472b6';
-      ctx.shadowBlur = 10;
+      const ctaGrad = ctx.createLinearGradient(92, 252, 268, 290);
+      ctaGrad.addColorStop(0, '#ff375f');
+      ctaGrad.addColorStop(1, '#e11d48');
+      ctx.fillStyle = ctaGrad;
+      ctx.shadowColor = 'rgba(255, 55, 95, 0.35)';
+      ctx.shadowBlur = 12;
       drawRoundedRect(92, 252, 176, 38, 19);
       ctx.fill();
-      ctx.stroke();
       ctx.shadowBlur = 0;
       ctx.fillStyle = '#ffffff';
-      ctx.font = '700 13px Inter, system-ui, sans-serif';
-      ctx.fillText('🛍️  OUVRIR BOUTIQUE', 180, 271);
+      ctx.font = `700 13px ${SF_FONT}`;
+      ctx.fillText('Boutique 3D  ›', 180, 271.5);
       ctx.restore();
 
       ctx.restore();
@@ -3619,95 +3884,110 @@
       const g = appState.gamification || { xp: 0, equippedAccessory: 'none', accessories: [] };
       const accs = Array.isArray(g.accessories) && g.accessories.length > 0
         ? g.accessories
-        : [{ id: 'none', name: 'Sans rien (Classique)', icon: '✨', requiredXp: 0, unlocked: true, description: 'Visage OLED pur' }];
+        : [{ id: 'none', name: 'Classique', icon: '✨', requiredXp: 0, unlocked: true, description: 'Visage Pixar pur' }];
 
       appState.menu.shopIndex = Math.max(0, Math.min(accs.length - 1, appState.menu.shopIndex));
       appState.menu.shopSlide += (appState.menu.shopIndex - appState.menu.shopSlide) * 0.24;
       const item = accs[appState.menu.shopIndex];
       const isEquipped = item.id === g.equippedAccessory;
       const offsetPx = (appState.menu.shopIndex - appState.menu.shopSlide) * 95;
-      const accent = isEquipped ? '#34d399' : item.unlocked ? '#f472b6' : '#64748b';
+      const accent = isEquipped ? '#30d158' : item.unlocked ? '#0a84ff' : '#636366';
 
       ctx.save();
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
 
-      ctx.fillStyle = '#f472b6';
-      ctx.font = '700 13px Inter, system-ui, sans-serif';
-      ctx.fillText(`🛍️ BOUTIQUE  (${appState.menu.shopIndex + 1}/${accs.length})`, 180, 48);
+      ctx.fillStyle = '#f5f5f7';
+      ctx.font = `700 13.5px ${SF_FONT}`;
+      ctx.fillText(`Boutique  ${appState.menu.shopIndex + 1}/${accs.length}`, 180, 47);
 
-      ctx.fillStyle = '#cbd5e1';
-      ctx.font = '600 11.5px Inter, system-ui, sans-serif';
-      ctx.fillText(`Tes XP : ${g.xp || 0} XP  •  Glisse ← →`, 180, 68);
+      ctx.fillStyle = 'rgba(235, 235, 245, 0.6)';
+      ctx.font = `500 11.5px ${SF_FONT}`;
+      ctx.fillText(`${g.xp || 0} XP disponibles  •  Glisse ← →`, 180, 66);
 
-      // Carte centrale de l'item avec aperçu vectoriel en direct !
+      // Carte Vitrine Apple Memoji / WatchOS
       ctx.save();
       ctx.translate(offsetPx, 0);
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
-      ctx.strokeStyle = accent;
-      ctx.lineWidth = isEquipped ? 3 : 2.2;
-      ctx.shadowColor = accent;
-      ctx.shadowBlur = isEquipped ? 16 : 10;
-      drawRoundedRect(48, 86, 264, 194, 24);
-      ctx.fill();
-      ctx.stroke();
-      ctx.shadowBlur = 0;
+      drawWatchTileCard(48, 86, 264, 194, 26, isEquipped ? '#30d158' : null, isEquipped);
 
-      // Zone d'aperçu visuel de l'accessoire (mini visage + accessoire réel)
+      // Projecteur studio doux derrière l'aperçu 3D HD
+      const stageGrad = ctx.createRadialGradient(180, 146, 6, 180, 146, 76);
+      stageGrad.addColorStop(0, isEquipped ? 'rgba(48, 209, 88, 0.16)' : 'rgba(255, 255, 255, 0.09)');
+      stageGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = stageGrad;
+      ctx.beginPath();
+      ctx.arc(180, 146, 76, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Aperçu en direct : mini visage Pixar + vrai sprite 3D HD !
       ctx.save();
-      ctx.translate(180, 146);
-      ctx.scale(0.46, 0.46);
+      ctx.translate(180, 148);
+      ctx.scale(0.45, 0.45);
       ctx.translate(-180, -142);
-      // Mini yeux blancs de repère pour voir immédiatement le rendu sur le visage !
-      ctx.fillStyle = item.unlocked ? 'rgba(255, 255, 255, 0.85)' : 'rgba(148, 163, 184, 0.35)';
+
+      const drawBehind = Boolean(ACCESSORY_SPRITE_SPECS[item.id]?.behindEyes);
+      if (item.id !== 'none' && drawBehind) {
+        ctx.globalAlpha = item.unlocked ? 1 : 0.42;
+        drawEquippedAccessory(now, item.id, true);
+        ctx.globalAlpha = 1;
+      }
+
+      // Mini yeux Pixar blancs volumétriques de repère
+      const miniGrad = ctx.createLinearGradient(0, 124, 0, 208);
+      miniGrad.addColorStop(0, item.unlocked ? '#ffffff' : 'rgba(200,205,215,0.45)');
+      miniGrad.addColorStop(1, item.unlocked ? '#cbd5e1' : 'rgba(130,138,150,0.35)');
+      ctx.fillStyle = miniGrad;
       drawRoundedRect(180 - 72 - 28, 166 - 42, 56, 84, 28);
       ctx.fill();
       drawRoundedRect(180 + 72 - 28, 166 - 42, 56, 84, 28);
       ctx.fill();
-      if (item.id !== 'none') {
-        ctx.globalAlpha = item.unlocked ? 1 : 0.45;
+      if (item.unlocked) {
+        drawPixarCatchlight(180 - 72 - 12, 166 - 24, 8, 4.5, 0.85);
+        drawPixarCatchlight(180 + 72 - 12, 166 - 24, 8, 4.5, 0.85);
+      }
+
+      if (item.id !== 'none' && !drawBehind) {
+        ctx.globalAlpha = item.unlocked ? 1 : 0.42;
         drawEquippedAccessory(now, item.id, true);
       }
       ctx.restore();
 
-      // Nom & description
+      // Titre & sous-titre SF Pro
       ctx.fillStyle = '#ffffff';
-      ctx.font = '700 15px Inter, system-ui, sans-serif';
-      ctx.fillText(`${item.icon} ${item.name}`, 180, 206);
+      ctx.font = `700 14.5px ${SF_FONT}`;
+      ctx.fillText(item.name, 180, 206);
 
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = '500 11px Inter, system-ui, sans-serif';
-      ctx.fillText(wrapCanvasLines(item.description || '', 238, 1)[0], 180, 226);
+      ctx.fillStyle = 'rgba(235, 235, 245, 0.58)';
+      ctx.font = `500 11px ${SF_FONT}`;
+      ctx.fillText(wrapCanvasLines(item.description || '', 236, 1)[0], 180, 224);
 
-      // Bouton d'état en bas de carte
-      ctx.fillStyle = isEquipped
-        ? 'rgba(52, 211, 153, 0.22)'
-        : item.unlocked
-          ? 'rgba(244, 114, 182, 0.24)'
-          : 'rgba(51, 65, 85, 0.55)';
-      ctx.strokeStyle = accent;
-      ctx.lineWidth = 1.6;
-      drawRoundedRect(88, 242, 184, 28, 14);
+      // Bouton pilule iOS plein (Vert = Équipé, Bleu Apple = Équiper, Gris = Verrouillé)
+      ctx.fillStyle = isEquipped ? '#30d158' : item.unlocked ? '#0a84ff' : '#2c2c2e';
+      drawRoundedRect(90, 241, 180, 28, 14);
       ctx.fill();
-      ctx.stroke();
 
-      ctx.fillStyle = isEquipped ? '#34d399' : item.unlocked ? '#ffffff' : '#cbd5e1';
-      ctx.font = '700 11.5px Inter, system-ui, sans-serif';
+      ctx.fillStyle = item.unlocked ? '#ffffff' : 'rgba(235, 235, 245, 0.65)';
+      ctx.font = `600 12px ${SF_FONT}`;
       ctx.fillText(
-        isEquipped ? '✓ ÉQUIPÉ' : item.unlocked ? '▶ TOUCHER POUR ÉQUIPER' : `🔒 DÉBLOQUÉ À ${item.requiredXp} XP`,
+        isEquipped ? '✓ Équipé' : item.unlocked ? 'Équiper' : `🔒 ${item.requiredXp} XP`,
         180,
-        256
+        255.5
       );
       ctx.restore();
 
       drawSideChevrons(appState.menu.shopIndex > 0, appState.menu.shopIndex < accs.length - 1, 184);
 
-      // Points de pagination boutique
-      const dotStart = 180 - ((accs.length - 1) * 11) / 2;
+      // Points de pagination iOS épurés
+      const dotStart = 180 - ((accs.length - 1) * 10) / 2;
       for (let i = 0; i < accs.length; i++) {
-        ctx.fillStyle = i === appState.menu.shopIndex ? '#f472b6' : accs[i].unlocked ? 'rgba(226, 232, 240, 0.45)' : 'rgba(100, 116, 139, 0.35)';
+        ctx.fillStyle =
+          i === appState.menu.shopIndex
+            ? '#ffffff'
+            : accs[i].unlocked
+              ? 'rgba(255, 255, 255, 0.34)'
+              : 'rgba(255, 255, 255, 0.16)';
         ctx.beginPath();
-        ctx.arc(dotStart + i * 11, 296, i === appState.menu.shopIndex ? 3.8 : 2.3, 0, Math.PI * 2);
+        ctx.arc(dotStart + i * 10, 296, i === appState.menu.shopIndex ? 3.4 : 2.1, 0, Math.PI * 2);
         ctx.fill();
       }
 
@@ -3722,83 +4002,74 @@
       ctx.textBaseline = 'middle';
 
       if (subjects.length === 0) {
-        ctx.fillStyle = '#a855f7';
-        ctx.font = '700 14px Inter, system-ui, sans-serif';
-        ctx.fillText('📚 MES COURS', 180, 86);
-        ctx.fillStyle = '#e2e8f0';
-        ctx.font = '600 14px Inter, system-ui, sans-serif';
-        ctx.fillText('Aucun cours sur ce profil', 180, 174);
-        ctx.fillStyle = '#94a3b8';
-        ctx.font = '500 12px Inter, system-ui, sans-serif';
-        ctx.fillText('Importez un cours une fois', 180, 200);
-        ctx.fillText('puis révisez 100 % sur la peluche !', 180, 218);
+        drawAppleBadgeIcon('cours', 180, 108, '#bf5af2', '#9534d4', 24);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `600 15px ${SF_FONT}`;
+        ctx.fillText('Aucun cours sur ce profil', 180, 168);
+        ctx.fillStyle = 'rgba(235, 235, 245, 0.6)';
+        ctx.font = `500 12px ${SF_FONT}`;
+        ctx.fillText('Importez un cours une fois', 180, 194);
+        ctx.fillText('puis révisez 100 % sur la peluche', 180, 212);
         ctx.restore();
         drawBackChevron();
         return;
       }
 
-      // ÉTAPE 1 : CARROUSEL DES MATIÈRES (SWIPE ← →)
+      // ÉTAPE 1 : CARROUSEL DES MATIÈRES (SWIPE ← →) — STYLE WATCHOS
       if (appState.menu.courseStep === 'subjects') {
         appState.menu.subjectIndex = Math.max(0, Math.min(subjects.length - 1, appState.menu.subjectIndex));
         appState.menu.subjectSlide += (appState.menu.subjectIndex - appState.menu.subjectSlide) * 0.22;
         const sub = subjects[appState.menu.subjectIndex];
         const offsetPx = (appState.menu.subjectIndex - appState.menu.subjectSlide) * 90;
 
-        ctx.fillStyle = '#c084fc';
-        ctx.font = '700 13px Inter, system-ui, sans-serif';
-        ctx.fillText(`📚 MATIÈRES  (${appState.menu.subjectIndex + 1}/${subjects.length})`, 180, 56);
+        ctx.fillStyle = '#f5f5f7';
+        ctx.font = `700 13.5px ${SF_FONT}`;
+        ctx.fillText(`Matières  ${appState.menu.subjectIndex + 1}/${subjects.length}`, 180, 52);
 
-        ctx.fillStyle = '#94a3b8';
-        ctx.font = '500 11px Inter, system-ui, sans-serif';
-        ctx.fillText('Glisse ← → ou touche pour ouvrir', 180, 76);
+        ctx.fillStyle = 'rgba(235, 235, 245, 0.56)';
+        ctx.font = `500 11px ${SF_FONT}`;
+        ctx.fillText('Glisse ← → ou touche pour ouvrir', 180, 72);
 
-        // Grande carte matière au centre
+        // Grande carte matière WatchOS mate
         ctx.save();
         ctx.translate(offsetPx, 0);
-        ctx.fillStyle = 'rgba(59, 24, 96, 0.56)';
-        ctx.strokeStyle = '#a855f7';
-        ctx.lineWidth = 2.6;
-        ctx.shadowColor = '#a855f7';
-        ctx.shadowBlur = 16;
-        drawRoundedRect(50, 96, 260, 168, 24);
-        ctx.fill();
-        ctx.stroke();
-        ctx.shadowBlur = 0;
+        drawWatchTileCard(50, 96, 260, 168, 26, '#bf5af2', false);
+
+        drawAppleBadgeIcon('cours', 180, 124, '#bf5af2', '#9534d4', 16);
 
         ctx.fillStyle = '#ffffff';
-        ctx.font = '700 18px Inter, system-ui, sans-serif';
+        ctx.font = `700 16.5px ${SF_FONT}`;
         const titleLines = wrapCanvasLines(sub.title, 224, 2);
         titleLines.forEach((line, idx) => {
-          ctx.fillText(line, 180, 134 + idx * 24);
+          ctx.fillText(line, 180, 158 + idx * 21);
         });
 
-        ctx.fillStyle = '#cbd5e1';
-        ctx.font = '600 13px Inter, system-ui, sans-serif';
-        ctx.fillText(`${sub.total} fiche${sub.total > 1 ? 's' : ''}  •  ${sub.mastered}/${sub.total} maîtrisées`, 180, 190);
+        ctx.fillStyle = 'rgba(235, 235, 245, 0.68)';
+        ctx.font = `500 12px ${SF_FONT}`;
+        ctx.fillText(`${sub.total} fiche${sub.total > 1 ? 's' : ''}  •  ${sub.mastered}/${sub.total} maîtrisées`, 180, 200);
 
-        // Barre de maîtrise globale de la matière
+        // Barre de maîtrise Apple Watch fine
         const ratio = sub.total > 0 ? sub.mastered / sub.total : 0;
-        ctx.fillStyle = 'rgba(148, 163, 184, 0.2)';
-        drawRoundedRect(86, 210, 188, 8, 4);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
+        drawRoundedRect(86, 217, 188, 6, 3);
         ctx.fill();
-        ctx.fillStyle = '#34d399';
-        drawRoundedRect(86, 210, Math.max(8, 188 * ratio), 8, 4);
+        ctx.fillStyle = '#30d158';
+        drawRoundedRect(86, 217, Math.max(8, 188 * ratio), 6, 3);
         ctx.fill();
 
-        ctx.fillStyle = '#d8b4fe';
-        ctx.font = '700 12.5px Inter, system-ui, sans-serif';
-        ctx.fillText('OUVRIR LES FICHES  ›', 180, 242);
+        ctx.fillStyle = '#0a84ff';
+        ctx.font = `600 12.5px ${SF_FONT}`;
+        ctx.fillText('Ouvrir les fiches  ›', 180, 244);
         ctx.restore();
 
         drawSideChevrons(appState.menu.subjectIndex > 0, appState.menu.subjectIndex < subjects.length - 1, 180);
 
-        // Points de pagination matières
         const dotCount = Math.min(subjects.length, 7);
-        const dotStart = 180 - ((dotCount - 1) * 14) / 2;
+        const dotStart = 180 - ((dotCount - 1) * 12) / 2;
         for (let i = 0; i < dotCount; i++) {
-          ctx.fillStyle = i === appState.menu.subjectIndex ? '#c084fc' : 'rgba(148, 163, 184, 0.35)';
+          ctx.fillStyle = i === appState.menu.subjectIndex ? '#ffffff' : 'rgba(255, 255, 255, 0.25)';
           ctx.beginPath();
-          ctx.arc(dotStart + i * 14, 286, i === appState.menu.subjectIndex ? 4 : 2.8, 0, Math.PI * 2);
+          ctx.arc(dotStart + i * 12, 286, i === appState.menu.subjectIndex ? 3.5 : 2.3, 0, Math.PI * 2);
           ctx.fill();
         }
 
@@ -3807,38 +4078,44 @@
         return;
       }
 
-      // ÉTAPE 2 : CARROUSEL DES FICHES + FILTRE MAÎTRISE (Tout / 0 / 1 / 2 / 3)
+      // ÉTAPE 2 : CARROUSEL DES FICHES + CONTRÔLE SEGMENTÉ IOS MAÎTRISE (Tout / 0 / 1 / 2 / 3)
       if (appState.menu.courseStep === 'cards') {
         const { subject, cards } = getFilteredSubjectCards();
         const subTitle = subject?.title || 'Cours';
 
-        ctx.fillStyle = '#c084fc';
-        ctx.font = '700 12px Inter, system-ui, sans-serif';
-        ctx.fillText(wrapCanvasLines(subTitle, 210, 1)[0], 180, 44);
+        ctx.fillStyle = '#f5f5f7';
+        ctx.font = `600 12.5px ${SF_FONT}`;
+        ctx.fillText(wrapCanvasLines(subTitle, 212, 1)[0], 180, 44);
 
-        // 5 Pilules de filtre Maîtrise cliquables au doigt
+        // Rail de contrôle segmenté iOS autour des 5 filtres
+        ctx.fillStyle = '#1c1c1e';
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.09)';
+        ctx.lineWidth = 1;
+        drawRoundedRect(52, 63, 256, 32, 16);
+        ctx.fill();
+        ctx.stroke();
+
         for (const p of COURSE_FILTER_PILLS) {
           const active = String(appState.menu.masteryFilter) === String(p.key);
           ctx.save();
-          ctx.fillStyle = active ? p.color : 'rgba(30, 41, 59, 0.8)';
-          ctx.strokeStyle = active ? '#ffffff' : p.color;
-          ctx.lineWidth = active ? 2 : 1.3;
-          drawRoundedRect(p.x, p.y, p.w, p.h, 13);
-          ctx.fill();
-          ctx.stroke();
-          ctx.fillStyle = active ? '#04060b' : '#f8fafc';
-          ctx.font = '700 11.5px Inter, system-ui, sans-serif';
+          if (active) {
+            ctx.fillStyle = p.color;
+            drawRoundedRect(p.x, p.y, p.w, p.h, 13);
+            ctx.fill();
+          }
+          ctx.fillStyle = active ? '#ffffff' : 'rgba(235, 235, 245, 0.72)';
+          ctx.font = `600 11.5px ${SF_FONT}`;
           ctx.fillText(p.label, p.x + p.w / 2, p.y + p.h / 2 + 0.5);
           ctx.restore();
         }
 
         if (cards.length === 0) {
-          ctx.fillStyle = '#e2e8f0';
-          ctx.font = '600 14px Inter, system-ui, sans-serif';
+          ctx.fillStyle = '#f5f5f7';
+          ctx.font = `600 14px ${SF_FONT}`;
           ctx.fillText(`Aucune fiche au niveau ${appState.menu.masteryFilter}/3`, 180, 178);
-          ctx.fillStyle = '#94a3b8';
-          ctx.font = '500 12px Inter, system-ui, sans-serif';
-          ctx.fillText('Touche "Tout" ou un autre niveau', 180, 204);
+          ctx.fillStyle = 'rgba(235, 235, 245, 0.56)';
+          ctx.font = `500 12px ${SF_FONT}`;
+          ctx.fillText('Touche "Tout" ou un autre niveau', 180, 202);
           ctx.restore();
           drawBackChevron();
           return;
@@ -3848,53 +4125,45 @@
         appState.menu.cardSlide += (appState.menu.cardIndex - appState.menu.cardSlide) * 0.24;
         const card = cards[appState.menu.cardIndex];
         const score = Number(card.score_maitrise || 0);
-        const scoreColor = score === 3 ? '#22c55e' : score === 2 ? '#f59e0b' : score === 1 ? '#f43f5e' : '#64748b';
+        const scoreColor = score === 3 ? '#30d158' : score === 2 ? '#ff9f0a' : score === 1 ? '#ff453a' : '#8e8e93';
         const offsetPx = (appState.menu.cardIndex - appState.menu.cardSlide) * 90;
 
         ctx.save();
         ctx.translate(offsetPx, 0);
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
-        ctx.strokeStyle = scoreColor;
-        ctx.lineWidth = 2.6;
-        ctx.shadowColor = scoreColor;
-        ctx.shadowBlur = 14;
-        drawRoundedRect(46, 102, 268, 172, 22);
-        ctx.fill();
-        ctx.stroke();
-        ctx.shadowBlur = 0;
+        drawWatchTileCard(46, 102, 268, 172, 24, scoreColor, false);
 
-        // Type + index
+        // Badge niveau de maîtrise discret en haut de carte
         ctx.fillStyle = scoreColor;
-        ctx.font = '700 11px Inter, system-ui, sans-serif';
+        ctx.font = `700 10.5px ${SF_FONT}`;
         ctx.fillText(`${String(card.type || 'notion').toUpperCase()}  •  ${appState.menu.cardIndex + 1}/${cards.length}`, 180, 120);
 
-        // Titre lisible
+        // Titre SF Pro net
         ctx.fillStyle = '#ffffff';
-        ctx.font = '700 16px Inter, system-ui, sans-serif';
-        const cTitleLines = wrapCanvasLines(card.titre, 238, 2);
+        ctx.font = `700 15.5px ${SF_FONT}`;
+        const cTitleLines = wrapCanvasLines(card.titre, 236, 2);
         cTitleLines.forEach((line, idx) => {
-          ctx.fillText(line, 180, 144 + idx * 20);
+          ctx.fillText(line, 180, 144 + idx * 19);
         });
 
         // Résumé court lisible
-        ctx.fillStyle = '#cbd5e1';
-        ctx.font = '500 12px Inter, system-ui, sans-serif';
-        const resLines = wrapCanvasLines(card.resume || 'Prêt à réviser cette fiche !', 238, 2);
-        const resBaseY = cTitleLines.length > 1 ? 190 : 176;
+        ctx.fillStyle = 'rgba(235, 235, 245, 0.68)';
+        ctx.font = `500 11.5px ${SF_FONT}`;
+        const resLines = wrapCanvasLines(card.resume || 'Prêt à réviser cette fiche !', 236, 2);
+        const resBaseY = cTitleLines.length > 1 ? 189 : 176;
         resLines.forEach((line, idx) => {
-          ctx.fillText(line, 180, resBaseY + idx * 16);
+          ctx.fillText(line, 180, resBaseY + idx * 15.5);
         });
 
-        // 3 segments visuels de maîtrise
+        // 3 segments de maîtrise épurés
         for (let s = 1; s <= 3; s++) {
-          ctx.fillStyle = score >= s ? scoreColor : 'rgba(148, 163, 184, 0.22)';
-          drawRoundedRect(92 + (s - 1) * 60, 230, 52, 7, 3.5);
+          ctx.fillStyle = score >= s ? scoreColor : 'rgba(255, 255, 255, 0.12)';
+          drawRoundedRect(92 + (s - 1) * 60, 229, 52, 6, 3);
           ctx.fill();
         }
 
-        ctx.fillStyle = '#38bdf8';
-        ctx.font = '700 12px Inter, system-ui, sans-serif';
-        ctx.fillText(`MAÎTRISE ${score}/3  •  ▶ RÉVISER`, 180, 256);
+        ctx.fillStyle = '#0a84ff';
+        ctx.font = `600 12px ${SF_FONT}`;
+        ctx.fillText(`Maîtrise ${score}/3  •  Réviser ›`, 180, 255);
         ctx.restore();
 
         drawSideChevrons(appState.menu.cardIndex > 0, appState.menu.cardIndex < cards.length - 1, 188);
@@ -3904,36 +4173,25 @@
         return;
       }
 
-      // ÉTAPE 3 : LANCER QUIZ / FEYNMAN / SOCRATIQUE / BOSS SUR LA FICHE CHOISIE
+      // ÉTAPE 3 : LANCER QUIZ / FEYNMAN / SOCRATE / BOSS SUR LA FICHE CHOISIE
       const chosenNode = appState.nodes.find((n) => n.id === appState.menu.selectedNodeId);
       const chosenScore = Number(chosenNode?.score_maitrise || 0);
-      ctx.fillStyle = '#38bdf8';
-      ctx.font = '700 11.5px Inter, system-ui, sans-serif';
-      ctx.fillText(`CHOISIS TON MODE (${chosenScore}/3)`, 180, 52);
+      ctx.fillStyle = '#0a84ff';
+      ctx.font = `600 11px ${SF_FONT}`;
+      ctx.fillText(`MODE DE RÉVISION (${chosenScore}/3)`, 180, 50);
 
       ctx.fillStyle = '#ffffff';
-      ctx.font = '700 15px Inter, system-ui, sans-serif';
+      ctx.font = `700 14.5px ${SF_FONT}`;
       const chosenLines = wrapCanvasLines(chosenNode?.titre || 'Fiche active', 228, 2);
-      chosenLines.forEach((line, idx) => ctx.fillText(line, 180, 74 + idx * 18));
+      chosenLines.forEach((line, idx) => ctx.fillText(line, 180, 72 + idx * 18));
 
       for (const tile of COURSE_LAUNCH_TILES) {
-        const dynamicLabel = tile.id === 'challenge' ? (chosenScore === 2 ? 'BOSS FINAL' : 'DÉFI 5 PTS') : tile.label;
-        ctx.save();
-        ctx.fillStyle = tile.bg;
-        ctx.strokeStyle = tile.color;
-        ctx.lineWidth = 2.4;
-        ctx.shadowColor = tile.color;
-        ctx.shadowBlur = 12;
-        drawRoundedRect(tile.x, tile.y, tile.w, tile.h, 18);
-        ctx.fill();
-        ctx.stroke();
-        ctx.shadowBlur = 0;
-        ctx.font = '24px Inter, system-ui, sans-serif';
-        ctx.fillText(tile.icon, tile.x + tile.w / 2, tile.y + 32);
-        ctx.fillStyle = '#ffffff';
-        ctx.font = '700 13px Inter, system-ui, sans-serif';
-        ctx.fillText(dynamicLabel, tile.x + tile.w / 2, tile.y + 62);
-        ctx.restore();
+        const dynamicLabel = tile.id === 'challenge' ? (chosenScore === 2 ? 'Boss Final' : 'Défi 5 pts') : tile.label;
+        drawWatchTileCard(tile.x, tile.y, tile.w, tile.h, 22, tile.color, false);
+        drawAppleBadgeIcon(tile.id, tile.x + tile.w / 2, tile.y + 30, tile.color, tile.colorDark, 18);
+        ctx.fillStyle = '#f5f5f7';
+        ctx.font = `600 12.5px ${SF_FONT}`;
+        ctx.fillText(dynamicLabel, tile.x + tile.w / 2, tile.y + 64);
       }
 
       ctx.restore();
@@ -3957,8 +4215,11 @@
       ctx.globalAlpha = appState.menu.alpha;
       ctx.translate(0, (1 - appState.menu.alpha) * -18);
 
-      // Fond OLED sombre recouvrant le visage
-      ctx.fillStyle = 'rgba(4, 6, 11, 0.97)';
+      // Fond WatchOS noir profond épuré avec légère profondeur radiale
+      const menuBg = ctx.createRadialGradient(180, 80, 10, 180, 180, 200);
+      menuBg.addColorStop(0, '#0f1014');
+      menuBg.addColorStop(1, '#000000');
+      ctx.fillStyle = menuBg;
       ctx.fillRect(0, 0, 360, 360);
 
       if (appState.menu.view === 'xp') {
@@ -3979,9 +4240,9 @@
         return;
       }
 
-      // VUE ACCUEIL : Barre d'état Wi-Fi + Batterie % + Date/Heure + 2 Pages de 4 Tuiles
-      drawWifiIcon(122, 29, appState.connected);
-      drawBatteryIndicator(192, 29, appState.battery, 14);
+      // VUE ACCUEIL WATCHOS : Barre d'état Wi-Fi + Batterie iOS + Heure SF Pro + 2 Pages de 4 Tuiles
+      drawWifiIcon(124, 29, appState.connected);
+      drawBatteryIndicator(190, 29, appState.battery, 13.5);
 
       const currentDate = new Date();
       const timeLabel = currentDate.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
@@ -3994,24 +4255,24 @@
 
       ctx.save();
       ctx.textBaseline = 'middle';
-      ctx.font = '700 16px Inter, system-ui, sans-serif';
+      ctx.font = `700 15.5px ${SF_FONT}`;
       const timeWidth = ctx.measureText(timeLabel).width;
-      ctx.font = '500 12.5px Inter, system-ui, sans-serif';
+      ctx.font = `500 12px ${SF_FONT}`;
       const sepLabel = '  •  ';
       const sepWidth = ctx.measureText(sepLabel).width;
       const dateWidth = ctx.measureText(dateLabel).width;
       let cursorX = 180 - (timeWidth + sepWidth + dateWidth) / 2;
 
       ctx.textAlign = 'left';
-      ctx.font = '700 16px Inter, system-ui, sans-serif';
-      ctx.fillStyle = '#f8fafc';
+      ctx.font = `700 15.5px ${SF_FONT}`;
+      ctx.fillStyle = '#ffffff';
       ctx.fillText(timeLabel, cursorX, 55);
       cursorX += timeWidth;
-      ctx.font = '500 12.5px Inter, system-ui, sans-serif';
-      ctx.fillStyle = '#64748b';
+      ctx.font = `500 12px ${SF_FONT}`;
+      ctx.fillStyle = 'rgba(235, 235, 245, 0.42)';
       ctx.fillText(sepLabel, cursorX, 55);
       cursorX += sepWidth;
-      ctx.fillStyle = '#cbd5e1';
+      ctx.fillStyle = 'rgba(235, 235, 245, 0.72)';
       ctx.fillText(dateLabel, cursorX, 55);
       ctx.restore();
 
@@ -4031,22 +4292,12 @@
           (tile.id === 'defi' && appState.raid.active) ||
           (tile.id === 'boss' && appState.boss.active);
 
-        ctx.save();
-        ctx.fillStyle = tile.bg;
-        ctx.strokeStyle = tile.color;
-        ctx.lineWidth = isTileActive ? 3.2 : 2.2;
-        ctx.shadowColor = tile.color;
-        ctx.shadowBlur = isTileActive ? 18 : 10;
-        drawRoundedRect(tile.x, tile.y, tile.w, tile.h, 20);
-        ctx.fill();
-        ctx.stroke();
-        ctx.restore();
-
-        drawMenuTileIcon(tile.id, tile.x + tile.w / 2, tile.y + 36, tile.color);
+        drawWatchTileCard(tile.x, tile.y, tile.w, tile.h, 24, tile.color, isTileActive);
+        drawAppleBadgeIcon(tile.id, tile.x + tile.w / 2, tile.y + 37, tile.color, tile.colorDark, 21);
 
         ctx.save();
-        ctx.fillStyle = '#f8fafc';
-        ctx.font = '700 13.5px Inter, system-ui, sans-serif';
+        ctx.fillStyle = '#f5f5f7';
+        ctx.font = `600 12.5px ${SF_FONT}`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(tile.label, tile.x + tile.w / 2, tile.y + 77);
@@ -4056,11 +4307,11 @@
 
       drawSideChevrons(appState.menu.homePage > 0, appState.menu.homePage < MENU_HOME_PAGES.length - 1, 184);
 
-      // Points de pagination Page 1 / Page 2
+      // Points de pagination Apple iOS Page 1 / Page 2
       for (let i = 0; i < MENU_HOME_PAGES.length; i++) {
-        ctx.fillStyle = i === appState.menu.homePage ? '#ffffff' : 'rgba(148, 163, 184, 0.35)';
+        ctx.fillStyle = i === appState.menu.homePage ? '#ffffff' : 'rgba(255, 255, 255, 0.26)';
         ctx.beginPath();
-        ctx.arc(172 + i * 16, 297, i === appState.menu.homePage ? 4.2 : 3, 0, Math.PI * 2);
+        ctx.arc(173 + i * 14, 297, i === appState.menu.homePage ? 3.6 : 2.5, 0, Math.PI * 2);
         ctx.fill();
       }
 
@@ -4353,226 +4604,32 @@
     }
 
     /**
-     * Dessine les accessoires tendance ÉCO-BATTERIE OLED (tracés fins, peu de pixels allumés,
-     * 100 % positionnés HORS de la zone des yeux -> compatibles avec TOUTES les expressions :
-     * Idle Blanc, Happy Vert, Thinking Violet, Listening Cyan, Surprised Jaune, Serious Rouge !).
+     * Rendu 3D HD pré-rendu des accessoires (style Apple Memoji / Pixar).
+     * 100 % sans collision avec les 6 expressions (Blanc, Vert, Violet, Cyan, Jaune, Rouge)
+     * et ultra-léger en CPU (simple blit bitmap DMA compatible LVGL sur ESP32-S3).
      */
-    function drawSuperSaiyanHair(strokeColor, glowColor, floatY) {
-      ctx.save();
-      ctx.strokeStyle = strokeColor;
-      ctx.fillStyle = `${strokeColor}22`; // remplissage très léger = économie batterie OLED maximale !
-      ctx.shadowColor = glowColor;
-      ctx.shadowBlur = 10;
-      ctx.lineWidth = 3.2;
-      ctx.lineJoin = 'round';
-      ctx.lineCap = 'round';
-      const y = 104 + floatY * 0.65;
-      // Coupe hérissée iconique style Son Goku / Super Saiyan au-dessus du front (y: 40..104)
-      ctx.beginPath();
-      ctx.moveTo(92, y + 4);
-      ctx.lineTo(74, y - 22);
-      ctx.lineTo(106, y - 16);
-      ctx.lineTo(102, y - 48);
-      ctx.lineTo(136, y - 28);
-      ctx.lineTo(156, y - 62);
-      ctx.lineTo(176, y - 34);
-      ctx.lineTo(194, y - 66);
-      ctx.lineTo(212, y - 30);
-      ctx.lineTo(246, y - 50);
-      ctx.lineTo(244, y - 18);
-      ctx.lineTo(284, y - 24);
-      ctx.lineTo(268, y + 4);
-      // 2 mèches frontales discrètes au milieu (bien au-dessus des yeux)
-      ctx.lineTo(222, y - 6);
-      ctx.lineTo(198, y + 6);
-      ctx.lineTo(180, y - 10);
-      ctx.lineTo(162, y + 6);
-      ctx.lineTo(138, y - 6);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
-    }
-
     function drawEquippedAccessory(now, accessoryId, isPreview = false) {
       if (!accessoryId || accessoryId === 'none') return;
       if (!isPreview && (appState.breathing.active || appState.sleepMode)) return;
+      const spec = ACCESSORY_SPRITE_SPECS[accessoryId];
+      const img = ACCESSORY_SPRITES[accessoryId];
+      if (!spec || !img || !img.complete || img.naturalWidth === 0) return;
+
       const floatY = isPreview ? 0 : Math.sin(now / 1100) * 2.5;
+      const spX = isPreview ? 1 : (appState.eyeSpring?.scaleX || 1);
+      const spY = isPreview ? 1 : (appState.eyeSpring?.scaleY || 1);
+
       ctx.save();
-
-      if (accessoryId === 'cap') {
-        // Vraie casquette snapback street stylée (légèrement inclinée, panneaux cousus + visière solidaire, éco-OLED)
-        const baseY = 92 + floatY * 0.6;
-        ctx.save();
-        ctx.translate(180, baseY);
-        ctx.rotate(-0.11); // légère inclinaison street naturelle
-
-        ctx.strokeStyle = '#38bdf8';
-        ctx.shadowColor = '#38bdf8';
-        ctx.shadowBlur = 9;
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-
-        // 1. Calotte (dôme de casquette bien galbé, légèrement aplati comme une vraie snapback)
-        ctx.fillStyle = 'rgba(14, 116, 178, 0.24)';
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.moveTo(-62, 0);
-        ctx.bezierCurveTo(-64, -42, -32, -52, 0, -52);
-        ctx.bezierCurveTo(32, -52, 62, -40, 62, 0);
-        ctx.quadraticCurveTo(0, -10, -62, 0);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-
-        // 2. Coutures courbes des panneaux avant (signature visuelle immédiate d'une vraie casquette)
-        ctx.save();
-        ctx.shadowBlur = 0;
-        ctx.strokeStyle = 'rgba(125, 211, 252, 0.5)';
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        ctx.moveTo(0, -51);
-        ctx.quadraticCurveTo(-24, -30, -28, -4);
-        ctx.moveTo(0, -51);
-        ctx.quadraticCurveTo(24, -30, 28, -4);
-        ctx.stroke();
-        ctx.restore();
-
-        // 3. Visière large & courbe parfaitement rattachée à la calotte (côté droit street)
-        ctx.fillStyle = 'rgba(56, 189, 248, 0.28)';
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.moveTo(-54, -2);
-        ctx.quadraticCurveTo(10, -14, 62, -1);
-        ctx.bezierCurveTo(86, 1, 96, 8, 90, 14);
-        ctx.bezierCurveTo(72, 18, 12, 12, -46, 5);
-        ctx.quadraticCurveTo(-56, 3, -54, -2);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-
-        // 4. Liseré intérieur lumineux sous la visière (donne du volume 3D)
-        ctx.save();
-        ctx.shadowBlur = 0;
-        ctx.strokeStyle = 'rgba(186, 230, 253, 0.72)';
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        ctx.moveTo(-36, 1);
-        ctx.quadraticCurveTo(24, -5, 80, 9);
-        ctx.stroke();
-        ctx.restore();
-
-        // 5. Bouton au sommet + petit insigne éclair brodé sur le devant
-        ctx.fillStyle = '#e0f2fe';
-        ctx.beginPath();
-        ctx.ellipse(0, -53, 5.5, 3, 0, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.strokeStyle = '#fde047';
-        ctx.shadowColor = '#fde047';
-        ctx.shadowBlur = 6;
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(2, -33);
-        ctx.lineTo(-4, -24);
-        ctx.lineTo(1, -24);
-        ctx.lineTo(-2, -16);
-        ctx.stroke();
-
-        ctx.restore();
-      } else if (accessoryId === 'tattoo_bolt') {
-        // Tatouage Éclair Magique centré haut du front (y: 72..106)
-        const y = 72 + floatY * 0.6;
-        ctx.strokeStyle = '#fde047';
-        ctx.fillStyle = 'rgba(253, 224, 71, 0.24)';
-        ctx.shadowColor = '#f59e0b';
-        ctx.shadowBlur = 10;
-        ctx.lineWidth = 2.6;
-        ctx.lineJoin = 'round';
-        ctx.beginPath();
-        ctx.moveTo(185, y);
-        ctx.lineTo(169, y + 18);
-        ctx.lineTo(180, y + 18);
-        ctx.lineTo(175, y + 36);
-        ctx.lineTo(193, y + 15);
-        ctx.lineTo(182, y + 15);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-      } else if (accessoryId === 'ssj_gold') {
-        drawSuperSaiyanHair('#fbbf24', '#f59e0b', floatY);
-      } else if (accessoryId === 'ssj_blue') {
-        drawSuperSaiyanHair('#38bdf8', '#0ea5e9', floatY);
-      } else if (accessoryId === 'ssj_red') {
-        drawSuperSaiyanHair('#ff3b5c', '#e11d48', floatY);
-      } else if (accessoryId === 'ssj_silver') {
-        drawSuperSaiyanHair('#e2e8f0', '#94a3b8', floatY);
-      } else if (accessoryId === 'crown') {
-        // Couronne Royale éco-OLED au-dessus du front (y: 62..96)
-        const y = 96 + floatY * 0.65;
-        ctx.strokeStyle = '#fbbf24';
-        ctx.fillStyle = 'rgba(251, 191, 36, 0.18)';
-        ctx.shadowColor = '#f59e0b';
-        ctx.shadowBlur = 10;
-        ctx.lineWidth = 3;
-        ctx.lineJoin = 'round';
-        ctx.beginPath();
-        ctx.moveTo(142, y);
-        ctx.lineTo(148, y - 28);
-        ctx.lineTo(165, y - 12);
-        ctx.lineTo(180, y - 34);
-        ctx.lineTo(195, y - 12);
-        ctx.lineTo(212, y - 28);
-        ctx.lineTo(218, y);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-      } else if (accessoryId === 'headphones') {
-        // Casque Gaming Néon : arceau fin en haut + coussinets sur les bords gauche/droit (loin des yeux !)
-        ctx.strokeStyle = '#a855f7';
-        ctx.fillStyle = 'rgba(168, 85, 247, 0.22)';
-        ctx.shadowColor = '#a855f7';
-        ctx.shadowBlur = 9;
-        ctx.lineWidth = 4;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.arc(180, 174 + floatY * 0.5, 134, Math.PI * 1.12, Math.PI * 1.88, false);
-        ctx.stroke();
-        // Coussinets gauche & droit
-        ctx.lineWidth = 2.8;
-        drawRoundedRect(34, 146 + floatY * 0.5, 16, 56, 8);
-        ctx.fill();
-        ctx.stroke();
-        drawRoundedRect(310, 146 + floatY * 0.5, 16, 56, 8);
-        ctx.fill();
-        ctx.stroke();
-      } else if (accessoryId === 'tattoo_curse') {
-        // Runes Manga symétriques (front + joues basses, zéro collision avec les yeux)
-        ctx.strokeStyle = '#c084fc';
-        ctx.shadowColor = '#9333ea';
-        ctx.shadowBlur = 9;
-        ctx.lineWidth = 2.6;
-        ctx.lineCap = 'round';
-        const yTop = 86 + floatY * 0.6;
-        // Losange magique sur le front
-        ctx.beginPath();
-        ctx.moveTo(180, yTop - 13);
-        ctx.lineTo(190, yTop);
-        ctx.lineTo(180, yTop + 13);
-        ctx.lineTo(170, yTop);
-        ctx.closePath();
-        ctx.stroke();
-        // Doubles marques symétriques sur les tempes/joues basses (y: 244)
-        const yBot = 246 + floatY * 0.4;
-        for (const dir of [-1, 1]) {
-          ctx.beginPath();
-          ctx.moveTo(180 + dir * 72, yBot);
-          ctx.lineTo(180 + dir * 94, yBot - 6);
-          ctx.moveTo(180 + dir * 68, yBot + 11);
-          ctx.lineTo(180 + dir * 88, yBot + 6);
-          ctx.stroke();
-        }
-      }
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.translate(spec.x, spec.y + floatY * 0.65);
+      if (spec.rot) ctx.rotate(spec.rot);
+      // Léger rebond synchronisé avec les yeux lors d'un changement d'émotion
+      ctx.scale(1 + (spX - 1) * 0.45, 1 + (spY - 1) * 0.45);
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+      ctx.shadowBlur = isPreview ? 14 : 12;
+      ctx.shadowOffsetY = 5;
+      ctx.drawImage(img, -spec.w / 2, -spec.h / 2, spec.w, spec.h);
       ctx.restore();
     }
 
@@ -4585,24 +4642,24 @@
       ctx.arc(180, 180, 180, 0, Math.PI * 2);
       ctx.clip();
 
-      // Fond OLED profond avec légère aura thématique selon l'émotion / respiration
-      const bgGrad = ctx.createRadialGradient(180, 170, 25, 180, 180, 190);
+      // Fond WatchOS noir profond avec aura ambiante subtile selon l'émotion
+      const bgGrad = ctx.createRadialGradient(180, 162, 22, 180, 180, 192);
       if (appState.breathing.active) {
         bgGrad.addColorStop(0, '#071b24');
         bgGrad.addColorStop(1, '#02060a');
       } else if (appState.emotion === 'serious') {
-        bgGrad.addColorStop(0, '#140306');
-        bgGrad.addColorStop(0.75, '#070102');
-        bgGrad.addColorStop(1, '#260409');
+        bgGrad.addColorStop(0, '#180307');
+        bgGrad.addColorStop(0.75, '#080103');
+        bgGrad.addColorStop(1, '#28040a');
       } else if (appState.emotion === 'thinking') {
-        bgGrad.addColorStop(0, '#12081c');
-        bgGrad.addColorStop(1, '#040208');
+        bgGrad.addColorStop(0, '#140822');
+        bgGrad.addColorStop(1, '#030106');
       } else if (appState.emotion === 'surprised') {
-        bgGrad.addColorStop(0, '#120f03');
+        bgGrad.addColorStop(0, '#141003');
         bgGrad.addColorStop(1, '#030301');
       } else {
-        bgGrad.addColorStop(0, '#0a0c12');
-        bgGrad.addColorStop(1, '#020204');
+        bgGrad.addColorStop(0, '#0d0f16');
+        bgGrad.addColorStop(1, '#000002');
       }
       ctx.fillStyle = bgGrad;
       ctx.fillRect(0, 0, 360, 360);
@@ -4612,23 +4669,40 @@
         drawBreathingGuide(now);
       } else if (appState.sleepMode) {
         drawSleepCurfewFace(now);
-        ctx.fillStyle = 'rgba(165, 180, 252, 0.82)';
-        ctx.font = '600 12px Inter, system-ui, sans-serif';
+        ctx.fillStyle = 'rgba(165, 180, 252, 0.85)';
+        ctx.font = `600 11.5px ${SF_FONT}`;
         ctx.textAlign = 'center';
         ctx.fillText('🌙 MODE DODO • ZZZ', 180, 326);
       } else {
+        const equippedId = appState.gamification?.equippedAccessory;
+        const drawAccBehind = Boolean(equippedId && ACCESSORY_SPRITE_SPECS[equippedId]?.behindEyes);
+
         drawPomodoroRing(now);
         drawRedModeRings();
         drawMicPatienceRing(now);
+        if (drawAccBehind) drawEquippedAccessory(now, equippedId);
         drawEyes(now, appState.emotion);
-        drawEquippedAccessory(now, appState.gamification?.equippedAccessory);
-        ctx.fillStyle = appState.emotion === 'serious' ? 'rgba(255, 107, 116, 0.85)' : 'rgba(148, 163, 184, 0.72)';
-        ctx.font = '600 12px Inter, system-ui, sans-serif';
-        ctx.textAlign = 'center';
+        if (!drawAccBehind) drawEquippedAccessory(now, equippedId);
+
+        // Micro-capsule de statut WatchOS en bas de l'écran
         const strictTag = appState.strict || appState.boss.active || appState.raid.active ? ' • STRICT' : '';
-        const tiredTag = appState.emotion === 'idle' && appState.battery <= 10 ? ' (FATIGUÉ)' : '';
+        const tiredTag = appState.emotion === 'idle' && appState.battery <= 10 ? ' • FATIGUÉ' : '';
         const modeHud = appState.pomodoro.running ? 'FOCUS' : appState.mode.toUpperCase();
-        ctx.fillText(`${modeHud} • ${appState.emotion.toUpperCase()}${tiredTag}${strictTag}`, 180, 326);
+        const hudText = `${modeHud} • ${appState.emotion.toUpperCase()}${tiredTag}${strictTag}`;
+        ctx.save();
+        ctx.font = `600 10.5px ${SF_FONT}`;
+        const pillW = Math.min(240, ctx.measureText(hudText).width + 22);
+        ctx.fillStyle = appState.emotion === 'serious' ? 'rgba(60, 10, 16, 0.72)' : 'rgba(28, 28, 30, 0.72)';
+        ctx.strokeStyle = appState.emotion === 'serious' ? 'rgba(255, 69, 58, 0.35)' : 'rgba(255, 255, 255, 0.09)';
+        ctx.lineWidth = 1;
+        drawRoundedRect(180 - pillW / 2, 314, pillW, 22, 11);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = appState.emotion === 'serious' ? '#ff6961' : 'rgba(235, 235, 245, 0.78)';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(hudText, 180, 325.5);
+        ctx.restore();
       }
 
       drawMainMenu(now);
@@ -4964,6 +5038,10 @@
     }
 
     function setLocalEmotion(emotion) {
+      if (appState.emotion !== emotion && appState.eyeSpring) {
+        appState.eyeSpring.scaleX = 1.13;
+        appState.eyeSpring.scaleY = 0.88;
+      }
       appState.emotion = emotion;
       els.hardwareBezel.classList.toggle('red-alert', emotion === 'serious');
       for (const btn of els.emotionButtons.querySelectorAll('button')) {
@@ -6929,7 +7007,11 @@
             const isEquipped = acc.id === gami.equippedAccessory;
             const cls = isEquipped ? 'primary' : '';
             const lockTxt = acc.unlocked ? '' : ` (${acc.requiredXp} XP 🔒)`;
-            return `<button type="button" class="${cls}" data-acc-id="${acc.id}" ${acc.unlocked ? '' : 'disabled'} title="${escapeHtml(acc.description)}">${acc.icon} ${escapeHtml(acc.name)}${lockTxt}</button>`;
+            const spriteSpec = ACCESSORY_SPRITE_SPECS[acc.id];
+            const thumb = spriteSpec
+              ? `<img src="${spriteSpec.src}" alt="" style="width:20px;height:20px;object-fit:contain;vertical-align:middle;margin-right:4px;" />`
+              : `${acc.icon} `;
+            return `<button type="button" class="${cls}" data-acc-id="${acc.id}" ${acc.unlocked ? '' : 'disabled'} title="${escapeHtml(acc.description)}">${thumb}${escapeHtml(acc.name)}${lockTxt}</button>`;
           })
           .join('');
         els.accessoriesGrid.querySelectorAll('[data-acc-id]').forEach((btn) => {
