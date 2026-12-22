@@ -1585,6 +1585,15 @@ export function createTuteurServer(options = {}) {
             sharedState.boss.active || sharedState.raid.active
               ? 'quiz'
               : normalizeMode(msg.mode || sharedState.mode);
+          // Bascule vocale naturelle en Mode Histoire du soir quand l'enfant demande une histoire (hors défi/focus travail)
+          if (
+            !sharedState.boss.active &&
+            !sharedState.raid.active &&
+            !getLivePomodoro().running &&
+            /\b(mode histoire|histoire du soir|raconte[- ]moi une histoire|une histoire pour dormir)\b/i.test(text)
+          ) {
+            activeMode = 'histoire';
+          }
           const activeStrict = typeof msg.strict === 'boolean' ? msg.strict : sharedState.strict;
           let activeNodeId = msg.nodeId !== undefined ? msg.nodeId : sharedState.nodeId;
 
