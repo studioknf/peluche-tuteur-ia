@@ -4401,32 +4401,85 @@
       ctx.save();
 
       if (accessoryId === 'cap') {
-        // Casquette Street posée haut sur le front (y: 56..104, zéro gêne sur les yeux)
-        const y = 98 + floatY * 0.6;
+        // Vraie casquette snapback street stylée (légèrement inclinée, panneaux cousus + visière solidaire, éco-OLED)
+        const baseY = 92 + floatY * 0.6;
+        ctx.save();
+        ctx.translate(180, baseY);
+        ctx.rotate(-0.11); // légère inclinaison street naturelle
+
         ctx.strokeStyle = '#38bdf8';
-        ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
         ctx.shadowColor = '#38bdf8';
         ctx.shadowBlur = 9;
-        ctx.lineWidth = 3.2;
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
-        // Dôme de la casquette
+
+        // 1. Calotte (dôme de casquette bien galbé, légèrement aplati comme une vraie snapback)
+        ctx.fillStyle = 'rgba(14, 116, 178, 0.24)';
+        ctx.lineWidth = 3;
         ctx.beginPath();
-        ctx.arc(180, y, 66, Math.PI * 1.05, Math.PI * 1.95, false);
+        ctx.moveTo(-62, 0);
+        ctx.bezierCurveTo(-64, -42, -32, -52, 0, -52);
+        ctx.bezierCurveTo(32, -52, 62, -40, 62, 0);
+        ctx.quadraticCurveTo(0, -10, -62, 0);
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
-        // Visière street inclinée vers la droite
+
+        // 2. Coutures courbes des panneaux avant (signature visuelle immédiate d'une vraie casquette)
+        ctx.save();
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = 'rgba(125, 211, 252, 0.5)';
+        ctx.lineWidth = 1.6;
         ctx.beginPath();
-        ctx.moveTo(116, y - 2);
-        ctx.quadraticCurveTo(196, y - 14, 272, y + 4);
-        ctx.quadraticCurveTo(214, y + 10, 128, y + 3);
+        ctx.moveTo(0, -51);
+        ctx.quadraticCurveTo(-24, -30, -28, -4);
+        ctx.moveTo(0, -51);
+        ctx.quadraticCurveTo(24, -30, 28, -4);
         ctx.stroke();
-        // Petit badge bouton au sommet
-        ctx.fillStyle = '#ffffff';
+        ctx.restore();
+
+        // 3. Visière large & courbe parfaitement rattachée à la calotte (côté droit street)
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.28)';
+        ctx.lineWidth = 3;
         ctx.beginPath();
-        ctx.arc(180, y - 66, 4.5, 0, Math.PI * 2);
+        ctx.moveTo(-54, -2);
+        ctx.quadraticCurveTo(10, -14, 62, -1);
+        ctx.bezierCurveTo(86, 1, 96, 8, 90, 14);
+        ctx.bezierCurveTo(72, 18, 12, 12, -46, 5);
+        ctx.quadraticCurveTo(-56, 3, -54, -2);
+        ctx.closePath();
         ctx.fill();
+        ctx.stroke();
+
+        // 4. Liseré intérieur lumineux sous la visière (donne du volume 3D)
+        ctx.save();
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = 'rgba(186, 230, 253, 0.72)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(-36, 1);
+        ctx.quadraticCurveTo(24, -5, 80, 9);
+        ctx.stroke();
+        ctx.restore();
+
+        // 5. Bouton au sommet + petit insigne éclair brodé sur le devant
+        ctx.fillStyle = '#e0f2fe';
+        ctx.beginPath();
+        ctx.ellipse(0, -53, 5.5, 3, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = '#fde047';
+        ctx.shadowColor = '#fde047';
+        ctx.shadowBlur = 6;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(2, -33);
+        ctx.lineTo(-4, -24);
+        ctx.lineTo(1, -24);
+        ctx.lineTo(-2, -16);
+        ctx.stroke();
+
+        ctx.restore();
       } else if (accessoryId === 'tattoo_bolt') {
         // Tatouage Éclair Magique centré haut du front (y: 72..106)
         const y = 72 + floatY * 0.6;
