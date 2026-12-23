@@ -21,6 +21,12 @@ import { parseUploadedCourseFile } from '../src/services/files.js';
 import { computeFocusPlan } from '../src/services/focus.js';
 import { buildContextualSearchQuery, shouldSearchWeb } from '../src/services/search.js';
 import {
+  extractOpusPacketsFromOgg,
+  packOpusFramesToOgg,
+  unwrapXiaozhiBinary,
+  wrapXiaozhiBinary
+} from '../src/services/xiaozhi.js';
+import {
   consolidateProfileMemory,
   countUnreadAlerts,
   createProfile,
@@ -1950,4 +1956,121 @@ test('Pack Essentiel : Code PIN Parent, Mode Dodo (0 token), Histoire du soir, R
   }
 
   db.close();
+});
+
+test('Passerelle matérielle Xiaozhi-ESP32 : Ogg/Opus RAM, /xiaozhi/ota (auth DEVICE_TOKEN) et cycle vocal /ws-xiaozhi + miroir /ws', async () => {
+  // 1. Mux/Demux Ogg/Opus RFC 7845 en RAM (zéro disque)
+  const fakeFrames = [
+    Buffer.from([0x48, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff]),
+    Buffer.from([0x48, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09]),
+    Buffer.from([0x48, 0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80, 0x90, 0xa0, 0xb0, 0xc0, 0xd0, 0xe0, 0xf0])
+  ];
+  const ogg = packOpusFramesToOgg(fakeFrames, { sampleRate: 16000, frameDurationMs: 60 });
+  assert.equal(ogg.subarray(0, 4).toString('ascii'), 'OggS');
+  const extracted = extractOpusPacketsFromOgg(ogg);
+  assert.equal(extracted.length, 3);
+  assert.deepEqual(extracted[0], fakeFrames[0]);
+  assert.deepEqual(extracted[2], fakeFrames[2]);
+
+  // 2. Binary Protocol v1 / v2 / v3
+  const v2 = wrapXiaozhiBinary(fakeFrames[0], 2, 120);
+  assert.equal(v2.length, 16 + fakeFrames[0].length);
+  assert.deepEqual(unwrapXiaozhiBinary(v2, 2).payload, fakeFrames[0]);
+  const v3 = wrapXiaozhiBinary(fakeFrames[1], 3);
+  assert.equal(v3.length, 4 + fakeFrames[1].length);
+  assert.deepEqual(unwrapXiaozhiBinary(v3, 3).payload, fakeFrames[1]);
+
+  // 3. Serveur complet : /xiaozhi/ota + /ws-xiaozhi + synchro miroir sur /ws
+  const fakeTts = {
+    name: 'elevenlabs',
+    modelId: 'eleven_flash_v2_5',
+    isConfigured: true,
+    async synthesize() {
+      return { buffer: Buffer.from('FAKE_MP3_BYTES'), contentType: 'audio/mpeg', voiceId: 'test', modelId: 'eleven_flash_v2_5' };
+    }
+  };
+  const fakeOpusReplyFrames = [Buffer.from([0xfc, 0x01, 0x02, 0x03]), Buffer.from([0xfc, 0x04, 0x05, 0x06])];
+  const instance = createTuteurServer({
+    dbPath: ':memory:',
+    provider: createMockProvider(),
+    ttsProvider: fakeTts,
+    xiaozhiAudioConverter: async () => fakeOpusReplyFrames,
+    deviceToken: 'esp32-secret-token',
+    maxRequests: 50
+  });
+  await new Promise((resolve) => instance.server.listen(0, '127.0.0.1', resolve));
+  const { port } = instance.server.address();
+
+  try {
+    const otaDenied = await fetch(`http://127.0.0.1:${port}/xiaozhi/ota/`, { method: 'POST' });
+    assert.equal(otaDenied.status, 401);
+
+    const otaOk = await fetch(`http://127.0.0.1:${port}/xiaozhi/ota/?token=esp32-secret-token`, { method: 'POST' });
+    assert.equal(otaOk.status, 200);
+    const otaJson = await otaOk.json();
+    assert.match(otaJson.websocket.url, /\/ws-xiaozhi$/);
+    assert.equal(otaJson.websocket.token, 'esp32-secret-token');
+    assert.ok(typeof otaJson.server_time.timestamp === 'number');
+
+    const mirrorEvents = [];
+    const mirrorWs = new WebSocket(`ws://127.0.0.1:${port}/ws?token=esp32-secret-token`);
+    await new Promise((resolve) => mirrorWs.once('open', resolve));
+    mirrorWs.on('message', (d, isBin) => {
+      if (!isBin) mirrorEvents.push(JSON.parse(d.toString('utf8')));
+    });
+
+    const espMessages = [];
+    const espBinary = [];
+    const espWs = new WebSocket(`ws://127.0.0.1:${port}/ws-xiaozhi`, {
+      headers: {
+        Authorization: 'Bearer esp32-secret-token',
+        'Protocol-Version': '1',
+        'Device-Id': 'AA:BB:CC:DD:EE:FF'
+      }
+    });
+    await new Promise((resolve) => espWs.once('open', resolve));
+    espWs.on('message', (d, isBin) => {
+      if (isBin) espBinary.push(Buffer.from(d));
+      else espMessages.push(JSON.parse(d.toString('utf8')));
+    });
+
+    espWs.send(
+      JSON.stringify({
+        type: 'hello',
+        version: 1,
+        transport: 'websocket',
+        audio_params: { format: 'opus', sample_rate: 16000, channels: 1, frame_duration: 60 }
+      })
+    );
+    await new Promise((r) => setTimeout(r, 40));
+    const helloAck = espMessages.find((m) => m.type === 'hello');
+    assert.ok(helloAck && helloAck.transport === 'websocket' && helloAck.session_id);
+
+    espWs.send(JSON.stringify({ session_id: helloAck.session_id, type: 'listen', state: 'start', mode: 'manual' }));
+    for (let i = 0; i < 6; i++) {
+      espWs.send(fakeFrames[i % fakeFrames.length], { binary: true });
+    }
+    espWs.send(JSON.stringify({ session_id: helloAck.session_id, type: 'listen', state: 'stop' }));
+
+    await new Promise((resolve, reject) => {
+      const deadline = Date.now() + 3000;
+      const check = () => {
+        if (espMessages.some((m) => m.type === 'tts' && m.state === 'stop')) return resolve();
+        if (Date.now() > deadline) return reject(new Error('Timeout attente tts stop Xiaozhi'));
+        setTimeout(check, 25);
+      };
+      check();
+    });
+
+    assert.ok(espMessages.some((m) => m.type === 'stt' && m.text.length > 0), 'L ESP32 doit recevoir la transcription stt');
+    assert.ok(espMessages.some((m) => m.type === 'llm' && m.emotion), 'L ESP32 doit recevoir l émotion llm');
+    assert.ok(espMessages.some((m) => m.type === 'tts' && m.state === 'sentence_start' && m.text.length > 0));
+    assert.equal(espBinary.length, 2, 'L ESP32 doit recevoir les 2 trames audio binaires Opus');
+    assert.ok(mirrorEvents.some((m) => m.type === 'tutor_reply'), 'Le simulateur /ws doit recevoir la réponse en miroir');
+
+    espWs.close();
+    mirrorWs.close();
+  } finally {
+    await instance.close();
+  }
 });

@@ -13,7 +13,7 @@
 		-Server
 	}
 
-	# 1. Endpoint WebSocket (/ws*) : authentification par Bearer token (ESP32-S3)
+	# 1. Endpoint WebSocket (/ws* : /ws et /ws-xiaozhi) : authentification par Bearer token (ESP32-S3)
 	#    ou paramètre ?token= (navigateur WebSocket natif)
 	@ws {
 		path /ws*
@@ -26,6 +26,22 @@
 			reverse_proxy app:3000 {
 				flush_interval -1
 			}
+		}
+		handle {
+			respond "Unauthorized" 401
+		}
+	}
+
+	# 1b. Endpoint OTA/bootstrap Xiaozhi-ESP32 (/xiaozhi/ota*) : protégé par DEVICE_TOKEN (sans basic_auth)
+	@xiaozhi_ota {
+		path /xiaozhi/ota*
+	}
+	handle @xiaozhi_ota {
+		@ota_authorized {
+			expression `{header.Authorization} == "Bearer {$DEVICE_TOKEN}" || {query.token} == "{$DEVICE_TOKEN}"`
+		}
+		handle @ota_authorized {
+			reverse_proxy app:3000
 		}
 		handle {
 			respond "Unauthorized" 401

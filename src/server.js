@@ -28,6 +28,7 @@ import {
 import { computeFocusPlan } from './services/focus.js';
 import { createPerplexitySearchProvider } from './services/search.js';
 import { createElevenLabsProvider, getSavedTtsConfig, saveTtsConfig } from './services/tts.js';
+import { attachXiaozhiConnection, buildXiaozhiOtaResponse } from './services/xiaozhi.js';
 import {
   appendChatHistory,
   consolidateProfileMemory,
@@ -501,6 +502,7 @@ export function createTuteurServer(options = {}) {
 
   const server = http.createServer(app);
   const wss = new WebSocketServer({ noServer: true, maxPayload: 512 * 1024 });
+  const xiaozhiWss = new WebSocketServer({ noServer: true, maxPayload: 512 * 1024 });
 
   function broadcast(payload, excludeWs = null) {
     const serialized = JSON.stringify(payload);
@@ -515,7 +517,7 @@ export function createTuteurServer(options = {}) {
     pushProfileHistory(profileId, role, content);
   }
 
-  // --- Authentification stricte lors de l'upgrade WebSocket sur /ws ---
+  // --- Authentification stricte lors de l'upgrade WebSocket sur /ws et /ws-xiaozhi ---
   server.on('upgrade', (req, socket, head) => {
     let pathname = '/';
     try {
@@ -526,7 +528,10 @@ export function createTuteurServer(options = {}) {
       return;
     }
 
-    if (pathname !== '/ws' && !pathname.startsWith('/ws/')) {
+    const isXiaozhi = pathname === '/ws-xiaozhi' || pathname.startsWith('/ws-xiaozhi/');
+    const isMirror = pathname === '/ws' || pathname.startsWith('/ws/');
+
+    if (!isXiaozhi && !isMirror) {
       socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
       socket.destroy();
       return;
@@ -539,27 +544,158 @@ export function createTuteurServer(options = {}) {
       return;
     }
 
-    wss.handleUpgrade(req, socket, head, (ws) => {
-      wss.emit('connection', ws, req);
+    const targetWss = isXiaozhi ? xiaozhiWss : wss;
+    targetWss.handleUpgrade(req, socket, head, (ws) => {
+      targetWss.emit('connection', ws, req);
     });
   });
 
   // --- Heartbeat Ping/Pong toutes les 20s (détection rapide des coupures Wi-Fi ESP32) ---
   const heartbeatInterval = setInterval(() => {
-    for (const ws of wss.clients) {
-      if (ws.isAlive === false) {
-        ws.terminate();
-        continue;
-      }
-      ws.isAlive = false;
-      try {
-        ws.ping();
-      } catch {
-        ws.terminate();
+    for (const pool of [wss.clients, xiaozhiWss.clients]) {
+      for (const ws of pool) {
+        if (ws.isAlive === false) {
+          ws.terminate();
+          continue;
+        }
+        ws.isAlive = false;
+        try {
+          ws.ping();
+        } catch {
+          ws.terminate();
+        }
       }
     }
   }, HEARTBEAT_INTERVAL_MS);
   heartbeatInterval.unref?.();
+
+  // --- Gestion des connexions matérielles Xiaozhi-ESP32 (/ws-xiaozhi) ---
+  xiaozhiWss.on('connection', (ws, req) => {
+    ws.isAlive = true;
+    ws.on('pong', () => {
+      ws.isAlive = true;
+    });
+
+    attachXiaozhiConnection({
+      ws,
+      req,
+      provider,
+      ttsProvider,
+      audioConverter: options.xiaozhiAudioConverter,
+      getTtsConfig: () => getSavedTtsConfig(db),
+      getKnownProfileNames: () => listProfiles(db).map((p) => p.name).filter(Boolean),
+      onEmotionChange(emotion) {
+        sharedState.emotion = emotion;
+        broadcast({ type: 'state_sync', emotion, source: 'esp32_xiaozhi' });
+      },
+      async onUserTranscript(text, { deviceId }) {
+        const activePid = sharedState.profileId;
+        const activeMode = sharedState.mode;
+
+        broadcast({
+          type: 'user_echo',
+          text,
+          mode: activeMode,
+          strict: sharedState.strict,
+          source: `esp32:${deviceId}`
+        });
+
+        // Mode Dodo (couvre-feu horaire) -> 0 token LLM !
+        const sleepStatus = getSleepScheduleStatus(getUserMemory(db, activePid));
+        if (sleepStatus.active && !(sleepStatus.allowStory && activeMode === 'histoire')) {
+          const childMem = getUserMemory(db, activePid);
+          const childName = childMem?.nom && childMem.nom !== 'Étudiant' ? ` ${childMem.nom}` : '';
+          const sleepReply = {
+            text: `Chut${childName}, il est l'heure de faire dodo ! On se retrouve demain matin en pleine forme !`,
+            emotion: 'idle',
+            mode: activeMode,
+            sleepMode: true,
+            latencyMs: 0
+          };
+          broadcast({ type: 'tutor_reply', ...sleepReply });
+          return sleepReply;
+        }
+
+        const freeChatNudge = computeFreeChatNudge(activeMode, activePid);
+        let finalReply = null;
+
+        await handleTutorTurn({
+          db,
+          provider,
+          searchProvider,
+          message: text,
+          mode: activeMode,
+          nodeId: sharedState.nodeId,
+          profileId: activePid,
+          history: getProfileHistory(activePid),
+          maxRequests,
+          strict: sharedState.strict,
+          pomodoro: getLivePomodoro(),
+          boss: sharedState.boss,
+          raid: getLiveRaid(),
+          freeChatNudge,
+          battery: sharedState.battery,
+          onReply(reply) {
+            finalReply = reply;
+            sharedState.emotion = reply.emotion;
+            if (reply.nodeId) sharedState.nodeId = reply.nodeId;
+            if (reply.profileId && reply.profileId !== sharedState.profileId) {
+              sharedState.profileId = reply.profileId;
+              sharedState.nodeId = reply.nodeId || getNextNodeToReview(db, reply.profileId)?.id || null;
+              resetFreeChatSession();
+            }
+            if (reply.switchedProfile) {
+              broadcast({
+                type: 'profile_changed',
+                profileId: reply.switchedProfile.id,
+                nodeId: sharedState.nodeId,
+                profile: reply.switchedProfile,
+                profiles: listProfiles(db),
+                memory: reply.switchedProfile.memory,
+                autoSwitched: true
+              });
+            }
+            if (reply.proactiveStudyNudge?.triggered) {
+              markFreeChatNudgeDelivered(reply.proactiveStudyNudge);
+            }
+            pushHistory('user', text, reply.profileId || activePid);
+            pushHistory('assistant', reply.text, reply.profileId || activePid);
+            broadcast({ type: 'tutor_reply', ...reply });
+          },
+          onAsyncUpdate(asyncResult) {
+            broadcast({
+              type: 'graph_updated',
+              updatedNode: asyncResult.updatedNode,
+              masteryDelta: asyncResult.masteryDelta,
+              usage: asyncResult.usage
+            });
+            if (asyncResult.updatedMemory) {
+              broadcast({
+                type: 'memory_updated',
+                profileId: asyncResult.profileId || activePid,
+                memory: asyncResult.updatedMemory,
+                profiles: listProfiles(db)
+              });
+            }
+            if (asyncResult.parentAlert) {
+              broadcast({
+                type: 'parent_alert',
+                alert: asyncResult.parentAlert,
+                unreadAlerts: countUnreadAlerts(db)
+              });
+            }
+            broadcast({
+              type: 'gamification_updated',
+              profileId: asyncResult.profileId || activePid,
+              gamification: getProfileGamification(db, asyncResult.profileId || activePid)
+            });
+          }
+        });
+
+        return finalReply;
+      }
+    });
+  });
 
   // --- Gestion des connexions WebSocket (/ws) ---
   wss.on('connection', (ws) => {
@@ -2975,12 +3111,29 @@ export function createTuteurServer(options = {}) {
     }
   });
 
+  // --- Endpoint OTA / Bootstrap matériel Xiaozhi-ESP32 (/xiaozhi/ota) ---
+  // Protégé par DEVICE_TOKEN (Bearer ou ?token=), renvoie l'URL WSS /ws-xiaozhi + l'heure serveur.
+  const handleXiaozhiOta = (req, res) => {
+    const token = extractWsToken(req);
+    if (!verifyDeviceToken(token, deviceToken)) {
+      res.status(401).json({ error: 'UNAUTHORIZED', message: 'Invalid DEVICE_TOKEN' });
+      return;
+    }
+    res.json(buildXiaozhiOtaResponse({ req, deviceToken }));
+  };
+  app.get(['/xiaozhi/ota', '/xiaozhi/ota/'], handleXiaozhiOta);
+  app.post(['/xiaozhi/ota', '/xiaozhi/ota/'], handleXiaozhiOta);
+
   function close() {
     clearInterval(heartbeatInterval);
     for (const client of wss.clients) {
       client.terminate();
     }
+    for (const client of xiaozhiWss.clients) {
+      client.terminate();
+    }
     wss.close();
+    xiaozhiWss.close();
     return new Promise((resolve) => {
       server.close(() => {
         try {
@@ -2993,7 +3146,7 @@ export function createTuteurServer(options = {}) {
     });
   }
 
-  return { app, server, wss, db, provider, searchProvider, ttsProvider, close };
+  return { app, server, wss, xiaozhiWss, db, provider, searchProvider, ttsProvider, close };
 }
 
 // Lancement direct uniquement lorsque exécuté comme point d'entrée principal

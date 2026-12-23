@@ -500,6 +500,56 @@ export function createGeminiProvider({ apiKey, model = 'gemini-2.5-flash', timeo
     },
 
     /**
+     * Transcription vocale ultra-rapide (STT) en RAM pour l'ESP32-S3 (Ogg/Opus -> texte français).
+     * Aucun audio brut n'est stocké sur disque.
+     */
+    async transcribeAudio({ buffer, mimeType = 'audio/ogg', knownNames = [] } = {}) {
+      if (!Buffer.isBuffer(buffer) || buffer.length < 32) {
+        return { text: '', usage: { tokensIn: 0, tokensOut: 0 } };
+      }
+
+      const namesHint =
+        Array.isArray(knownNames) && knownNames.length > 0
+          ? ` Prénoms possibles dans la famille : ${knownNames.slice(0, 6).join(', ')}.`
+          : '';
+
+      const payload = {
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                inlineData: {
+                  mimeType,
+                  data: buffer.toString('base64')
+                }
+              },
+              {
+                text:
+                  `Transcris fidèlement en français exactement ce que dit l'utilisateur dans cet extrait audio.${namesHint} ` +
+                  `Réponds UNIQUEMENT par la transcription brute (sans guillemets, sans commentaire, sans ponctuation superflue). ` +
+                  `Si c'est du silence, du bruit de fond ou inaudible, réponds strictement une chaîne vide.`
+              }
+            ]
+          }
+        ],
+        generationConfig: {
+          temperature: 0.0,
+          maxOutputTokens: 160,
+          thinkingConfig: { thinkingBudget: 0 }
+        }
+      };
+
+      const { rawText, usage } = await callGenerateContent(payload);
+      const cleaned = String(rawText || '')
+        .replace(/^["«\s]+|["»\s]+$/g, '')
+        .replace(/^\[?(silence|inaudible|bruit)\]?\.?$/i, '')
+        .trim();
+
+      return { text: cleaned, usage };
+    },
+
+    /**
      * =========================================================================
      * HOOK AUDIO BINAIRE OPUS (Xiaozhi-ESP32 -> Gemini Multimodal Live API)
      * =========================================================================

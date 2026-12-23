@@ -1,7 +1,7 @@
 FROM node:20-alpine
 
-# Outils de compilation natifs requis pour better-sqlite3 sur Alpine
-RUN apk add --no-cache python3 make g++
+# Outils de compilation natifs requis pour better-sqlite3 + ffmpeg (encodage Opus temps réel ESP32-S3)
+RUN apk add --no-cache python3 make g++ ffmpeg
 
 WORKDIR /app
 

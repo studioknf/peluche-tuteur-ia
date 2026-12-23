@@ -1,0 +1,93 @@
+name: Build Firmware Waveshare ESP32-S3-Touch-LCD-1.85
+
+on:
+  workflow_dispatch:
+    inputs:
+      ota_domain:
+        description: 'Domaine de votre serveur Tuteur IA (sans https://)'
+        required: true
+        default: 'peluche.lifedeck.fr'
+      device_token:
+        description: 'DEVICE_TOKEN (laisser vide si configuré dans GitHub Secrets > DEVICE_TOKEN)'
+        required: false
+        default: ''
+      board:
+        description: 'Carte cible Xiaozhi-ESP32'
+        required: true
+        default: 'waveshare/esp32-s3-touch-lcd-1.85'
+        type: choice
+        options:
+          - 'waveshare/esp32-s3-touch-lcd-1.85'
+          - 'waveshare/esp32-s3-touch-lcd-1.85c'
+          - 'waveshare/esp32-s3-touch-lcd-1.85b'
+      language:
+        description: 'Langue de l écran'
+        required: true
+        default: 'fr-FR'
+      xiaozhi_tag:
+        description: 'Version officielle Xiaozhi-ESP32'
+        required: true
+        default: 'v2.6.0'
+
+permissions:
+  contents: read
+
+jobs:
+  build-firmware:
+    name: Compiler merged-binary.bin (${{ inputs.board }})
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf:release-v6.1
+    steps:
+      - name: Cloner Xiaozhi-ESP32 (${{ inputs.xiaozhi_tag }})
+        shell: bash
+        run: |
+          git clone --depth 1 --branch "${{ inputs.xiaozhi_tag }}" https://github.com/78/xiaozhi-esp32.git xiaozhi
+
+      - name: Injecter l'URL OTA de votre Tuteur IA (sans jamais exposer le token dans Git)
+        shell: bash
+        env:
+          INPUT_TOKEN: ${{ inputs.device_token }}
+          SECRET_TOKEN: ${{ secrets.DEVICE_TOKEN }}
+          OTA_DOMAIN: ${{ inputs.ota_domain }}
+          BOARD: ${{ inputs.board }}
+        run: |
+          TOKEN="${INPUT_TOKEN:-$SECRET_TOKEN}"
+          if [[ -z "$TOKEN" ]]; then
+            echo "::error::Aucun DEVICE_TOKEN fourni ! Renseignez-le dans l'input 'device_token' ou ajoutez un Secret GitHub 'DEVICE_TOKEN'."
+            exit 1
+          fi
+          echo "::add-mask::$TOKEN"
+          OTA_URL="https://${OTA_DOMAIN}/xiaozhi/ota/?token=${TOKEN}"
+          python3 - "$BOARD" "$OTA_URL" << 'PYEOF'
+          import json, sys
+          from pathlib import Path
+
+          board, ota_url = sys.argv[1], sys.argv[2]
+          cfg_path = Path("xiaozhi/main/boards") / board / "config.json"
+          cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+          for b in cfg.get("builds", []):
+              appends = list(b.get("sdkconfig_append", []))
+              appends = [line for line in appends if not line.startswith("CONFIG_OTA_URL=")]
+              appends.append(f'CONFIG_OTA_URL="{ota_url}"')
+              b["sdkconfig_append"] = appends
+          cfg_path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+          print(f"Configured {cfg_path} for Peluche Tuteur IA OTA endpoint.")
+          PYEOF
+
+      - name: Compiler le firmware ESP32-S3 (français + merged-binary.bin)
+        shell: bash
+        run: |
+          source "$IDF_PATH/export.sh"
+          cd xiaozhi
+          python3 scripts/build.py "${{ inputs.board }}" --language "${{ inputs.language }}" --zip
+          ls -lh build/merged-binary.bin releases/
+
+      - name: Publier le firmware prêt à flasher (adresse 0x0)
+        uses: actions/upload-artifact@v4
+        with:
+          name: peluche-tuteur-${{ inputs.xiaozhi_tag }}-waveshare-1.85
+          path: |
+            xiaozhi/build/merged-binary.bin
+            xiaozhi/releases/*.zip
+          retention-days: 30

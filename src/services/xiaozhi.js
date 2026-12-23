@@ -1,0 +1,664 @@
+import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
+
+/**
+ * ============================================================================
+ * PASSERELLE MATÉRIELLE XIAOZHI-ESP32 (Waveshare ESP32-S3-Touch-LCD-1.85)
+ * ============================================================================
+ * - 100 % en RAM : aucun fichier audio brut jamais écrit sur disque
+ * - Zéro dépendance npm supplémentaire (Ogg/Opus mux/demux pur JS + ffmpeg pipe)
+ * - Compatible protocole officiel Xiaozhi v1 / v2 / v3 (hello, listen, stt, llm, tts, abort, mcp)
+ * - Endpoint OTA (/xiaozhi/ota) renvoyant wss://<host>/ws-xiaozhi + token
+ */
+
+// ----------------------------------------------------------------------------
+// 1. CRC32 OGG (RFC 3533 — polynôme direct 0x04c11db7, sans réflexion)
+// ----------------------------------------------------------------------------
+const OGG_CRC_TABLE = new Uint32Array(256);
+for (let i = 0; i < 256; i++) {
+  let r = i << 24;
+  for (let j = 0; j < 8; j++) {
+    r = (r & 0x80000000) !== 0 ? ((r << 1) ^ 0x04c11db7) >>> 0 : (r << 1) >>> 0;
+  }
+  OGG_CRC_TABLE[i] = r >>> 0;
+}
+
+function oggCrc32(buf) {
+  let crc = 0;
+  for (let i = 0; i < buf.length; i++) {
+    crc = (((crc << 8) >>> 0) ^ OGG_CRC_TABLE[((crc >>> 24) ^ buf[i]) & 0xff]) >>> 0;
+  }
+  return crc >>> 0;
+}
+
+function buildOggPage({ headerType = 0, granulePos = 0n, serial = 1, sequence = 0, packets = [] }) {
+  const laceValues = [];
+  let payloadSize = 0;
+  for (const pkt of packets) {
+    let rem = pkt.length;
+    while (rem >= 255) {
+      laceValues.push(255);
+      rem -= 255;
+    }
+    laceValues.push(rem);
+    payloadSize += pkt.length;
+  }
+
+  const headerSize = 27 + laceValues.length;
+  const page = Buffer.alloc(headerSize + payloadSize);
+  page.write('OggS', 0, 4, 'ascii');
+  page[4] = 0; // version
+  page[5] = headerType;
+  page.writeBigInt64LE(BigInt(granulePos), 6);
+  page.writeUInt32LE(serial >>> 0, 14);
+  page.writeUInt32LE(sequence >>> 0, 18);
+  page.writeUInt32LE(0, 22); // CRC placeholder
+  page[26] = laceValues.length;
+  for (let i = 0; i < laceValues.length; i++) {
+    page[27 + i] = laceValues[i];
+  }
+
+  let offset = headerSize;
+  for (const pkt of packets) {
+    pkt.copy(page, offset);
+    offset += pkt.length;
+  }
+
+  const crc = oggCrc32(page);
+  page.writeUInt32LE(crc, 22);
+  return page;
+}
+
+/**
+ * Encapsule un tableau de paquets Opus bruts (ex. 16 kHz / 60 ms) en un flux Ogg/Opus RFC 7845 valide en RAM.
+ */
+export function packOpusFramesToOgg(frames = [], { sampleRate = 16000, channels = 1, frameDurationMs = 60 } = {}) {
+  const validFrames = frames.filter((f) => Buffer.isBuffer(f) && f.length > 0);
+  if (validFrames.length === 0) return Buffer.alloc(0);
+
+  const serial = 0x54555445; // 'TUTE'
+  const pages = [];
+  let seq = 0;
+
+  // Page 0 : OpusHead (19 octets, BOS flag = 0x02)
+  const opusHead = Buffer.alloc(19);
+  opusHead.write('OpusHead', 0, 8, 'ascii');
+  opusHead[8] = 1; // version
+  opusHead[9] = channels;
+  opusHead.writeUInt16LE(312, 10); // pre-skip standard (6.5ms @ 48kHz)
+  opusHead.writeUInt32LE(sampleRate >>> 0, 12);
+  opusHead.writeInt16LE(0, 16); // output gain
+  opusHead[18] = 0; // channel mapping family 0
+  pages.push(buildOggPage({ headerType: 0x02, granulePos: 0n, serial, sequence: seq++, packets: [opusHead] }));
+
+  // Page 1 : OpusTags
+  const vendor = Buffer.from('peluche-tuteur-ia', 'utf8');
+  const opusTags = Buffer.alloc(8 + 4 + vendor.length + 4);
+  opusTags.write('OpusTags', 0, 8, 'ascii');
+  opusTags.writeUInt32LE(vendor.length, 8);
+  vendor.copy(opusTags, 12);
+  opusTags.writeUInt32LE(0, 12 + vendor.length);
+  pages.push(buildOggPage({ headerType: 0x00, granulePos: 0n, serial, sequence: seq++, packets: [opusTags] }));
+
+  // Pages suivantes : 1 paquet Opus par page (granule en unités 48 kHz selon RFC 7845)
+  const samplesPerFrame48k = BigInt(Math.round((48000 * frameDurationMs) / 1000));
+  let granule = 312n;
+
+  for (let i = 0; i < validFrames.length; i++) {
+    granule += samplesPerFrame48k;
+    const isLast = i === validFrames.length - 1;
+    pages.push(
+      buildOggPage({
+        headerType: isLast ? 0x04 : 0x00, // EOS sur la dernière page
+        granulePos: granule,
+        serial,
+        sequence: seq++,
+        packets: [validFrames[i]]
+      })
+    );
+  }
+
+  return Buffer.concat(pages);
+}
+
+/**
+ * Extrait les paquets Opus bruts (sans OpusHead ni OpusTags) depuis un buffer Ogg/Opus en RAM.
+ */
+export function extractOpusPacketsFromOgg(oggBuffer) {
+  if (!Buffer.isBuffer(oggBuffer) || oggBuffer.length < 27) return [];
+  const packets = [];
+  let pendingChunks = [];
+  let offset = 0;
+
+  while (offset + 27 <= oggBuffer.length) {
+    if (
+      oggBuffer[offset] !== 0x4f || // O
+      oggBuffer[offset + 1] !== 0x67 || // g
+      oggBuffer[offset + 2] !== 0x67 || // g
+      oggBuffer[offset + 3] !== 0x53 // S
+    ) {
+      offset += 1;
+      continue;
+    }
+
+    const numSegments = oggBuffer[offset + 26];
+    const tableEnd = offset + 27 + numSegments;
+    if (tableEnd > oggBuffer.length) break;
+
+    let bodyOffset = tableEnd;
+    for (let s = 0; s < numSegments; s++) {
+      const segLen = oggBuffer[offset + 27 + s];
+      if (bodyOffset + segLen > oggBuffer.length) {
+        bodyOffset = oggBuffer.length;
+        break;
+      }
+      if (segLen > 0) {
+        pendingChunks.push(oggBuffer.subarray(bodyOffset, bodyOffset + segLen));
+      }
+      bodyOffset += segLen;
+
+      if (segLen < 255) {
+        const pkt = pendingChunks.length === 1 ? Buffer.from(pendingChunks[0]) : Buffer.concat(pendingChunks);
+        pendingChunks = [];
+        if (pkt.length > 0) {
+          const isHeader =
+            (pkt.length >= 8 && pkt.subarray(0, 8).toString('ascii') === 'OpusHead') ||
+            (pkt.length >= 8 && pkt.subarray(0, 8).toString('ascii') === 'OpusTags');
+          if (!isHeader) {
+            packets.push(pkt);
+          }
+        }
+      }
+    }
+
+    offset = bodyOffset;
+  }
+
+  return packets;
+}
+
+// ----------------------------------------------------------------------------
+// 2. ENCAPSULATION BINAIRE XIAOZHI (v1 raw, v2 16-byte header, v3 4-byte header)
+// ----------------------------------------------------------------------------
+export function unwrapXiaozhiBinary(buffer, protocolVersion = 1) {
+  const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
+  if (protocolVersion === 2 && buf.length >= 16) {
+    const type = buf.readUInt16BE(2);
+    const payloadSize = buf.readUInt32BE(12);
+    const payload = buf.subarray(16, Math.min(buf.length, 16 + payloadSize));
+    return { type, payload: Buffer.from(payload) };
+  }
+  if (protocolVersion === 3 && buf.length >= 4) {
+    const type = buf[0];
+    const payloadSize = buf.readUInt16BE(2);
+    const payload = buf.subarray(4, Math.min(buf.length, 4 + payloadSize));
+    return { type, payload: Buffer.from(payload) };
+  }
+  // v1 (par défaut) : trame Opus brute
+  return { type: 0, payload: buf };
+}
+
+export function wrapXiaozhiBinary(opusFrame, protocolVersion = 1, timestampMs = 0) {
+  const payload = Buffer.isBuffer(opusFrame) ? opusFrame : Buffer.from(opusFrame);
+  if (protocolVersion === 2) {
+    const out = Buffer.alloc(16 + payload.length);
+    out.writeUInt16BE(2, 0);
+    out.writeUInt16BE(0, 2); // 0 = OPUS
+    out.writeUInt32BE(0, 4);
+    out.writeUInt32BE(timestampMs >>> 0, 8);
+    out.writeUInt32BE(payload.length >>> 0, 12);
+    payload.copy(out, 16);
+    return out;
+  }
+  if (protocolVersion === 3) {
+    const out = Buffer.alloc(4 + payload.length);
+    out[0] = 0; // 0 = OPUS
+    out[1] = 0;
+    out.writeUInt16BE(payload.length & 0xffff, 2);
+    payload.copy(out, 4);
+    return out;
+  }
+  return payload;
+}
+
+// ----------------------------------------------------------------------------
+// 3. CONVERSION MP3 ELEVENLABS -> TRAMES OPUS 60ms EN RAM (ffmpeg pipe)
+// ----------------------------------------------------------------------------
+export function convertAudioBufferToOpusFrames(
+  audioBuffer,
+  { sampleRate = 24000, frameDurationMs = 60, bitrate = '24k', timeoutMs = 15000 } = {}
+) {
+  return new Promise((resolve, reject) => {
+    if (!Buffer.isBuffer(audioBuffer) || audioBuffer.length === 0) {
+      resolve([]);
+      return;
+    }
+
+    const args = [
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-i',
+      'pipe:0',
+      '-ac',
+      '1',
+      '-ar',
+      String(sampleRate),
+      '-c:a',
+      'libopus',
+      '-frame_duration',
+      String(frameDurationMs),
+      '-b:a',
+      bitrate,
+      '-vbr',
+      'off',
+      '-application',
+      'voip',
+      '-f',
+      'ogg',
+      'pipe:1'
+    ];
+
+    const proc = spawn('ffmpeg', args, { stdio: ['pipe', 'pipe', 'pipe'] });
+    const stdoutChunks = [];
+    const stderrChunks = [];
+    let settled = false;
+
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        try {
+          proc.kill('SIGKILL');
+        } catch {
+          // ignore
+        }
+        reject(new Error('Timeout conversion ffmpeg -> Opus.'));
+      }
+    }, timeoutMs);
+
+    proc.stdout.on('data', (chunk) => stdoutChunks.push(chunk));
+    proc.stderr.on('data', (chunk) => stderrChunks.push(chunk));
+    proc.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(new Error(`ffmpeg indisponible pour la conversion Opus : ${err.message}`));
+    });
+    proc.on('close', (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (code !== 0) {
+        const msg = Buffer.concat(stderrChunks).toString('utf8').trim();
+        reject(new Error(`Erreur ffmpeg (code ${code}): ${msg || 'échec encodage Opus'}`));
+        return;
+      }
+      const oggBuf = Buffer.concat(stdoutChunks);
+      resolve(extractOpusPacketsFromOgg(oggBuf));
+    });
+
+    proc.stdin.on('error', () => {
+      // ignore EPIPE si ffmpeg ferme tôt
+    });
+    proc.stdin.end(audioBuffer);
+  });
+}
+
+// ----------------------------------------------------------------------------
+// 4. MAPPING ÉMOTIONS & RÉPONSE OTA XIAOZHI
+// ----------------------------------------------------------------------------
+const XIAOZHI_EMOTION_MAP = {
+  idle: { emotion: 'neutral', emoji: '🙂' },
+  happy: { emotion: 'happy', emoji: '😄' },
+  thinking: { emotion: 'thinking', emoji: '🤔' },
+  listening: { emotion: 'neutral', emoji: '👂' },
+  surprised: { emotion: 'surprised', emoji: '😮' },
+  serious: { emotion: 'angry', emoji: '😠' }
+};
+
+export function mapTutorEmotionToXiaozhi(emotion = 'idle') {
+  return XIAOZHI_EMOTION_MAP[emotion] || XIAOZHI_EMOTION_MAP.idle;
+}
+
+export function buildXiaozhiOtaResponse({ req, deviceToken, firmwareVersion = '2.6.0' } = {}) {
+  const forwardedProto = String(req?.headers?.['x-forwarded-proto'] || '').split(',')[0].trim();
+  const isSecure = forwardedProto === 'https' || req?.socket?.encrypted === true;
+  const host = String(req?.headers?.['x-forwarded-host'] || req?.headers?.host || 'localhost:3000')
+    .split(',')[0]
+    .trim();
+  const wsProto = isSecure ? 'wss' : 'ws';
+
+  return {
+    server_time: {
+      timestamp: Date.now(),
+      timezone_offset: -new Date().getTimezoneOffset()
+    },
+    firmware: {
+      version: firmwareVersion,
+      url: ''
+    },
+    websocket: {
+      url: `${wsProto}://${host}/ws-xiaozhi`,
+      token: deviceToken || ''
+    }
+  };
+}
+
+// ----------------------------------------------------------------------------
+// 5. GESTIONNAIRE DE SESSION WEBSOCKET XIAOZHI-ESP32 (/ws-xiaozhi)
+// ----------------------------------------------------------------------------
+const MAX_UTTERANCE_FRAMES = 320; // ~19s max @ 60ms/frame (anti-fuite RAM)
+const MIN_UTTERANCE_FRAMES = 5; // ~300ms min pour éviter les faux déclenchements
+const AUTO_SILENCE_STOP_MS = 1150; // fin de parole auto après 1,15s de silence/DTX
+
+export function attachXiaozhiConnection({
+  ws,
+  req,
+  provider,
+  ttsProvider,
+  getTtsConfig,
+  getKnownProfileNames,
+  onUserTranscript,
+  onEmotionChange,
+  audioConverter = convertAudioBufferToOpusFrames
+}) {
+  const sessionId = crypto.randomBytes(8).toString('hex');
+  const deviceId = String(req?.headers?.['device-id'] || 'esp32-waveshare');
+  const headerProto = Number.parseInt(String(req?.headers?.['protocol-version'] || '1'), 10);
+
+  const state = {
+    sessionId,
+    deviceId,
+    protocolVersion: [1, 2, 3].includes(headerProto) ? headerProto : 1,
+    clientSampleRate: 16000,
+    serverSampleRate: 24000,
+    frameDurationMs: 60,
+    listening: false,
+    listenMode: 'manual',
+    audioFrames: [],
+    hasVoiceEnergy: false,
+    lastVoiceFrameAt: 0,
+    silenceTimer: null,
+    processing: false,
+    speaking: false,
+    abortTts: false
+  };
+
+  function sendJson(obj) {
+    if (ws.readyState === 1) {
+      ws.send(JSON.stringify({ session_id: state.sessionId, ...obj }));
+    }
+  }
+
+  function clearSilenceTimer() {
+    if (state.silenceTimer) {
+      clearTimeout(state.silenceTimer);
+      state.silenceTimer = null;
+    }
+  }
+
+  function abortCurrentTts() {
+    state.abortTts = true;
+  }
+
+  async function streamOpusReply(replyText, emotion = 'idle', { strict = false, lowBattery = false } = {}) {
+    const cleanText = String(replyText || '').trim();
+    if (!cleanText || ws.readyState !== 1) return;
+
+    const mapped = mapTutorEmotionToXiaozhi(emotion);
+    sendJson({ type: 'llm', emotion: mapped.emotion, text: mapped.emoji });
+    sendJson({ type: 'tts', state: 'start' });
+    sendJson({ type: 'tts', state: 'sentence_start', text: cleanText });
+
+    state.speaking = true;
+    state.abortTts = false;
+
+    try {
+      if (ttsProvider?.isConfigured) {
+        const ttsCfg = typeof getTtsConfig === 'function' ? getTtsConfig() : {};
+        const synth = await ttsProvider.synthesize({
+          text: cleanText,
+          voiceId: ttsCfg.voiceId,
+          emotion,
+          effect: 'normal', // vitesse naturelle sur ESP32 (pas de pitch-shift navigateur)
+          speed: ttsCfg.speed ?? 0.95,
+          lowBattery,
+          strict
+        });
+
+        if (state.abortTts || ws.readyState !== 1) return;
+
+        const opusFrames = await audioConverter(synth.buffer, {
+          sampleRate: state.serverSampleRate,
+          frameDurationMs: state.frameDurationMs
+        });
+
+        const pacingMs = Math.max(20, state.frameDurationMs - 6);
+        const startTs = Date.now();
+
+        for (let i = 0; i < opusFrames.length; i++) {
+          if (state.abortTts || ws.readyState !== 1) break;
+          const packet = wrapXiaozhiBinary(opusFrames[i], state.protocolVersion, i * state.frameDurationMs);
+          ws.send(packet, { binary: true });
+
+          // Pré-buffer de 3 frames puis cadencement fluide pour ne pas saturer la file audio de l'ESP32
+          if (i >= 3) {
+            const targetElapsed = (i - 2) * pacingMs;
+            const waitMs = targetElapsed - (Date.now() - startTs);
+            if (waitMs > 4) {
+              await new Promise((r) => setTimeout(r, waitMs));
+            }
+          }
+        }
+      }
+    } catch (err) {
+      console.error(`[Xiaozhi ${deviceId}] Erreur synthèse/encodage TTS Opus:`, err.message);
+    } finally {
+      state.speaking = false;
+      sendJson({ type: 'tts', state: 'stop' });
+    }
+  }
+
+  async function finalizeUtterance() {
+    clearSilenceTimer();
+    if (!state.listening && state.audioFrames.length === 0) return;
+
+    const frames = state.audioFrames;
+    state.audioFrames = [];
+    state.listening = false;
+    state.hasVoiceEnergy = false;
+
+    if (state.processing || frames.length < MIN_UTTERANCE_FRAMES) {
+      return;
+    }
+
+    state.processing = true;
+    onEmotionChange?.('thinking');
+
+    try {
+      const oggBuffer = packOpusFramesToOgg(frames, {
+        sampleRate: state.clientSampleRate,
+        channels: 1,
+        frameDurationMs: state.frameDurationMs
+      });
+
+      const knownNames = typeof getKnownProfileNames === 'function' ? getKnownProfileNames() : [];
+      const sttRes = await provider.transcribeAudio({
+        buffer: oggBuffer,
+        mimeType: 'audio/ogg',
+        knownNames
+      });
+
+      const transcript = String(sttRes?.text || '').trim();
+      if (!transcript || ws.readyState !== 1) {
+        onEmotionChange?.('idle');
+        return;
+      }
+
+      sendJson({ type: 'stt', text: transcript });
+
+      const reply = await onUserTranscript(transcript, { deviceId: state.deviceId, sessionId: state.sessionId });
+      if (reply?.text && ws.readyState === 1) {
+        await streamOpusReply(reply.text, reply.emotion || 'idle', {
+          strict: Boolean(reply.strict || reply.emotion === 'serious'),
+          lowBattery: Boolean(reply.lowBattery)
+        });
+      }
+    } catch (err) {
+      console.error(`[Xiaozhi ${deviceId}] Erreur traitement vocal:`, err.message);
+      sendJson({
+        type: 'alert',
+        status: 'Erreur',
+        message: 'Oups, petit souci de connexion. Réessaie !',
+        emotion: 'sad'
+      });
+    } finally {
+      state.processing = false;
+    }
+  }
+
+  function scheduleAutoSilenceCheck() {
+    clearSilenceTimer();
+    if (state.listenMode !== 'auto') return;
+    state.silenceTimer = setTimeout(() => {
+      if (state.listening && state.audioFrames.length >= MIN_UTTERANCE_FRAMES) {
+        finalizeUtterance();
+      }
+    }, AUTO_SILENCE_STOP_MS);
+  }
+
+  ws.on('message', async (data, isBinary) => {
+    if (isBinary) {
+      if (state.speaking) return; // Ignore les frames micro pendant la lecture TTS (anti-écho)
+      const { type, payload } = unwrapXiaozhiBinary(data, state.protocolVersion);
+      if (type !== 0 || !payload.length) return;
+
+      if (!state.listening) {
+        state.listening = true;
+        state.audioFrames = [];
+        onEmotionChange?.('listening');
+      }
+
+      if (state.audioFrames.length < MAX_UTTERANCE_FRAMES) {
+        state.audioFrames.push(payload);
+      }
+
+      // Heuristique VAD légère : les trames Opus contenant de la voix font typiquement > 14 octets (DTX/silence <= 10 octets)
+      if (payload.length > 14) {
+        state.hasVoiceEnergy = true;
+        state.lastVoiceFrameAt = Date.now();
+        if (state.listenMode === 'auto') {
+          scheduleAutoSilenceCheck();
+        }
+      } else if (state.listenMode === 'auto' && state.hasVoiceEnergy && !state.silenceTimer) {
+        scheduleAutoSilenceCheck();
+      }
+
+      if (state.audioFrames.length >= MAX_UTTERANCE_FRAMES) {
+        await finalizeUtterance();
+      }
+      return;
+    }
+
+    let msg;
+    try {
+      msg = JSON.parse(data.toString('utf8'));
+    } catch {
+      return;
+    }
+
+    switch (msg.type) {
+      case 'hello': {
+        if ([1, 2, 3].includes(Number(msg.version))) {
+          state.protocolVersion = Number(msg.version);
+        }
+        if (Number.isFinite(Number(msg.audio_params?.sample_rate))) {
+          state.clientSampleRate = Number(msg.audio_params.sample_rate);
+        }
+        if (Number.isFinite(Number(msg.audio_params?.frame_duration))) {
+          state.frameDurationMs = Number(msg.audio_params.frame_duration);
+        }
+
+        sendJson({
+          type: 'hello',
+          transport: 'websocket',
+          version: state.protocolVersion,
+          audio_params: {
+            format: 'opus',
+            sample_rate: state.serverSampleRate,
+            channels: 1,
+            frame_duration: state.frameDurationMs
+          }
+        });
+        break;
+      }
+
+      case 'listen': {
+        const listenState = String(msg.state || '').toLowerCase();
+        if (msg.mode) state.listenMode = String(msg.mode).toLowerCase();
+
+        if (listenState === 'start') {
+          abortCurrentTts();
+          clearSilenceTimer();
+          state.listening = true;
+          state.audioFrames = [];
+          state.hasVoiceEnergy = false;
+          onEmotionChange?.('listening');
+        } else if (listenState === 'stop') {
+          await finalizeUtterance();
+        } else if (listenState === 'detect') {
+          // Mot de réveil détecté ("Hi ESP" / "Hello Xiaozhi") -> salutation courte ou prêt à écouter
+          abortCurrentTts();
+          state.listening = false;
+          state.audioFrames = [];
+          onEmotionChange?.('happy');
+          sendJson({ type: 'llm', emotion: 'happy', text: '😄' });
+        }
+        break;
+      }
+
+      case 'abort': {
+        abortCurrentTts();
+        clearSilenceTimer();
+        state.listening = false;
+        state.audioFrames = [];
+        break;
+      }
+
+      case 'mcp': {
+        // Réponse JSON-RPC 2.0 minimale si l'ESP32 envoie une négociation MCP
+        const rpc = msg.payload;
+        if (rpc && rpc.id !== undefined && rpc.method) {
+          if (rpc.method === 'initialize') {
+            sendJson({
+              type: 'mcp',
+              payload: {
+                jsonrpc: '2.0',
+                id: rpc.id,
+                result: {
+                  protocolVersion: '2024-11-05',
+                  capabilities: {},
+                  serverInfo: { name: 'peluche-tuteur-ia', version: '1.0.0' }
+                }
+              }
+            });
+          } else if (rpc.method === 'tools/list') {
+            sendJson({
+              type: 'mcp',
+              payload: { jsonrpc: '2.0', id: rpc.id, result: { tools: [] } }
+            });
+          }
+        }
+        break;
+      }
+    }
+  });
+
+  ws.on('close', () => {
+    abortCurrentTts();
+    clearSilenceTimer();
+    state.audioFrames = [];
+  });
+
+  return { state, streamOpusReply };
+}

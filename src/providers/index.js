@@ -273,6 +273,16 @@ export function createMockProvider() {
       };
     },
 
+    async transcribeAudio({ buffer } = {}) {
+      if (!Buffer.isBuffer(buffer) || buffer.length < 32) {
+        return { text: '', usage: { tokensIn: 0, tokensOut: 0 } };
+      }
+      return {
+        text: 'Bonjour peluche, pose-moi une question rapide !',
+        usage: { tokensIn: 45, tokensOut: 12 }
+      };
+    },
+
     createAudioStreamSession({ clientId, mode = 'quiz', nodeId = null } = {}) {
       return {
         clientId,
