@@ -640,6 +640,10 @@ export function createTuteurServer(options = {}) {
           : sharedState.mode,
       companion_name: companion.name,
       volume: companion.volume,
+      brightness: companion.brightness,
+      auto_brightness: companion.autoBrightness,
+      touch_sensitivity: companion.touchSensitivity,
+      language: companion.language,
       accessory: gami.equippedAccessory || 'none',
       xp: gami.xp || 0,
       level: gami.level || 1,
@@ -723,6 +727,19 @@ export function createTuteurServer(options = {}) {
           broadcast({ type: 'companion_updated', companion: updated, source: 'esp32_settings' });
         } else if (act === 'set_companion_name') {
           const updated = updateCompanionSettings(db, { name: String(actionPayload.name || '') });
+          broadcast({ type: 'companion_updated', companion: updated, source: 'esp32_settings' });
+        } else if (act === 'set_brightness') {
+          const updated = updateCompanionSettings(db, { brightness: Number(actionPayload.brightness) });
+          broadcast({ type: 'companion_updated', companion: updated, source: 'esp32_settings' });
+        } else if (act === 'set_auto_brightness') {
+          const val = actionPayload.auto_brightness === true || actionPayload.auto_brightness === 'true' || actionPayload.auto_brightness === 1 || actionPayload.auto_brightness === '1';
+          const updated = updateCompanionSettings(db, { autoBrightness: val });
+          broadcast({ type: 'companion_updated', companion: updated, source: 'esp32_settings' });
+        } else if (act === 'set_touch_sensitivity') {
+          const updated = updateCompanionSettings(db, { touchSensitivity: Number(actionPayload.touch_sensitivity) });
+          broadcast({ type: 'companion_updated', companion: updated, source: 'esp32_settings' });
+        } else if (act === 'set_language') {
+          const updated = updateCompanionSettings(db, { language: String(actionPayload.language || 'fr') });
           broadcast({ type: 'companion_updated', companion: updated, source: 'esp32_settings' });
         } else if (act === 'check_ota') {
           return buildXiaozhiSyncPayload(false, actionReq);
@@ -842,6 +859,11 @@ export function createTuteurServer(options = {}) {
             }
             if (reply.proactiveStudyNudge?.triggered) {
               markFreeChatNudgeDelivered(reply.proactiveStudyNudge);
+            }
+            if (reply.languageChanged) {
+              const comp = getCompanionSettings(db);
+              broadcast({ type: 'companion_updated', companion: comp, languageChanged: reply.languageChanged });
+              broadcastXiaozhiSync({ language: comp.language });
             }
             pushHistory('user', text, reply.profileId || activePid);
             pushHistory('assistant', reply.text, reply.profileId || activePid);
@@ -2562,7 +2584,8 @@ export function createTuteurServer(options = {}) {
   app.post('/api/tts/speak', async (req, res) => {
     try {
       const saved = getSavedTtsConfig(db);
-      const { text, voiceId, emotion, effect, speed, lowBattery, strict } = req.body || {};
+      const companion = getCompanionSettings(db);
+      const { text, voiceId, emotion, effect, speed, lowBattery, strict, language } = req.body || {};
       const isTired = lowBattery !== undefined ? Boolean(lowBattery) : sharedState.battery <= 10;
       const isStrict = strict !== undefined ? Boolean(strict) : (emotion === 'serious' || sharedState.strict || sharedState.boss.active || sharedState.raid.active);
       const audio = await ttsProvider.synthesize({
@@ -2572,7 +2595,8 @@ export function createTuteurServer(options = {}) {
         effect: effect || saved.effect || 'peluche',
         speed: speed !== undefined ? speed : (saved.speed ?? 0.9),
         lowBattery: isTired,
-        strict: isStrict
+        strict: isStrict,
+        language: language || companion.language || 'fr'
       });
 
       res.setHeader('Content-Type', audio.contentType);
@@ -3422,7 +3446,14 @@ export function createTuteurServer(options = {}) {
   app.put('/api/companion', (req, res) => {
     const updated = updateCompanionSettings(db, req.body || {});
     broadcast({ type: 'companion_updated', companion: updated });
-    broadcastXiaozhiSync({ companion_name: updated.name, volume: updated.volume });
+    broadcastXiaozhiSync({
+      companion_name: updated.name,
+      volume: updated.volume,
+      brightness: updated.brightness,
+      auto_brightness: updated.autoBrightness,
+      touch_sensitivity: updated.touchSensitivity,
+      language: updated.language
+    });
     res.json(updated);
   });
 

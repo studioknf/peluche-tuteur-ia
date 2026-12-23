@@ -340,7 +340,16 @@ export function createElevenLabsProvider(config = {}) {
      * Synthétise un texte court en audio MP3 basse latence via `eleven_flash_v2_5`.
      * Aucun fichier n'est écrit sur disque : retourne un Buffer en mémoire.
      */
-    async synthesize({ text, voiceId, emotion = 'idle', effect = 'normal', speed = 0.9, lowBattery = false, strict = false }) {
+    async synthesize({
+      text,
+      voiceId,
+      emotion = 'idle',
+      effect = 'normal',
+      speed = 0.9,
+      lowBattery = false,
+      strict = false,
+      language = 'fr'
+    }) {
       if (!isConfigured) {
         const err = new Error('ELEVENLABS_API_KEY non configurée dans .env.');
         err.status = 503;
@@ -365,6 +374,10 @@ export function createElevenLabsProvider(config = {}) {
         throw err;
       }
 
+      const safeLang = ['fr', 'en', 'ar', 'es', 'de', 'it'].includes(String(language || 'fr').toLowerCase())
+        ? String(language).toLowerCase()
+        : 'fr';
+
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -383,7 +396,7 @@ export function createElevenLabsProvider(config = {}) {
           body: JSON.stringify({
             text: cleanText,
             model_id: modelId,
-            language_code: 'fr',
+            language_code: safeLang,
             voice_settings: getVoiceSettingsForEmotion(emotion, {
               effect,
               speed,

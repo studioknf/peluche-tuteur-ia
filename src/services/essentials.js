@@ -313,11 +313,74 @@ export function equipAccessory(db, profileId = 'default', accessoryId = 'none') 
 }
 
 // ----------------------------------------------------------------------------
-// 5. PARAMÈTRES DE LA PELUCHE (NOM PERSONNALISÉ + VOLUME SONORE PAR DÉFAUT)
+// 5. PARAMÈTRES DE LA PELUCHE (NOM LIBRE, SON, LUMINOSITÉ AUTO, TACTILE, LANGUE)
 // ----------------------------------------------------------------------------
+export const SUPPORTED_LANGUAGES = {
+  fr: { code: 'fr', labelFr: 'Français', nativeLabel: 'Français', speechLocale: 'fr-FR' },
+  en: { code: 'en', labelFr: 'Anglais', nativeLabel: 'English', speechLocale: 'en-US' },
+  ar: { code: 'ar', labelFr: 'Arabe', nativeLabel: 'العربية', speechLocale: 'ar-SA' },
+  es: { code: 'es', labelFr: 'Espagnol', nativeLabel: 'Español', speechLocale: 'es-ES' },
+  de: { code: 'de', labelFr: 'Allemand', nativeLabel: 'Deutsch', speechLocale: 'de-DE' },
+  it: { code: 'it', labelFr: 'Italien', nativeLabel: 'Italiano', speechLocale: 'it-IT' }
+};
+
+export function normalizeLanguageCode(code) {
+  const clean = String(code || 'fr').trim().toLowerCase().slice(0, 2);
+  return SUPPORTED_LANGUAGES[clean] ? clean : 'fr';
+}
+
+export function getLanguageInfo(code) {
+  return SUPPORTED_LANGUAGES[normalizeLanguageCode(code)];
+}
+
+/**
+ * Détecte une demande vocale naturelle de changement de langue en cours de discussion.
+ * Ex: "peux-tu parler en anglais maintenant ?", "parle en arabe", "speak English", "reviens en français".
+ */
+export function detectLanguageSwitchRequest(text = '') {
+  const raw = String(text || '').trim();
+  if (!raw) return null;
+
+  // Commandes directes en écriture arabe
+  if (/(تحدث|تكلم|احكي|هضر).{0,16}(بالعربية|عربي|بالفرنسية|فرنسي|بالإنجليزية|انجليزي)/.test(raw)) {
+    if (/(بالفرنسية|فرنسي)/.test(raw)) return 'fr';
+    if (/(بالإنجليزية|انجليزي)/.test(raw)) return 'en';
+    return 'ar';
+  }
+
+  const norm = raw
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const hasIntent =
+    /\b(parle|parler|parlons|discute|discuter|reponds|repondre|passe|passer|bascule|basculer|reviens|revenir|remets|remettre|mets|mettre|change|changer|speak|talk|switch|back|reply|habla|hablar|sprich|sprechen|parla|parlare)\b/.test(
+      norm
+    );
+  if (!hasIntent) return null;
+
+  if (/\b(anglais|english)\b/.test(norm)) return 'en';
+  if (/\b(arabe|arabic|arabi)\b/.test(norm)) return 'ar';
+  if (/\b(espagnol|espanol|spanish)\b/.test(norm)) return 'es';
+  if (/\b(allemand|deutsch|german)\b/.test(norm)) return 'de';
+  if (/\b(italien|italiano|italian)\b/.test(norm)) return 'it';
+  if (/\b(francais|french|frances|franzosisch|francese)\b/.test(norm)) return 'fr';
+  return null;
+}
+
 export function getCompanionSettings(db) {
   const row = db.prepare("SELECT data FROM memory WHERE key = 'companion_settings'").get();
-  const defaults = { name: 'Peluche', volume: 55 };
+  const defaults = {
+    name: 'Peluche',
+    volume: 55,
+    brightness: 80,
+    autoBrightness: true,
+    touchSensitivity: 2, // 1 = Douce, 2 = Normale, 3 = Haute
+    language: 'fr'
+  };
   if (!row) return defaults;
   try {
     const parsed = JSON.parse(row.data);
@@ -327,10 +390,15 @@ export function getCompanionSettings(db) {
       .trim()
       .slice(0, 24);
     const rawVol = Number(parsed?.volume);
-    const volume = Number.isFinite(rawVol) ? Math.max(10, Math.min(100, Math.round(rawVol))) : 55;
+    const rawBri = Number(parsed?.brightness);
+    const rawTouch = Number(parsed?.touchSensitivity);
     return {
       name: cleanName || 'Peluche',
-      volume
+      volume: Number.isFinite(rawVol) ? Math.max(10, Math.min(100, Math.round(rawVol))) : 55,
+      brightness: Number.isFinite(rawBri) ? Math.max(15, Math.min(100, Math.round(rawBri))) : 80,
+      autoBrightness: parsed?.autoBrightness !== undefined ? Boolean(parsed.autoBrightness) : true,
+      touchSensitivity: Number.isFinite(rawTouch) ? Math.max(1, Math.min(3, Math.round(rawTouch))) : 2,
+      language: normalizeLanguageCode(parsed?.language || 'fr')
     };
   } catch {
     return defaults;
@@ -348,11 +416,31 @@ export function updateCompanionSettings(db, patch = {}) {
       .slice(0, 24);
     if (clean) nextName = clean;
   }
-  let nextVolume = current.volume;
-  if (patch.volume !== undefined && Number.isFinite(Number(patch.volume))) {
-    nextVolume = Math.max(10, Math.min(100, Math.round(Number(patch.volume))));
-  }
-  const updated = { name: nextName, volume: nextVolume };
+  const nextVolume =
+    patch.volume !== undefined && Number.isFinite(Number(patch.volume))
+      ? Math.max(10, Math.min(100, Math.round(Number(patch.volume))))
+      : current.volume;
+  const nextBrightness =
+    patch.brightness !== undefined && Number.isFinite(Number(patch.brightness))
+      ? Math.max(15, Math.min(100, Math.round(Number(patch.brightness))))
+      : current.brightness;
+  const nextAutoBrightness =
+    patch.autoBrightness !== undefined ? Boolean(patch.autoBrightness) : current.autoBrightness;
+  const nextTouchSensitivity =
+    patch.touchSensitivity !== undefined && Number.isFinite(Number(patch.touchSensitivity))
+      ? Math.max(1, Math.min(3, Math.round(Number(patch.touchSensitivity))))
+      : current.touchSensitivity;
+  const nextLanguage =
+    patch.language !== undefined ? normalizeLanguageCode(patch.language) : current.language;
+
+  const updated = {
+    name: nextName,
+    volume: nextVolume,
+    brightness: nextBrightness,
+    autoBrightness: nextAutoBrightness,
+    touchSensitivity: nextTouchSensitivity,
+    language: nextLanguage
+  };
   db.prepare(`
     INSERT INTO memory (key, data, updated_at)
     VALUES ('companion_settings', ?, datetime('now'))

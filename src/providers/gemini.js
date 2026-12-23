@@ -503,7 +503,7 @@ export function createGeminiProvider({ apiKey, model = 'gemini-2.5-flash', timeo
      * Transcription vocale ultra-rapide (STT) en RAM pour l'ESP32-S3 (Ogg/Opus -> texte français).
      * Aucun audio brut n'est stocké sur disque.
      */
-    async transcribeAudio({ buffer, mimeType = 'audio/ogg', knownNames = [] } = {}) {
+    async transcribeAudio({ buffer, mimeType = 'audio/ogg', knownNames = [], language = 'fr' } = {}) {
       if (!Buffer.isBuffer(buffer) || buffer.length < 32) {
         return { text: '', usage: { tokensIn: 0, tokensOut: 0 } };
       }
@@ -512,6 +512,15 @@ export function createGeminiProvider({ apiKey, model = 'gemini-2.5-flash', timeo
         Array.isArray(knownNames) && knownNames.length > 0
           ? ` Prénoms possibles dans la famille : ${knownNames.slice(0, 6).join(', ')}.`
           : '';
+      const langNames = {
+        fr: 'français',
+        en: 'anglais',
+        ar: 'arabe',
+        es: 'espagnol',
+        de: 'allemand',
+        it: 'italien'
+      };
+      const expectedLang = langNames[String(language || 'fr').toLowerCase()] || 'français';
 
       const payload = {
         contents: [
@@ -526,7 +535,7 @@ export function createGeminiProvider({ apiKey, model = 'gemini-2.5-flash', timeo
               },
               {
                 text:
-                  `Transcris fidèlement en français exactement ce que dit l'utilisateur dans cet extrait audio.${namesHint} ` +
+                  `Transcris fidèlement exactement ce que dit l'utilisateur dans la langue réellement parlée (langue attendue : ${expectedLang}, sans traduire).${namesHint} ` +
                   `Réponds UNIQUEMENT par la transcription brute (sans guillemets, sans commentaire, sans ponctuation superflue). ` +
                   `Si c'est du silence, du bruit de fond ou inaudible, réponds strictement une chaîne vide.`
               }

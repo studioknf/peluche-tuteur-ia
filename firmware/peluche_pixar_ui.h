@@ -95,9 +95,12 @@ public:
         BuildCoursesLayer(screen);
         BuildBreathingLayer(screen);
         BuildSettingsLayer(screen);
+        BuildNameKeyboardLayer(screen);
         BuildSystemNoticeLayer(screen);
 
+        last_user_interaction_ms_ = lv_tick_get();
         ApplyVolumeToHardware(volume_);
+        ApplyBrightnessToHardware(false);
         ApplyEmotionVisuals();
         ApplySkinVisuals();
         UpdateStopButtonVisibility();
@@ -248,7 +251,8 @@ private:
         Shop,
         Courses,
         Breathing,
-        Settings
+        Settings,
+        NameKeyboard
     };
 
     // --- État métier synchronisé avec peluche.lifedeck.fr ---
@@ -256,9 +260,16 @@ private:
     std::string active_mode_ = "libre";
     std::string status_text_ = "VEILLE";
     std::string companion_name_ = "Peluche";
+    std::string language_code_ = "fr";
     std::string ota_version_ = "";
     std::string ota_url_ = "";
     int volume_ = 55; // Volume doux par défaut (fini le haut-parleur à 100 % !)
+    int brightness_ = 80; // Luminosité manuelle (15..100%)
+    bool auto_brightness_ = true; // Luminosité adaptative (heure locale + éco-inactivité)
+    int touch_sensitivity_ = 2; // 1 = Douce, 2 = Normale, 3 = Haute (bornes sûres)
+    int last_applied_brightness_ = -1;
+    uint32_t last_user_interaction_ms_ = 0;
+    uint32_t last_tap_handled_ms_ = 0;
     bool discussion_active_ = false; // Veille silencieuse par défaut : zéro monologue !
     bool wake_listen_pending_ = false;
     int settings_page_ = 0;
@@ -408,19 +419,32 @@ private:
     lv_obj_t* breath_phase_label_ = nullptr;
     lv_obj_t* breath_timer_label_ = nullptr;
 
-    // Sous-écran Paramètres (Page 1 : Volume + Nom peluche | Page 2 : Wi-Fi + Mise à jour logicielle)
+    // Sous-écran Paramètres (Page 1 : Son + Nom | Page 2 : Luminosité + Tactile + Langue | Page 3 : Wi-Fi + MAJ)
     lv_obj_t* settings_root_ = nullptr;
     lv_obj_t* settings_header_label_ = nullptr;
     lv_obj_t* settings_page_0_ = nullptr;
     lv_obj_t* settings_page_1_ = nullptr;
+    lv_obj_t* settings_page_2_ = nullptr;
     lv_obj_t* settings_vol_label_ = nullptr;
     lv_obj_t* settings_vol_fill_ = nullptr;
     lv_obj_t* settings_name_label_ = nullptr;
+    lv_obj_t* settings_bri_label_ = nullptr;
+    lv_obj_t* settings_bri_fill_ = nullptr;
+    lv_obj_t* settings_auto_bri_btn_ = nullptr;
+    lv_obj_t* settings_auto_bri_lbl_ = nullptr;
+    lv_obj_t* settings_touch_btn_ = nullptr;
+    lv_obj_t* settings_touch_lbl_ = nullptr;
+    lv_obj_t* settings_lang_label_ = nullptr;
     lv_obj_t* settings_wifi_label_ = nullptr;
     lv_obj_t* settings_model_label_ = nullptr;
     lv_obj_t* settings_ver_label_ = nullptr;
     lv_obj_t* settings_ota_btn_ = nullptr;
     lv_obj_t* settings_ota_btn_lbl_ = nullptr;
+
+    // Clavier tactile libre pour écrire le nom personnalisé de la peluche
+    lv_obj_t* kb_root_ = nullptr;
+    lv_obj_t* kb_textarea_ = nullptr;
+    lv_obj_t* kb_widget_ = nullptr;
 
     static Emotion MapEmotionName(const char* name) {
         if (!name) return Emotion::Idle;
@@ -1085,7 +1109,7 @@ private:
     }
 
     // =========================================================================
-    // 7. SOUS-ÉCRAN PARAMÈTRES (VOLUME, NOM PELUCHE, WI-FI, MAJ LOGICIELLE)
+    // 7. SOUS-ÉCRAN PARAMÈTRES (3 PAGES : SON/NOM, ÉCRAN/TACTILE/LANGUE, WI-FI/MAJ)
     // =========================================================================
     void BuildSettingsLayer(lv_obj_t* screen) {
         settings_root_ = lv_obj_create(screen);
@@ -1099,18 +1123,17 @@ private:
 
         settings_header_label_ = lv_label_create(settings_root_);
         lv_obj_set_style_text_color(settings_header_label_, lv_color_hex(0xAEAEB2), 0);
-        lv_label_set_text(settings_header_label_, "PARAMETRES  1/2");
-        lv_obj_align(settings_header_label_, LV_ALIGN_TOP_MID, 0, 34);
+        lv_label_set_text(settings_header_label_, "PARAMETRES  1/3");
+        lv_obj_align(settings_header_label_, LV_ALIGN_TOP_MID, 0, 32);
 
-        // Page 1 : Volume sonore + Nom personnalisé de la peluche
+        // --- PAGE 1/3 : Volume sonore + Nom personnalisé (libre au clavier + presets) ---
         settings_page_0_ = lv_obj_create(settings_root_);
         lv_obj_remove_style_all(settings_page_0_);
         lv_obj_set_pos(settings_page_0_, 0, 0);
         lv_obj_set_size(settings_page_0_, 360, 360);
         lv_obj_remove_flag(settings_page_0_, LV_OBJ_FLAG_CLICKABLE);
 
-        // Carte Volume
-        lv_obj_t* vol_card = MakeBox(settings_page_0_, 54, 68, 252, 98, 0x1C1C1E, 20);
+        lv_obj_t* vol_card = MakeBox(settings_page_0_, 54, 62, 252, 92, 0x1C1C1E, 20);
         lv_obj_set_style_border_width(vol_card, 1, 0);
         lv_obj_set_style_border_color(vol_card, lv_color_hex(0x38383C), 0);
         settings_vol_label_ = lv_label_create(vol_card);
@@ -1118,42 +1141,45 @@ private:
         lv_label_set_text(settings_vol_label_, "Volume : 55%");
         lv_obj_align(settings_vol_label_, LV_ALIGN_TOP_MID, 0, 10);
 
-        lv_obj_t* vol_track = MakeBox(vol_card, 64, 46, 124, 12, 0x2C2C2E, 6);
+        lv_obj_t* vol_track = MakeBox(vol_card, 64, 44, 124, 12, 0x2C2C2E, 6);
         settings_vol_fill_ = MakeBox(vol_track, 0, 0, 68, 12, 0x0A84FF, 6);
 
-        MakePillButton(vol_card, 12, 34, 42, 36, 0x2C2C2E, "-", 0xFFFFFF, [](lv_event_t* e) {
+        MakePillButton(vol_card, 12, 32, 42, 36, 0x2C2C2E, "-", 0xFFFFFF, [](lv_event_t* e) {
             auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
             self->AdjustVolume(-10);
         }, this);
-        MakePillButton(vol_card, 198, 34, 42, 36, 0x2C2C2E, "+", 0xFFFFFF, [](lv_event_t* e) {
+        MakePillButton(vol_card, 198, 32, 42, 36, 0x2C2C2E, "+", 0xFFFFFF, [](lv_event_t* e) {
             auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
             self->AdjustVolume(10);
         }, this);
 
-        // Carte Nom de la peluche
-        lv_obj_t* name_card = MakeBox(settings_page_0_, 54, 176, 252, 94, 0x1C1C1E, 20);
+        lv_obj_t* name_card = MakeBox(settings_page_0_, 54, 162, 252, 122, 0x1C1C1E, 20);
         lv_obj_set_style_border_width(name_card, 1, 0);
         lv_obj_set_style_border_color(name_card, lv_color_hex(0x38383C), 0);
         lv_obj_t* n_hdr = lv_label_create(name_card);
         lv_obj_set_style_text_color(n_hdr, lv_color_hex(0xAEAEB2), 0);
         lv_label_set_text(n_hdr, "Nom de la peluche");
-        lv_obj_align(n_hdr, LV_ALIGN_TOP_MID, 0, 10);
+        lv_obj_align(n_hdr, LV_ALIGN_TOP_MID, 0, 8);
 
         settings_name_label_ = lv_label_create(name_card);
         lv_obj_set_style_text_color(settings_name_label_, lv_color_hex(0xFFFFFF), 0);
         lv_label_set_text(settings_name_label_, "Peluche");
-        lv_obj_align(settings_name_label_, LV_ALIGN_BOTTOM_MID, 0, -22);
+        lv_obj_align(settings_name_label_, LV_ALIGN_TOP_MID, 0, 34);
 
-        MakePillButton(name_card, 12, 40, 42, 36, 0x2C2C2E, "<", 0xFFFFFF, [](lv_event_t* e) {
+        MakePillButton(name_card, 12, 28, 38, 34, 0x2C2C2E, "<", 0xFFFFFF, [](lv_event_t* e) {
             auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
             self->CycleCompanionName(-1);
         }, this);
-        MakePillButton(name_card, 198, 40, 42, 36, 0x2C2C2E, ">", 0xFFFFFF, [](lv_event_t* e) {
+        MakePillButton(name_card, 202, 28, 38, 34, 0x2C2C2E, ">", 0xFFFFFF, [](lv_event_t* e) {
             auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
             self->CycleCompanionName(1);
         }, this);
+        MakePillButton(name_card, 56, 76, 140, 34, 0xBF5AF2, "Ecrire un nom", 0xFFFFFF, [](lv_event_t* e) {
+            auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
+            self->OpenNameKeyboard();
+        }, this);
 
-        // Page 2 : Wi-Fi + Mise à jour logicielle & Infos modèle
+        // --- PAGE 2/3 : Luminosité (+ Auto) + Sensibilité tactile + Langue ---
         settings_page_1_ = lv_obj_create(settings_root_);
         lv_obj_remove_style_all(settings_page_1_);
         lv_obj_set_pos(settings_page_1_, 0, 0);
@@ -1161,8 +1187,80 @@ private:
         lv_obj_add_flag(settings_page_1_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(settings_page_1_, LV_OBJ_FLAG_CLICKABLE);
 
-        // Carte Wi-Fi
-        lv_obj_t* wifi_card = MakeBox(settings_page_1_, 54, 68, 252, 74, 0x1C1C1E, 20);
+        // Carte Luminosité + Adaptative
+        lv_obj_t* bri_card = MakeBox(settings_page_1_, 54, 60, 252, 92, 0x1C1C1E, 18);
+        lv_obj_set_style_border_width(bri_card, 1, 0);
+        lv_obj_set_style_border_color(bri_card, lv_color_hex(0x38383C), 0);
+        settings_bri_label_ = lv_label_create(bri_card);
+        lv_obj_set_style_text_color(settings_bri_label_, lv_color_hex(0xFFFFFF), 0);
+        lv_label_set_text(settings_bri_label_, "Lumiere : 80%");
+        lv_obj_set_pos(settings_bri_label_, 14, 10);
+
+        settings_auto_bri_btn_ = MakePillButton(bri_card, 148, 6, 92, 26, 0x30D158, "Auto: ON", 0xFFFFFF, [](lv_event_t* e) {
+            auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
+            self->ToggleAutoBrightness();
+        }, this);
+        settings_auto_bri_lbl_ = lv_obj_get_child(settings_auto_bri_btn_, 0);
+
+        lv_obj_t* bri_track = MakeBox(bri_card, 62, 54, 128, 12, 0x2C2C2E, 6);
+        settings_bri_fill_ = MakeBox(bri_track, 0, 0, 102, 12, 0xFFD60A, 6);
+
+        MakePillButton(bri_card, 12, 42, 40, 34, 0x2C2C2E, "-", 0xFFFFFF, [](lv_event_t* e) {
+            auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
+            self->AdjustBrightness(-15);
+        }, this);
+        MakePillButton(bri_card, 200, 42, 40, 34, 0x2C2C2E, "+", 0xFFFFFF, [](lv_event_t* e) {
+            auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
+            self->AdjustBrightness(15);
+        }, this);
+
+        // Carte Sensibilité Tactile (3 niveaux calibrés sûrs : Douce / Normale / Haute)
+        lv_obj_t* tch_card = MakeBox(settings_page_1_, 54, 158, 252, 56, 0x1C1C1E, 18);
+        lv_obj_set_style_border_width(tch_card, 1, 0);
+        lv_obj_set_style_border_color(tch_card, lv_color_hex(0x38383C), 0);
+        lv_obj_t* tch_hdr = lv_label_create(tch_card);
+        lv_obj_set_style_text_color(tch_hdr, lv_color_hex(0xEBEBF5), 0);
+        lv_label_set_text(tch_hdr, "Tactile");
+        lv_obj_align(tch_hdr, LV_ALIGN_LEFT_MID, 16, 0);
+
+        settings_touch_btn_ = MakePillButton(tch_card, 118, 11, 120, 34, 0x0A84FF, "Normale", 0xFFFFFF, [](lv_event_t* e) {
+            auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
+            self->CycleTouchSensitivity();
+        }, this);
+        settings_touch_lbl_ = lv_obj_get_child(settings_touch_btn_, 0);
+
+        // Carte Langue de discussion
+        lv_obj_t* lng_card = MakeBox(settings_page_1_, 54, 220, 252, 64, 0x1C1C1E, 18);
+        lv_obj_set_style_border_width(lng_card, 1, 0);
+        lv_obj_set_style_border_color(lng_card, lv_color_hex(0x38383C), 0);
+        lv_obj_t* lng_hdr = lv_label_create(lng_card);
+        lv_obj_set_style_text_color(lng_hdr, lv_color_hex(0xAEAEB2), 0);
+        lv_label_set_text(lng_hdr, "Langue IA");
+        lv_obj_align(lng_hdr, LV_ALIGN_TOP_MID, 0, 6);
+
+        settings_lang_label_ = lv_label_create(lng_card);
+        lv_obj_set_style_text_color(settings_lang_label_, lv_color_hex(0xFFFFFF), 0);
+        lv_label_set_text(settings_lang_label_, "Francais");
+        lv_obj_align(settings_lang_label_, LV_ALIGN_BOTTOM_MID, 0, -12);
+
+        MakePillButton(lng_card, 12, 16, 38, 34, 0x2C2C2E, "<", 0xFFFFFF, [](lv_event_t* e) {
+            auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
+            self->CycleLanguage(-1);
+        }, this);
+        MakePillButton(lng_card, 202, 16, 38, 34, 0x2C2C2E, ">", 0xFFFFFF, [](lv_event_t* e) {
+            auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
+            self->CycleLanguage(1);
+        }, this);
+
+        // --- PAGE 3/3 : Wi-Fi + Mise à jour logicielle & Infos modèle ---
+        settings_page_2_ = lv_obj_create(settings_root_);
+        lv_obj_remove_style_all(settings_page_2_);
+        lv_obj_set_pos(settings_page_2_, 0, 0);
+        lv_obj_set_size(settings_page_2_, 360, 360);
+        lv_obj_add_flag(settings_page_2_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(settings_page_2_, LV_OBJ_FLAG_CLICKABLE);
+
+        lv_obj_t* wifi_card = MakeBox(settings_page_2_, 54, 68, 252, 74, 0x1C1C1E, 20);
         lv_obj_set_style_border_width(wifi_card, 1, 0);
         lv_obj_set_style_border_color(wifi_card, lv_color_hex(0x38383C), 0);
         settings_wifi_label_ = lv_label_create(wifi_card);
@@ -1179,8 +1277,7 @@ private:
             });
         }, this);
 
-        // Carte Mise à jour logicielle + Infos modèle
-        lv_obj_t* ota_card = MakeBox(settings_page_1_, 54, 150, 252, 126, 0x1C1C1E, 20);
+        lv_obj_t* ota_card = MakeBox(settings_page_2_, 54, 150, 252, 126, 0x1C1C1E, 20);
         lv_obj_set_style_border_width(ota_card, 1, 0);
         lv_obj_set_style_border_color(ota_card, lv_color_hex(0x38383C), 0);
 
@@ -1200,18 +1297,74 @@ private:
         }, this);
         settings_ota_btn_lbl_ = lv_obj_get_child(settings_ota_btn_, 0);
 
-        // Navigation Page 1/2 <-> Page 2/2 + Retour Menu
+        // Navigation Page 1/3 <-> 2/3 <-> 3/3 + Retour Menu
         MakePillButton(settings_root_, 10, 152, 36, 44, 0x2C2C2E, "<", 0xFFFFFF, [](lv_event_t* e) {
             auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
-            self->SwitchSettingsPage(self->settings_page_ == 0 ? 1 : 0);
+            self->SwitchSettingsPage((self->settings_page_ + 2) % 3);
         }, this);
         MakePillButton(settings_root_, 314, 152, 36, 44, 0x2C2C2E, ">", 0xFFFFFF, [](lv_event_t* e) {
             auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
-            self->SwitchSettingsPage(self->settings_page_ == 0 ? 1 : 0);
+            self->SwitchSettingsPage((self->settings_page_ + 1) % 3);
         }, this);
         MakePillButton(settings_root_, 146, 304, 68, 30, 0x2C2C2E, "<", 0xFFFFFF, [](lv_event_t* e) {
             auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
             self->OpenMenuOverlay();
+        }, this);
+    }
+
+    // =========================================================================
+    // 7b. CLAVIER TACTILE LIBRE SUR ÉCRAN ROND (INVENTER LE NOM DE LA PELUCHE)
+    // =========================================================================
+    void BuildNameKeyboardLayer(lv_obj_t* screen) {
+        kb_root_ = lv_obj_create(screen);
+        lv_obj_remove_style_all(kb_root_);
+        lv_obj_set_pos(kb_root_, 0, 0);
+        lv_obj_set_size(kb_root_, 360, 360);
+        lv_obj_set_style_bg_color(kb_root_, lv_color_hex(0x05060A), 0);
+        lv_obj_set_style_bg_opa(kb_root_, LV_OPA_COVER, 0);
+        lv_obj_add_flag(kb_root_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(kb_root_, LV_OBJ_FLAG_SCROLLABLE);
+
+        lv_obj_t* hdr = lv_label_create(kb_root_);
+        lv_obj_set_style_text_color(hdr, lv_color_hex(0xBF5AF2), 0);
+        lv_label_set_text(hdr, "NOM DE LA PELUCHE");
+        lv_obj_align(hdr, LV_ALIGN_TOP_MID, 0, 34);
+
+        kb_textarea_ = lv_textarea_create(kb_root_);
+        lv_obj_set_pos(kb_textarea_, 64, 64);
+        lv_obj_set_size(kb_textarea_, 232, 42);
+        lv_textarea_set_one_line(kb_textarea_, true);
+        lv_textarea_set_max_length(kb_textarea_, 24);
+        lv_obj_set_style_bg_color(kb_textarea_, lv_color_hex(0x1C1C1E), 0);
+        lv_obj_set_style_text_color(kb_textarea_, lv_color_hex(0xFFFFFF), 0);
+        lv_obj_set_style_border_color(kb_textarea_, lv_color_hex(0xBF5AF2), 0);
+        lv_obj_set_style_border_width(kb_textarea_, 2, 0);
+        lv_obj_set_style_radius(kb_textarea_, 12, 0);
+
+        kb_widget_ = lv_keyboard_create(kb_root_);
+        lv_obj_set_pos(kb_widget_, 28, 114);
+        lv_obj_set_size(kb_widget_, 304, 178);
+        lv_keyboard_set_mode(kb_widget_, LV_KEYBOARD_MODE_TEXT_LOWER);
+        lv_keyboard_set_textarea(kb_widget_, kb_textarea_);
+        lv_obj_set_style_bg_color(kb_widget_, lv_color_hex(0x14151A), 0);
+
+        lv_obj_add_event_cb(kb_widget_, [](lv_event_t* e) {
+            auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
+            lv_event_code_t c = lv_event_get_code(e);
+            if (c == LV_EVENT_READY) {
+                self->SaveKeyboardName();
+            } else if (c == LV_EVENT_CANCEL) {
+                self->OpenSettingsOverlay();
+            }
+        }, LV_EVENT_ALL, this);
+
+        MakePillButton(kb_root_, 100, 302, 74, 30, 0x2C2C2E, "Annuler", 0xFFFFFF, [](lv_event_t* e) {
+            auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
+            self->OpenSettingsOverlay();
+        }, this);
+        MakePillButton(kb_root_, 186, 302, 74, 30, 0x30D158, "Valider", 0xFFFFFF, [](lv_event_t* e) {
+            auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
+            self->SaveKeyboardName();
         }, this);
     }
 
@@ -1475,6 +1628,24 @@ private:
                 ApplyVolumeToHardware(volume_);
             }
         }
+        cJSON* bri = cJSON_GetObjectItem(root, "brightness");
+        if (cJSON_IsNumber(bri)) {
+            brightness_ = std::max(15, std::min(100, bri->valueint));
+            ApplyBrightnessToHardware(false);
+        }
+        cJSON* abri = cJSON_GetObjectItem(root, "auto_brightness");
+        if (cJSON_IsBool(abri)) {
+            auto_brightness_ = cJSON_IsTrue(abri);
+            ApplyBrightnessToHardware(false);
+        }
+        cJSON* tsens = cJSON_GetObjectItem(root, "touch_sensitivity");
+        if (cJSON_IsNumber(tsens)) {
+            touch_sensitivity_ = std::max(1, std::min(3, tsens->valueint));
+        }
+        cJSON* lng = cJSON_GetObjectItem(root, "language");
+        if (cJSON_IsString(lng) && lng->valuestring[0]) {
+            language_code_ = lng->valuestring;
+        }
         cJSON* ov = cJSON_GetObjectItem(root, "ota_version");
         if (cJSON_IsString(ov)) ota_version_ = ov->valuestring;
         cJSON* ou = cJSON_GetObjectItem(root, "ota_url");
@@ -1557,6 +1728,15 @@ private:
 
         if (notice_hide_at_ms_ > 0 && now_ms >= notice_hide_at_ms_) {
             HideSystemNotice();
+        }
+        // Mise à jour douce de la luminosité adaptative toutes les 2 secondes (heure locale + éco-inactivité)
+        if ((tick_ % 50) == 0) {
+            bool idle_dim = auto_brightness_ && (overlay_ == ActiveOverlay::None) && !discussion_active_ &&
+                            (now_ms - last_user_interaction_ms_ > 45000);
+            ApplyBrightnessToHardware(idle_dim);
+        }
+        if (overlay_ == ActiveOverlay::NameKeyboard) {
+            return;
         }
 
         if (overlay_ == ActiveOverlay::Menu) {
@@ -1674,43 +1854,53 @@ private:
     // =========================================================================
     // GESTION TACTILE FLUIDE (66 HZ — TAP, SWIPE BAS, SWIPE GAUCHE/DROITE)
     // =========================================================================
+    // Bornes sûres de sensibilité tactile (1 = Douce, 2 = Normale, 3 = Haute)
+    int GetSwipeThresholdPx() const { return touch_sensitivity_ == 3 ? 22 : (touch_sensitivity_ == 1 ? 52 : 36); }
+    int GetTapTolerancePx() const { return touch_sensitivity_ == 3 ? 38 : (touch_sensitivity_ == 1 ? 26 : 32); }
+    uint32_t GetLongPressMs() const { return touch_sensitivity_ == 3 ? 450 : (touch_sensitivity_ == 1 ? 800 : 600); }
+    uint32_t GetTapDebounceMs() const { return touch_sensitivity_ == 3 ? 80 : (touch_sensitivity_ == 1 ? 220 : 140); }
+
     void HandleFaceTouchEvent(lv_event_t* e) {
         lv_event_code_t code = lv_event_get_code(e);
         if (code == LV_EVENT_PRESSED) {
+            last_user_interaction_ms_ = lv_tick_get();
+            ApplyBrightnessToHardware(false);
             lv_indev_t* indev = lv_indev_active();
             if (indev) lv_indev_get_point(indev, &press_pt_);
             press_ms_ = lv_tick_get();
             press_active_ = true;
         } else if (code == LV_EVENT_RELEASED && press_active_) {
             press_active_ = false;
+            uint32_t now_ms = lv_tick_get();
+            if (now_ms - last_tap_handled_ms_ < GetTapDebounceMs()) return;
+            last_tap_handled_ms_ = now_ms;
+
             lv_point_t end_pt = press_pt_;
             lv_indev_t* indev = lv_indev_active();
             if (indev) lv_indev_get_point(indev, &end_pt);
 
             int dx = end_pt.x - press_pt_.x;
             int dy = end_pt.y - press_pt_.y;
-            uint32_t held_ms = lv_tick_get() - press_ms_;
+            uint32_t held_ms = now_ms - press_ms_;
+            int swipe_px = GetSwipeThresholdPx();
+            int tap_px = GetTapTolerancePx();
 
             if (overlay_ == ActiveOverlay::Shop) {
-                if (std::abs(dx) > 36 && std::abs(dx) > std::abs(dy)) {
+                if (std::abs(dx) > swipe_px && std::abs(dx) > std::abs(dy)) {
                     StepShopPreview(dx < 0 ? 1 : -1);
                 }
                 return;
             }
             if (overlay_ != ActiveOverlay::None) return;
 
-            // Swipe vers le bas (> 36 px) OU appui long >= 650 ms -> ouvre le Menu WatchOS
-            if ((dy > 36 && std::abs(dy) > std::abs(dx)) || (held_ms >= 650 && std::abs(dx) < 28 && std::abs(dy) < 28)) {
+            // Swipe vers le bas OU appui long calibré -> ouvre le Menu WatchOS
+            if ((dy > swipe_px && std::abs(dy) > std::abs(dx)) || (held_ms >= GetLongPressMs() && std::abs(dx) < tap_px && std::abs(dy) < tap_px)) {
                 OpenMenuOverlay();
                 return;
             }
 
-            // Tap court sur le visage :
-            // - Si Discussion active et en écoute -> envoie immédiatement la parole (StopListening) et passe en violet.
-            // - Si Discussion active et veille -> démarre l'écoute.
-            // - Si Veille silencieuse (discussion_active_ == false) -> ouvre 1 écoute phrase-code ("C'est parti mon ami")
-            //   SANS jamais lancer de monologue automatique !
-            if (std::abs(dx) < 30 && std::abs(dy) < 30) {
+            // Tap court sur le visage
+            if (std::abs(dx) < tap_px && std::abs(dy) < tap_px) {
                 auto& app = Application::GetInstance();
                 if (app.GetDeviceState() == kDeviceStateListening) {
                     countdown_end_ms_ = 0;
@@ -1733,6 +1923,7 @@ private:
     void HandleMenuSwipeEvent(lv_event_t* e) {
         lv_event_code_t code = lv_event_get_code(e);
         if (code == LV_EVENT_PRESSED) {
+            last_user_interaction_ms_ = lv_tick_get();
             lv_indev_t* indev = lv_indev_active();
             if (indev) lv_indev_get_point(indev, &press_pt_);
             swipe_consumed_ = false;
@@ -1743,10 +1934,11 @@ private:
             if (indev) lv_indev_get_point(indev, &end_pt);
             int dx = end_pt.x - press_pt_.x;
             int dy = end_pt.y - press_pt_.y;
-            if (std::abs(dx) > 40 && std::abs(dx) > std::abs(dy)) {
+            int swipe_px = GetSwipeThresholdPx();
+            if (std::abs(dx) > swipe_px && std::abs(dx) > std::abs(dy)) {
                 swipe_consumed_ = true;
                 SwitchMenuPage((menu_page_ + (dx < 0 ? 1 : 2)) % 3);
-            } else if (dy < -48 && std::abs(dy) > std::abs(dx)) {
+            } else if (dy < -(swipe_px + 8) && std::abs(dy) > std::abs(dx)) {
                 swipe_consumed_ = true;
                 CloseOverlay();
             }
@@ -1760,6 +1952,35 @@ private:
         int clamped = std::max(10, std::min(100, vol));
         auto* codec = Board::GetInstance().GetAudioCodec();
         if (codec) codec->SetOutputVolume(clamped);
+    }
+
+    void ApplyBrightnessToHardware(bool idle_dim) {
+        auto* bl = Board::GetInstance().GetBacklight();
+        if (!bl) return;
+        // Si l'utilisateur a volontairement éteint l'écran avec le bouton PWR (0%), ne jamais le rallumer seul !
+        if (bl->brightness() == 0 && last_applied_brightness_ > 0) return;
+
+        int target = std::max(15, std::min(100, brightness_));
+        if (auto_brightness_) {
+            // Courbe circadienne adaptative selon l'heure locale synchronisée (Paris)
+            float factor = 1.0f;
+            if (synced_epoch_s_ > 1700000000LL) {
+                uint32_t elapsed_s = (lv_tick_get() - synced_tick_ms_) / 1000;
+                time_t local_t = static_cast<time_t>(synced_epoch_s_ + static_cast<int64_t>(tz_offset_min_) * 60 + elapsed_s);
+                struct tm tm_buf{};
+                gmtime_r(&local_t, &tm_buf);
+                int h = tm_buf.tm_hour;
+                if (h >= 22 || h < 7) factor = 0.35f;
+                else if (h >= 20) factor = 0.65f;
+                else if (h == 7) factor = 0.72f;
+            }
+            if (idle_dim) factor *= 0.50f;
+            target = std::max(15, std::min(100, static_cast<int>(target * factor)));
+        }
+        if (target != last_applied_brightness_) {
+            last_applied_brightness_ = target;
+            bl->SetBrightness(static_cast<uint8_t>(target));
+        }
     }
 
     void UpdateStopButtonVisibility() {
@@ -1808,6 +2029,7 @@ private:
         lv_obj_add_flag(courses_root_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(breath_root_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(settings_root_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(kb_root_, LV_OBJ_FLAG_HIDDEN);
     }
 
     void CloseOverlay() {
@@ -1866,19 +2088,93 @@ private:
     }
 
     void SwitchSettingsPage(int page) {
-        settings_page_ = (page == 1) ? 1 : 0;
+        settings_page_ = (page >= 0 && page <= 2) ? page : 0;
         last_overlay_activity_ms_ = lv_tick_get();
         char hdr[32];
-        std::snprintf(hdr, sizeof(hdr), "PARAMETRES  %d/2", settings_page_ + 1);
+        std::snprintf(hdr, sizeof(hdr), "PARAMETRES  %d/3", settings_page_ + 1);
         lv_label_set_text(settings_header_label_, hdr);
-        if (settings_page_ == 0) {
-            lv_obj_remove_flag(settings_page_0_, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_add_flag(settings_page_1_, LV_OBJ_FLAG_HIDDEN);
-        } else {
-            lv_obj_add_flag(settings_page_0_, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_remove_flag(settings_page_1_, LV_OBJ_FLAG_HIDDEN);
-        }
+        lv_obj_add_flag(settings_page_0_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(settings_page_1_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(settings_page_2_, LV_OBJ_FLAG_HIDDEN);
+        if (settings_page_ == 0) lv_obj_remove_flag(settings_page_0_, LV_OBJ_FLAG_HIDDEN);
+        else if (settings_page_ == 1) lv_obj_remove_flag(settings_page_1_, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_remove_flag(settings_page_2_, LV_OBJ_FLAG_HIDDEN);
         RefreshSettingsUi();
+    }
+
+    void OpenNameKeyboard() {
+        HideAllOverlays();
+        overlay_ = ActiveOverlay::NameKeyboard;
+        lv_textarea_set_text(kb_textarea_, companion_name_.c_str());
+        lv_obj_remove_flag(kb_root_, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    void SaveKeyboardName() {
+        const char* txt = lv_textarea_get_text(kb_textarea_);
+        std::string clean;
+        if (txt) {
+            for (size_t i = 0; txt[i] && clean.size() < 24; ++i) {
+                char c = txt[i];
+                if (c != '"' && c != '\\' && c != '{' && c != '}' && c >= 32) clean.push_back(c);
+            }
+        }
+        if (!clean.empty()) {
+            companion_name_ = clean;
+            TriggerServerAction("set_companion_name", "name", companion_name_.c_str());
+        }
+        OpenSettingsOverlay();
+    }
+
+    void AdjustBrightness(int delta) {
+        last_overlay_activity_ms_ = lv_tick_get();
+        brightness_ = std::max(15, std::min(100, brightness_ + delta));
+        ApplyBrightnessToHardware(false);
+        char json[96];
+        std::snprintf(json, sizeof(json), "{\"peluche_action\":\"set_brightness\",\"brightness\":%d}", brightness_);
+        Application::GetInstance().SendMcpMessage(std::string(json));
+        RefreshSettingsUi();
+    }
+
+    void ToggleAutoBrightness() {
+        last_overlay_activity_ms_ = lv_tick_get();
+        auto_brightness_ = !auto_brightness_;
+        ApplyBrightnessToHardware(false);
+        char json[96];
+        std::snprintf(json, sizeof(json), "{\"peluche_action\":\"set_auto_brightness\",\"auto_brightness\":%s}",
+                      auto_brightness_ ? "true" : "false");
+        Application::GetInstance().SendMcpMessage(std::string(json));
+        RefreshSettingsUi();
+    }
+
+    void CycleTouchSensitivity() {
+        last_overlay_activity_ms_ = lv_tick_get();
+        touch_sensitivity_ = (touch_sensitivity_ % 3) + 1;
+        char json[96];
+        std::snprintf(json, sizeof(json), "{\"peluche_action\":\"set_touch_sensitivity\",\"touch_sensitivity\":%d}", touch_sensitivity_);
+        Application::GetInstance().SendMcpMessage(std::string(json));
+        RefreshSettingsUi();
+    }
+
+    void CycleLanguage(int delta) {
+        last_overlay_activity_ms_ = lv_tick_get();
+        static const char* kLangCodes[6] = {"fr", "en", "ar", "es", "de", "it"};
+        int idx = 0;
+        for (int i = 0; i < 6; ++i) {
+            if (language_code_ == kLangCodes[i]) { idx = i; break; }
+        }
+        idx = (idx + delta + 6) % 6;
+        language_code_ = kLangCodes[idx];
+        TriggerServerAction("set_language", "language", language_code_.c_str());
+        RefreshSettingsUi();
+    }
+
+    static const char* GetLanguageLabel(const std::string& code) {
+        if (code == "en") return "English";
+        if (code == "ar") return "Arabe";
+        if (code == "es") return "Espanol";
+        if (code == "de") return "Deutsch";
+        if (code == "it") return "Italiano";
+        return "Francais";
     }
 
     void AdjustVolume(int delta) {
@@ -1911,6 +2207,16 @@ private:
         lv_label_set_text(settings_vol_label_, buf);
         lv_obj_set_width(settings_vol_fill_, std::max(8, (124 * volume_) / 100));
         lv_label_set_text(settings_name_label_, companion_name_.c_str());
+
+        std::snprintf(buf, sizeof(buf), "Lumiere : %d%%", brightness_);
+        lv_label_set_text(settings_bri_label_, buf);
+        lv_obj_set_width(settings_bri_fill_, std::max(8, (128 * brightness_) / 100));
+        lv_obj_set_style_bg_color(settings_auto_bri_btn_, lv_color_hex(auto_brightness_ ? 0x30D158 : 0x3A3A3C), 0);
+        lv_label_set_text(settings_auto_bri_lbl_, auto_brightness_ ? "Auto: ON" : "Auto: OFF");
+
+        const char* t_lbl = touch_sensitivity_ == 3 ? "Haute" : (touch_sensitivity_ == 1 ? "Douce" : "Normale");
+        lv_label_set_text(settings_touch_lbl_, t_lbl);
+        lv_label_set_text(settings_lang_label_, GetLanguageLabel(language_code_));
 
         lv_label_set_text(settings_wifi_label_, wifi_connected_ ? "Wi-Fi : Connecte" : "Wi-Fi : Hors ligne");
         lv_obj_set_style_text_color(settings_wifi_label_, lv_color_hex(wifi_connected_ ? 0x30D158 : 0xFF453A), 0);

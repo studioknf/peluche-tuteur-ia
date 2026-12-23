@@ -522,6 +522,10 @@ export function attachXiaozhiConnection({
       discussion_active: override.discussion_active !== undefined ? Boolean(override.discussion_active) : state.discussionActive,
       companion_name: String(override.companion_name ?? base.companion_name ?? 'Peluche'),
       volume: Number(override.volume ?? base.volume ?? 55),
+      brightness: Number(override.brightness ?? base.brightness ?? 80),
+      auto_brightness: Boolean(override.auto_brightness ?? base.auto_brightness ?? true),
+      touch_sensitivity: Number(override.touch_sensitivity ?? base.touch_sensitivity ?? 2),
+      language: String(override.language ?? base.language ?? 'fr'),
       accessory: override.accessory ?? base.accessory ?? 'none',
       xp: Number(override.xp ?? base.xp ?? 0),
       level: Number(override.level ?? base.level ?? 1),
@@ -569,7 +573,7 @@ export function attachXiaozhiConnection({
     state.abortTts = true;
   }
 
-  async function streamOpusReply(replyText, emotion = 'idle', { strict = false, lowBattery = false } = {}) {
+  async function streamOpusReply(replyText, emotion = 'idle', { strict = false, lowBattery = false, language = 'fr' } = {}) {
     const cleanText = String(replyText || '').trim();
     if (!cleanText || ws.readyState !== 1) return;
 
@@ -592,7 +596,8 @@ export function attachXiaozhiConnection({
           effect: 'normal', // vitesse naturelle sur ESP32 (pas de pitch-shift navigateur)
           speed: ttsCfg.speed ?? 0.95,
           lowBattery,
-          strict
+          strict,
+          language
         });
 
         if (state.abortTts || ws.readyState !== 1) return;
@@ -657,11 +662,14 @@ export function attachXiaozhiConnection({
         frameDurationMs: state.frameDurationMs
       });
 
+      const syncBefore = typeof getSyncState === 'function' ? getSyncState({ includeCourses: false, req }) : {};
+      const activeLanguage = String(syncBefore?.language || 'fr');
       const knownNames = typeof getKnownProfileNames === 'function' ? getKnownProfileNames() : [];
       const sttRes = await provider.transcribeAudio({
         buffer: oggBuffer,
         mimeType: 'audio/ogg',
-        knownNames
+        knownNames,
+        language: activeLanguage
       });
 
       const transcript = String(sttRes?.text || '').trim();
@@ -709,7 +717,8 @@ export function attachXiaozhiConnection({
       if (reply?.text && ws.readyState === 1 && state.discussionActive) {
         await streamOpusReply(reply.text, reply.emotion || 'idle', {
           strict: Boolean(reply.strict || reply.emotion === 'serious'),
-          lowBattery: Boolean(reply.lowBattery)
+          lowBattery: Boolean(reply.lowBattery),
+          language: reply.language || activeLanguage
         });
       } else if (ws.readyState === 1) {
         onEmotionChange?.('idle');

@@ -1834,6 +1834,42 @@
               </div>
               <input id="companionVolumeSlider" type="range" min="10" max="100" step="5" value="55" style="width: 100%;" />
             </div>
+
+            <div>
+              <div class="row" style="justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                <span class="section-label" style="margin: 0;">☀️ Luminosité écran</span>
+                <div class="row" style="gap: 8px; align-items: center;">
+                  <label style="font-size: 0.76rem; color: var(--muted); display: flex; align-items: center; gap: 4px; cursor: pointer;">
+                    <input id="companionAutoBrightnessToggle" type="checkbox" checked />
+                    Adaptative
+                  </label>
+                  <strong id="companionBrightnessLabel" style="font-size: 0.82rem; color: var(--accent);">80%</strong>
+                </div>
+              </div>
+              <input id="companionBrightnessSlider" type="range" min="15" max="100" step="5" value="80" style="width: 100%;" />
+            </div>
+
+            <div class="row">
+              <div class="grow">
+                <span class="section-label">👆 Sensibilité tactile</span>
+                <select id="companionTouchSelect">
+                  <option value="1">Douce (précise)</option>
+                  <option value="2" selected>Normale</option>
+                  <option value="3">Haute (rapide)</option>
+                </select>
+              </div>
+              <div class="grow">
+                <span class="section-label">🌍 Langue de discussion</span>
+                <select id="companionLanguageSelect">
+                  <option value="fr" selected>🇫🇷 Français</option>
+                  <option value="en">🇬🇧 English</option>
+                  <option value="ar">🇸🇦 العربية (Arabe)</option>
+                  <option value="es">🇪🇸 Español</option>
+                  <option value="de">🇩🇪 Deutsch</option>
+                  <option value="it">🇮🇹 Italiano</option>
+                </select>
+              </div>
+            </div>
           </section>
 
           <!-- Voix ElevenLabs -->
@@ -2109,7 +2145,11 @@
       discussionActive: false,
       companion: {
         name: 'Peluche',
-        volume: 55
+        volume: 55,
+        brightness: 80,
+        autoBrightness: true,
+        touchSensitivity: 2,
+        language: 'fr'
       },
       ota: {
         available: false,
@@ -4292,7 +4332,7 @@
       }
 
       if (appState.menu.view === 'settings') {
-        appState.menu.settingsPage = appState.menu.settingsPage === 0 ? 1 : 0;
+        appState.menu.settingsPage = ((appState.menu.settingsPage || 0) + (dir > 0 ? 1 : 2)) % 3;
         return;
       }
       if (appState.menu.view === 'shop') {
@@ -4393,57 +4433,135 @@
       ctx.restore();
     }
 
+    const LANG_OPTIONS = [
+      { code: 'fr', label: 'Français', locale: 'fr-FR' },
+      { code: 'en', label: 'English', locale: 'en-US' },
+      { code: 'ar', label: 'Arabe (العربية)', locale: 'ar-SA' },
+      { code: 'es', label: 'Español', locale: 'es-ES' },
+      { code: 'de', label: 'Deutsch', locale: 'de-DE' },
+      { code: 'it', label: 'Italiano', locale: 'it-IT' }
+    ];
+
     function drawSettingsMenuView() {
-      const page = appState.menu.settingsPage === 1 ? 1 : 0;
+      const page = Math.max(0, Math.min(2, appState.menu.settingsPage || 0));
       ctx.save();
       ctx.fillStyle = '#aeaeb2';
       ctx.font = `700 11.5px ${SF_FONT}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(`PARAMÈTRES  ${page + 1}/2`, 180, 44);
+      ctx.fillText(`PARAMÈTRES  ${page + 1}/3`, 180, 42);
 
       if (page === 0) {
-        // Carte Volume sonore
-        drawWatchTileCard(54, 68, 252, 98, 20, '#0a84ff', false);
+        // Page 1/3 : Volume + Nom libre de la peluche
+        drawWatchTileCard(54, 62, 252, 92, 20, '#0a84ff', false);
         ctx.fillStyle = '#ffffff';
         ctx.font = `600 13px ${SF_FONT}`;
-        ctx.fillText(`🔊 Volume : ${appState.companion.volume}%`, 180, 88);
+        ctx.fillText(`🔊 Volume : ${appState.companion.volume}%`, 180, 80);
 
         ctx.fillStyle = '#2c2c2e';
-        drawRoundedRect(118, 114, 124, 12, 6);
+        drawRoundedRect(118, 106, 124, 12, 6);
         ctx.fill();
         ctx.fillStyle = '#0a84ff';
-        drawRoundedRect(118, 114, Math.max(8, (124 * appState.companion.volume) / 100), 12, 6);
+        drawRoundedRect(118, 106, Math.max(8, (124 * appState.companion.volume) / 100), 12, 6);
         ctx.fill();
 
         for (const [bx, lbl] of [[66, '−'], [252, '+']]) {
           ctx.fillStyle = '#2c2c2e';
-          drawRoundedRect(bx, 102, 42, 36, 18);
+          drawRoundedRect(bx, 94, 42, 36, 18);
           ctx.fill();
           ctx.fillStyle = '#ffffff';
           ctx.font = `700 18px ${SF_FONT}`;
-          ctx.fillText(lbl, bx + 21, 121);
+          ctx.fillText(lbl, bx + 21, 113);
         }
 
-        // Carte Nom de la peluche
-        drawWatchTileCard(54, 176, 252, 94, 20, '#bf5af2', false);
+        drawWatchTileCard(54, 162, 252, 122, 20, '#bf5af2', false);
         ctx.fillStyle = '#aeaeb2';
         ctx.font = `600 11px ${SF_FONT}`;
-        ctx.fillText('Nom de la peluche', 180, 194);
+        ctx.fillText('Nom de la peluche', 180, 178);
         ctx.fillStyle = '#ffffff';
-        ctx.font = `700 16px ${SF_FONT}`;
-        ctx.fillText(appState.companion.name || 'Peluche', 180, 232);
+        ctx.font = `700 15.5px ${SF_FONT}`;
+        ctx.fillText(appState.companion.name || 'Peluche', 180, 206);
 
-        for (const [bx, lbl] of [[66, '‹'], [252, '›']]) {
+        for (const [bx, lbl] of [[66, '‹'], [256, '›']]) {
           ctx.fillStyle = '#2c2c2e';
-          drawRoundedRect(bx, 214, 42, 36, 18);
+          drawRoundedRect(bx, 190, 38, 34, 17);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.font = `700 17px ${SF_FONT}`;
+          ctx.fillText(lbl, bx + 19, 207);
+        }
+
+        ctx.fillStyle = '#bf5af2';
+        drawRoundedRect(110, 238, 140, 34, 17);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `600 12px ${SF_FONT}`;
+        ctx.fillText('✏️ Écrire un nom', 180, 255.5);
+      } else if (page === 1) {
+        // Page 2/3 : Luminosité (+ Auto) + Sensibilité tactile + Langue
+        drawWatchTileCard(54, 60, 252, 92, 18, '#ffd60a', false);
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `600 12.5px ${SF_FONT}`;
+        ctx.fillText(`☀️ Lumière : ${appState.companion.brightness}%`, 68, 79);
+
+        ctx.fillStyle = appState.companion.autoBrightness ? '#30d158' : '#3a3a3c';
+        drawRoundedRect(202, 66, 92, 26, 13);
+        ctx.fill();
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `600 11px ${SF_FONT}`;
+        ctx.fillText(appState.companion.autoBrightness ? 'Auto: ON' : 'Auto: OFF', 248, 79.5);
+
+        ctx.fillStyle = '#2c2c2e';
+        drawRoundedRect(116, 114, 128, 12, 6);
+        ctx.fill();
+        ctx.fillStyle = '#ffd60a';
+        drawRoundedRect(116, 114, Math.max(8, (128 * appState.companion.brightness) / 100), 12, 6);
+        ctx.fill();
+        for (const [bx, lbl] of [[66, '−'], [254, '+']]) {
+          ctx.fillStyle = '#2c2c2e';
+          drawRoundedRect(bx, 102, 40, 34, 17);
           ctx.fill();
           ctx.fillStyle = '#ffffff';
           ctx.font = `700 18px ${SF_FONT}`;
-          ctx.fillText(lbl, bx + 21, 232);
+          ctx.fillText(lbl, bx + 20, 119.5);
+        }
+
+        // Sensibilité tactile
+        drawWatchTileCard(54, 158, 252, 56, 18, '#0a84ff', false);
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#ebebf5';
+        ctx.font = `600 12.5px ${SF_FONT}`;
+        ctx.fillText('👆 Tactile', 70, 186);
+        ctx.fillStyle = '#0a84ff';
+        drawRoundedRect(172, 169, 120, 34, 17);
+        ctx.fill();
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `600 12px ${SF_FONT}`;
+        const tLbl = appState.companion.touchSensitivity === 3 ? 'Haute' : appState.companion.touchSensitivity === 1 ? 'Douce' : 'Normale';
+        ctx.fillText(tLbl, 232, 186.5);
+
+        // Langue IA
+        drawWatchTileCard(54, 220, 252, 64, 18, '#5e5ce6', false);
+        ctx.fillStyle = '#aeaeb2';
+        ctx.font = `600 10.5px ${SF_FONT}`;
+        ctx.fillText('🌍 Langue IA', 180, 235);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `700 14px ${SF_FONT}`;
+        const curLang = LANG_OPTIONS.find((l) => l.code === appState.companion.language) || LANG_OPTIONS[0];
+        ctx.fillText(curLang.label, 180, 260);
+        for (const [bx, lbl] of [[66, '‹'], [256, '›']]) {
+          ctx.fillStyle = '#2c2c2e';
+          drawRoundedRect(bx, 236, 38, 34, 17);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.font = `700 17px ${SF_FONT}`;
+          ctx.fillText(lbl, bx + 19, 253);
         }
       } else {
-        // Carte Wi-Fi
+        // Page 3/3 : Wi-Fi + Mise à jour logicielle & Modèle
         drawWatchTileCard(54, 68, 252, 74, 20, appState.connected ? '#30d158' : '#ff453a', false);
         ctx.textAlign = 'left';
         ctx.fillStyle = appState.connected ? '#30d158' : '#ff453a';
@@ -4457,7 +4575,6 @@
         ctx.font = `600 12px ${SF_FONT}`;
         ctx.fillText('Config', 249, 105.5);
 
-        // Carte Mise à jour logicielle & Modèle
         drawWatchTileCard(54, 150, 252, 126, 20, '#0a84ff', false);
         ctx.fillStyle = '#aeaeb2';
         ctx.font = `500 11.5px ${SF_FONT}`;
@@ -4996,7 +5113,7 @@
         return;
       }
       if (appState.menu.view === 'settings') {
-        appState.menu.settingsPage = appState.menu.settingsPage === 0 ? 1 : 0;
+        appState.menu.settingsPage = ((appState.menu.settingsPage || 0) + (dir > 0 ? 1 : 2)) % 3;
         return;
       }
       if (appState.menu.view === 'shop') {
@@ -5103,7 +5220,7 @@
 
           // VUE 2b : BOUTIQUE D'ACCESSOIRES (swipe ← → + tap pour équiper)
           if (appState.menu.view === 'settings') {
-        appState.menu.settingsPage = appState.menu.settingsPage === 0 ? 1 : 0;
+        appState.menu.settingsPage = ((appState.menu.settingsPage || 0) + (dir > 0 ? 1 : 2)) % 3;
         return;
       }
       if (appState.menu.view === 'shop') {
@@ -5132,14 +5249,15 @@
             return;
           }
 
-          // VUE 2c : PARAMÈTRES (Volume, Nom peluche, Wi-Fi, Mise à jour logicielle)
+          // VUE 2c : PARAMÈTRES (3 pages : Son/Nom libre, Luminosité/Tactile/Langue, Wi-Fi/MAJ)
           if (appState.menu.view === 'settings') {
             if (x < 44 || x > 316) {
               handleMenuHorizontalSwipe(x < 44 ? -1 : 1);
               return;
             }
-            if (appState.menu.settingsPage === 0) {
-              if (y >= 98 && y <= 142) {
+            const pg = appState.menu.settingsPage || 0;
+            if (pg === 0) {
+              if (y >= 90 && y <= 136) {
                 if (x >= 56 && x <= 114) {
                   saveCompanionPatch({ volume: Math.max(10, appState.companion.volume - 10) });
                   return;
@@ -5149,7 +5267,7 @@
                   return;
                 }
               }
-              if (y >= 210 && y <= 256) {
+              if (y >= 184 && y <= 228) {
                 const presets = ['Peluche', 'Lumi', 'Nova', 'Kibo', 'Pixel', 'Tomo', 'Milo', 'Sora'];
                 const curIdx = Math.max(0, presets.indexOf(appState.companion.name));
                 if (x >= 56 && x <= 114) {
@@ -5158,6 +5276,44 @@
                 }
                 if (x >= 246 && x <= 304) {
                   saveCompanionPatch({ name: presets[(curIdx + 1) % presets.length] });
+                  return;
+                }
+              }
+              if (y >= 234 && y <= 278 && x >= 104 && x <= 256) {
+                const custom = window.prompt('Quel nom veux-tu donner à ta peluche ?', appState.companion.name || 'Peluche');
+                if (custom && custom.trim()) {
+                  saveCompanionPatch({ name: custom.trim().slice(0, 24) });
+                }
+                return;
+              }
+            } else if (pg === 1) {
+              if (y >= 62 && y <= 96 && x >= 196 && x <= 298) {
+                saveCompanionPatch({ autoBrightness: !appState.companion.autoBrightness });
+                return;
+              }
+              if (y >= 98 && y <= 140) {
+                if (x >= 56 && x <= 114) {
+                  saveCompanionPatch({ brightness: Math.max(15, appState.companion.brightness - 15) });
+                  return;
+                }
+                if (x >= 246 && x <= 304) {
+                  saveCompanionPatch({ brightness: Math.min(100, appState.companion.brightness + 15) });
+                  return;
+                }
+              }
+              if (y >= 162 && y <= 212 && x >= 166 && x <= 298) {
+                const nextSens = (appState.companion.touchSensitivity % 3) + 1;
+                saveCompanionPatch({ touchSensitivity: nextSens });
+                return;
+              }
+              if (y >= 224 && y <= 280) {
+                const curIdx = Math.max(0, LANG_OPTIONS.findIndex((l) => l.code === appState.companion.language));
+                if (x >= 56 && x <= 114) {
+                  saveCompanionPatch({ language: LANG_OPTIONS[(curIdx + LANG_OPTIONS.length - 1) % LANG_OPTIONS.length].code });
+                  return;
+                }
+                if (x >= 246 && x <= 304) {
+                  saveCompanionPatch({ language: LANG_OPTIONS[(curIdx + 1) % LANG_OPTIONS.length].code });
                   return;
                 }
               }
@@ -5521,6 +5677,15 @@
           }
           break;
 
+        case 'companion_updated':
+          if (msg.companion) {
+            renderCompanionSettings(msg.companion);
+            if (msg.languageChanged?.labelFr) {
+              appendChat('system', `🌍 Langue de discussion basculée sur : ${msg.languageChanged.labelFr}.`);
+            }
+          }
+          break;
+
         case 'sleep_updated':
           if (msg.sleep && (!msg.profileId || msg.profileId === appState.activeProfileId)) {
             appState.sleepMode = Boolean(msg.sleep.active);
@@ -5876,7 +6041,8 @@
             effect: appState.tts.effect || 'peluche',
             speed: appState.tts.speed || 0.9,
             lowBattery: isLowBat,
-            strict: isRedMode
+            strict: isRedMode,
+            language: appState.companion.language || 'fr'
           }),
           signal: controller.signal
         });
@@ -7193,19 +7359,46 @@
     const saveCompanionBtn = document.getElementById('saveCompanionBtn');
     const companionVolumeSlider = document.getElementById('companionVolumeSlider');
     const companionVolumeLabel = document.getElementById('companionVolumeLabel');
+    const companionBrightnessSlider = document.getElementById('companionBrightnessSlider');
+    const companionBrightnessLabel = document.getElementById('companionBrightnessLabel');
+    const companionAutoBrightnessToggle = document.getElementById('companionAutoBrightnessToggle');
+    const companionTouchSelect = document.getElementById('companionTouchSelect');
+    const companionLanguageSelect = document.getElementById('companionLanguageSelect');
     const otaVersionBadge = document.getElementById('otaVersionBadge');
+
+    function applySimulatorBrightnessPreview() {
+      if (!canvas) return;
+      let target = Math.max(15, Math.min(100, Number(appState.companion.brightness) || 80));
+      if (appState.companion.autoBrightness) {
+        const h = new Date().getHours();
+        if (h >= 22 || h < 7) target = Math.max(35, Math.round(target * 0.65));
+        else if (h >= 20) target = Math.max(45, Math.round(target * 0.8));
+      }
+      canvas.style.filter = `brightness(${(0.35 + (target / 100) * 0.65).toFixed(2)})`;
+    }
 
     function renderCompanionSettings(data) {
       if (!data) return;
       if (data.name) appState.companion.name = data.name;
       if (Number.isFinite(Number(data.volume))) appState.companion.volume = Number(data.volume);
+      if (Number.isFinite(Number(data.brightness))) appState.companion.brightness = Number(data.brightness);
+      if (data.autoBrightness !== undefined) appState.companion.autoBrightness = Boolean(data.autoBrightness);
+      if (Number.isFinite(Number(data.touchSensitivity))) appState.companion.touchSensitivity = Number(data.touchSensitivity);
+      if (data.language) {
+        appState.companion.language = data.language;
+        const foundLang = LANG_OPTIONS.find((l) => l.code === data.language);
+        if (recognition && foundLang) recognition.lang = foundLang.locale;
+      }
+
       if (companionNameInput && data.name) companionNameInput.value = data.name;
-      if (companionVolumeSlider && Number.isFinite(Number(data.volume))) {
-        companionVolumeSlider.value = String(data.volume);
-      }
-      if (companionVolumeLabel && Number.isFinite(Number(data.volume))) {
-        companionVolumeLabel.textContent = `${data.volume}%`;
-      }
+      if (companionVolumeSlider) companionVolumeSlider.value = String(appState.companion.volume);
+      if (companionVolumeLabel) companionVolumeLabel.textContent = `${appState.companion.volume}%`;
+      if (companionBrightnessSlider) companionBrightnessSlider.value = String(appState.companion.brightness);
+      if (companionBrightnessLabel) companionBrightnessLabel.textContent = `${appState.companion.brightness}%`;
+      if (companionAutoBrightnessToggle) companionAutoBrightnessToggle.checked = Boolean(appState.companion.autoBrightness);
+      if (companionTouchSelect) companionTouchSelect.value = String(appState.companion.touchSensitivity);
+      if (companionLanguageSelect) companionLanguageSelect.value = appState.companion.language;
+      applySimulatorBrightnessPreview();
     }
 
     async function loadCompanionAndOta() {
@@ -7237,7 +7430,8 @@
         if (res.ok) {
           const updated = await res.json();
           renderCompanionSettings(updated);
-          appendChat('system', `🧸 Peluche mise à jour : « ${updated.name} » • Volume ${updated.volume}%.`);
+          const langLabel = (LANG_OPTIONS.find((l) => l.code === updated.language) || LANG_OPTIONS[0]).label;
+          appendChat('system', `🧸 ${updated.name} • Son ${updated.volume}% • Lumière ${updated.brightness}% (${updated.autoBrightness ? 'Auto' : 'Manuel'}) • ${langLabel}`);
         }
       } catch {
         // ignore
@@ -7256,6 +7450,31 @@
       });
       companionVolumeSlider.addEventListener('change', () => {
         saveCompanionPatch({ volume: Number(companionVolumeSlider.value) });
+      });
+    }
+    if (companionBrightnessSlider) {
+      companionBrightnessSlider.addEventListener('input', () => {
+        if (companionBrightnessLabel) companionBrightnessLabel.textContent = `${companionBrightnessSlider.value}%`;
+        appState.companion.brightness = Number(companionBrightnessSlider.value);
+        applySimulatorBrightnessPreview();
+      });
+      companionBrightnessSlider.addEventListener('change', () => {
+        saveCompanionPatch({ brightness: Number(companionBrightnessSlider.value) });
+      });
+    }
+    if (companionAutoBrightnessToggle) {
+      companionAutoBrightnessToggle.addEventListener('change', () => {
+        saveCompanionPatch({ autoBrightness: companionAutoBrightnessToggle.checked });
+      });
+    }
+    if (companionTouchSelect) {
+      companionTouchSelect.addEventListener('change', () => {
+        saveCompanionPatch({ touchSensitivity: Number(companionTouchSelect.value) });
+      });
+    }
+    if (companionLanguageSelect) {
+      companionLanguageSelect.addEventListener('change', () => {
+        saveCompanionPatch({ language: companionLanguageSelect.value });
       });
     }
     loadCompanionAndOta();

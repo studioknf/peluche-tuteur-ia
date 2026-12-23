@@ -1,6 +1,13 @@
 import { performance } from 'node:perf_hooks';
 import { parseAgeYears } from './focus.js';
-import { getCompanionSettings, getSleepScheduleStatus, getUpcomingExams } from './essentials.js';
+import {
+  detectLanguageSwitchRequest,
+  getCompanionSettings,
+  getLanguageInfo,
+  getSleepScheduleStatus,
+  getUpcomingExams,
+  updateCompanionSettings
+} from './essentials.js';
 import {
   appendChatHistory,
   consolidateProfileMemory,
@@ -447,6 +454,7 @@ export function buildSystemPrompt({
   pomodoro = null,
   upcomingExams = [],
   companionName = 'Peluche',
+  languageCode = 'fr',
   now = new Date()
 }) {
   const safeMode = normalizeMode(mode);
@@ -468,7 +476,13 @@ export function buildSystemPrompt({
     .filter((n) => n && n !== 'Profil principal' && n !== activeName);
 
   const safeCompanionName = String(companionName || 'Peluche').trim().slice(0, 24) || 'Peluche';
+  const activeLang = getLanguageInfo(languageCode);
+  const languageDirective =
+    activeLang.code === 'fr'
+      ? 'LANGUE DE DISCUSSION ACTIVE : Français (fr). Réponds en français naturel.'
+      : `🌍 LANGUE DE DISCUSSION ACTIVE : ${activeLang.nativeLabel} (${activeLang.labelFr}, code=${activeLang.code}). RÈGLE PRIORITAIRE ABSOLUE : tu DOIS répondre EXCLUSIVEMENT en ${activeLang.labelFr.toUpperCase()} (${activeLang.nativeLabel}), avec un ton naturel, oral et adapté à l'âge de l'utilisateur. Ne reviens au français que si l'utilisateur le demande explicitement.`;
   const speakerIdentityLines = [
+    languageDirective,
     `TON NOM PERSONNALISÉ (CHOISI PAR LA FAMILLE) : tu t'appelles « ${safeCompanionName} ». Présente-toi sous ce nom si on te le demande ou en te présentant, sans jamais forcer sa répétition à chaque phrase.`,
     activeName && activeName !== 'Profil principal'
       ? `INTERLOCUTEUR ACTIF ACTUEL : ${activeName} (la mémoire ci-dessous appartient UNIQUEMENT à ${activeName}). RÈGLE SUR LE PRÉNOM : appelle-le UNIQUEMENT par son vrai prénom « ${activeName} ». NE L'APPELLE JAMAIS par le nom d'un personnage fictif, d'un jeu vidéo, d'un animé ou d'un sportif présent dans sa mémoire (ex. JAMAIS « Gojo », « Bakugo » ou « Foden » en guise de prénom !).`
@@ -1037,7 +1051,13 @@ export async function handleTutorTurn({
   const studyOverview = needsStudyOverview ? buildStudyOverviewForProfile(db, activeProfileId) : null;
 
   const upcomingExams = getUpcomingExams(db, activeProfileId, 10, now);
-  const companion = getCompanionSettings(db);
+  let companion = getCompanionSettings(db);
+  let languageChanged = null;
+  const requestedLang = detectLanguageSwitchRequest(message);
+  if (requestedLang && requestedLang !== companion.language) {
+    companion = updateCompanionSettings(db, { language: requestedLang });
+    languageChanged = getLanguageInfo(requestedLang);
+  }
 
   const systemPrompt = buildSystemPrompt({
     mode: safeMode,
@@ -1054,6 +1074,7 @@ export async function handleTutorTurn({
     pomodoro,
     upcomingExams,
     companionName: companion.name,
+    languageCode: companion.language,
     now
   });
 
@@ -1294,6 +1315,8 @@ export async function handleTutorTurn({
     webSearchUsed: Boolean(webContext?.summary),
     webSearchMs,
     sources: webContext?.citations || [],
+    language: companion.language,
+    languageChanged,
     latencyMs,
     contextQueryMs: context.queryTimeMs,
     provider: provider.name

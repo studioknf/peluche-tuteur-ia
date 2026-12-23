@@ -9,6 +9,7 @@ import { createTuteurServer } from '../src/server.js';
 import {
   clearParentPin,
   createExam,
+  detectLanguageSwitchRequest,
   equipAccessory,
   getParentPinStatus,
   getProfileGamification,
@@ -2116,21 +2117,45 @@ test('Passerelle matérielle Xiaozhi-ESP32 : Ogg/Opus RAM, /xiaozhi/ota (auth DE
     assert.equal(matchesStopDiscussionPhrase('Stop la discussion'), true);
     assert.equal(matchesStopDiscussionPhrase('Continue stp'), false);
 
-    // Identité peluche & volume (/api/companion) -> synchronisé en temps réel vers l'ESP32
+    // Identité peluche libre, volume, luminosité adaptative, tactile & langue (/api/companion) -> sync ESP32
+    assert.equal(detectLanguageSwitchRequest('peux-tu parler en anglais maintenant ?'), 'en');
+    assert.equal(detectLanguageSwitchRequest('parle en arabe stp'), 'ar');
+    assert.equal(detectLanguageSwitchRequest('reviens en français'), 'fr');
+    assert.equal(detectLanguageSwitchRequest('bonjour comment ça va ?'), null);
+
     const compPut = await fetch(`http://127.0.0.1:${port}/api/companion`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: 'Nova', volume: 45 })
+      body: JSON.stringify({ name: 'Ziggy-9', volume: 45, brightness: 65, autoBrightness: false, touchSensitivity: 3, language: 'en' })
     });
     assert.equal(compPut.status, 200);
     const compJson = await compPut.json();
-    assert.equal(compJson.name, 'Nova');
+    assert.equal(compJson.name, 'Ziggy-9');
     assert.equal(compJson.volume, 45);
+    assert.equal(compJson.brightness, 65);
+    assert.equal(compJson.autoBrightness, false);
+    assert.equal(compJson.touchSensitivity, 3);
+    assert.equal(compJson.language, 'en');
     await new Promise((r) => setTimeout(r, 40));
     assert.ok(
-      espMessages.some((m) => m.type === 'custom' && m.payload?.companion_name === 'Nova' && m.payload?.volume === 45),
-      'Le nom personnalisé et le volume doivent être poussés vers l ESP32 via peluche_sync'
+      espMessages.some(
+        (m) =>
+          m.type === 'custom' &&
+          m.payload?.companion_name === 'Ziggy-9' &&
+          m.payload?.volume === 45 &&
+          m.payload?.brightness === 65 &&
+          m.payload?.auto_brightness === false &&
+          m.payload?.touch_sensitivity === 3 &&
+          m.payload?.language === 'en'
+      ),
+      'Les paramètres complets (nom libre, volume, luminosité, tactile, langue) doivent être poussés via peluche_sync'
     );
+    // Remet en français pour le reste du test
+    await fetch(`http://127.0.0.1:${port}/api/companion`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ language: 'fr' })
+    });
 
     // En veille silencieuse (discussion_active = false), une phrase aléatoire est IGNORÉE (0 monologue)
     const beforeVoiceTts = espMessages.filter((m) => m.type === 'tts' && m.state === 'stop').length;
