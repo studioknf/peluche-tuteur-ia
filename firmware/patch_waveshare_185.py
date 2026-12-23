@@ -106,10 +106,11 @@ def main():
 
         esp_lcd_touch_handle_t tp = nullptr;
         esp_lcd_touch_config_t tp_cfg = {};
-        tp_cfg.x_max = DISPLAY_WIDTH - 1;
-        tp_cfg.y_max = DISPLAY_HEIGHT - 1;
+        tp_cfg.x_max = DISPLAY_WIDTH;
+        tp_cfg.y_max = DISPLAY_HEIGHT;
         tp_cfg.rst_gpio_num = TP_PIN_NUM_RST;
-        tp_cfg.int_gpio_num = TP_PIN_NUM_INT;
+        // Polling I2C direct (int_gpio_num = GPIO_NUM_NC) -> évite tout blocage/latence d'interruption sur CST816S
+        tp_cfg.int_gpio_num = GPIO_NUM_NC;
         tp_cfg.levels.reset = 0;
         tp_cfg.levels.interrupt = 0;
         tp_cfg.flags.swap_xy = 0;
@@ -123,8 +124,12 @@ def main():
         lvgl_port_touch_cfg_t touch_cfg = {};
         touch_cfg.disp = lv_display_get_default();
         touch_cfg.handle = tp;
-        lvgl_port_add_touch(&touch_cfg);
-        ESP_LOGI(TAG, "CST816S touch registered with LVGL successfully!");
+        lv_indev_t* touch_indev = lvgl_port_add_touch(&touch_cfg);
+        if (touch_indev) {
+            lv_timer_t* t = lv_indev_get_read_timer(touch_indev);
+            if (t) lv_timer_set_period(t, 15); // 66 Hz : glissés & taps ultra-fluides façon Apple Watch
+        }
+        ESP_LOGI(TAG, "CST816S touch registered with LVGL @ 66Hz successfully!");
     }
 """
 

@@ -2054,6 +2054,9 @@ test('Passerelle matérielle Xiaozhi-ESP32 : Ogg/Opus RAM, /xiaozhi/ota (auth DE
     assert.ok(helloAck && helloAck.transport === 'websocket' && helloAck.session_id);
     const initialSync = espMessages.find((m) => m.type === 'custom' && m.payload?.peluche_sync === true);
     assert.ok(initialSync, 'L ESP32 doit recevoir un message custom peluche_sync dès le handshake hello');
+    assert.ok(initialSync.payload.epoch_s > 1700000000, 'peluche_sync doit fournir epoch_s pour l heure temps réel');
+    assert.ok(Number.isFinite(initialSync.payload.battery), 'peluche_sync doit fournir le niveau de batterie');
+    assert.ok(Array.isArray(initialSync.payload.courses), 'peluche_sync doit fournir les cours/fiches du profil actif');
 
     // Débloque assez d'XP (2 fiches maîtrisées = 30 XP) puis équipe 'cap' côté web -> synchronisé vers l'ESP32
     upsertNode(instance.db, { id: 'xp-n1', titre: 'N1', resume: 'R1', score_maitrise: 3 });

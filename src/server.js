@@ -570,17 +570,72 @@ export function createTuteurServer(options = {}) {
   heartbeatInterval.unref?.();
 
   // --- Gestion des connexions matérielles Xiaozhi-ESP32 (/ws-xiaozhi) ---
-  function buildXiaozhiSyncPayload() {
+  function getParisTzOffsetMinutes(now = new Date()) {
+    try {
+      const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'Europe/Paris',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false
+      }).formatToParts(now);
+      const get = (t) => Number(parts.find((p) => p.type === t)?.value || 0);
+      const parisUtcMs = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour') % 24, get('minute'), get('second'));
+      return Math.round((parisUtcMs - now.getTime()) / 60000);
+    } catch {
+      return 60;
+    }
+  }
+
+  function buildCompactCoursesForDevice(profileId) {
+    const nodes = listNodes(db, profileId);
+    if (!nodes.length) return [];
+    const grouped = new Map();
+    for (const n of nodes) {
+      const subject = String(n.course_title || n.titre || 'Cours').trim().slice(0, 34);
+      const key = subject.toLowerCase();
+      if (!grouped.has(key)) grouped.set(key, { t: subject, n: 0, m: 0, c: [] });
+      const g = grouped.get(key);
+      g.n += 1;
+      const score = Number(n.score_maitrise || 0);
+      if (score >= 3) g.m += 1;
+      if (g.c.length < 8) {
+        g.c.push({
+          id: String(n.id),
+          t: String(n.titre || '').trim().slice(0, 36),
+          s: Math.max(0, Math.min(3, Math.round(score)))
+        });
+      }
+    }
+    return Array.from(grouped.values()).slice(0, 6);
+  }
+
+  function buildXiaozhiSyncPayload(includeCourses = false) {
     const gami = getProfileGamification(db, sharedState.profileId);
-    return {
+    const now = new Date();
+    const payload = {
       emotion: sharedState.emotion,
-      mode: sharedState.pomodoro.running ? 'focus' : sharedState.mode,
+      mode: sharedState.breathing.active
+        ? 'pause'
+        : sharedState.pomodoro.running
+          ? 'focus'
+          : sharedState.mode,
       accessory: gami.equippedAccessory || 'none',
       xp: gami.xp || 0,
       level: gami.level || 1,
       streak: gami.streakDays || 0,
+      battery: sharedState.battery,
+      epoch_s: Math.floor(now.getTime() / 1000),
+      tz_offset_min: getParisTzOffsetMinutes(now),
       strict: Boolean(sharedState.strict || sharedState.boss.active || sharedState.raid.active)
     };
+    if (includeCourses) {
+      payload.courses = buildCompactCoursesForDevice(sharedState.profileId);
+    }
+    return payload;
   }
 
   function broadcastXiaozhiSync(override = {}) {
@@ -607,7 +662,7 @@ export function createTuteurServer(options = {}) {
       silenceAutoSendMs: options.xiaozhiSilenceAutoSendMs,
       getTtsConfig: () => getSavedTtsConfig(db),
       getKnownProfileNames: () => listProfiles(db).map((p) => p.name).filter(Boolean),
-      getSyncState: buildXiaozhiSyncPayload,
+      getSyncState: (opts) => buildXiaozhiSyncPayload(Boolean(opts?.includeCourses)),
       onEmotionChange(emotion) {
         sharedState.emotion = emotion;
         broadcast({ type: 'state_sync', emotion, source: 'esp32_xiaozhi' });
@@ -620,6 +675,7 @@ export function createTuteurServer(options = {}) {
           sharedState.strict = false;
           sharedState.boss.active = false;
           sharedState.raid.active = false;
+          sharedState.breathing.active = false;
           sharedState.emotion = nextMode === 'histoire' ? 'happy' : 'idle';
           syncFreeChatSessionForMode(nextMode);
           broadcast({
@@ -628,6 +684,23 @@ export function createTuteurServer(options = {}) {
             emotion: sharedState.emotion,
             strict: false,
             source: 'esp32_menu'
+          });
+        } else if (act === 'start_node_mode') {
+          const nextMode = normalizeMode(actionPayload.mode || 'quiz');
+          const targetNode = actionPayload.nodeId ? getNodeById(db, String(actionPayload.nodeId)) : null;
+          if (targetNode) sharedState.nodeId = targetNode.id;
+          sharedState.mode = nextMode === 'challenge' ? 'quiz' : nextMode;
+          sharedState.strict = nextMode === 'challenge';
+          sharedState.breathing.active = false;
+          sharedState.emotion = nextMode === 'challenge' ? 'serious' : 'happy';
+          syncFreeChatSessionForMode(sharedState.mode);
+          broadcast({
+            type: 'state_sync',
+            mode: sharedState.mode,
+            nodeId: sharedState.nodeId,
+            emotion: sharedState.emotion,
+            strict: sharedState.strict,
+            source: 'esp32_courses'
           });
         } else if (act === 'set_accessory') {
           const accId = String(actionPayload.accessory || 'none');
@@ -640,6 +713,7 @@ export function createTuteurServer(options = {}) {
         } else if (act === 'start_defi') {
           sharedState.mode = 'quiz';
           sharedState.strict = true;
+          sharedState.breathing.active = false;
           sharedState.emotion = 'serious';
           broadcast({ type: 'state_sync', mode: 'quiz', emotion: 'serious', strict: true, source: 'esp32_menu' });
         } else if (act === 'toggle_focus') {
@@ -647,9 +721,16 @@ export function createTuteurServer(options = {}) {
           sharedState.pomodoro.active = nextRunning;
           sharedState.pomodoro.running = nextRunning;
           sharedState.pomodoro.updatedAt = Date.now();
+          sharedState.breathing.active = false;
           broadcast({ type: 'pomodoro', pomodoro: sharedState.pomodoro, source: 'esp32_menu' });
+        } else if (act === 'toggle_pause') {
+          sharedState.breathing.active = !sharedState.breathing.active;
+          sharedState.breathing.startedAt = sharedState.breathing.active ? Date.now() : null;
+          broadcast({ type: 'breathing', breathing: sharedState.breathing, source: 'esp32_menu' });
+        } else if (act === 'request_courses') {
+          return buildXiaozhiSyncPayload(true);
         }
-        return buildXiaozhiSyncPayload();
+        return buildXiaozhiSyncPayload(act === 'set_mode');
       },
       async onUserTranscript(text, { deviceId }) {
         const activePid = sharedState.profileId;

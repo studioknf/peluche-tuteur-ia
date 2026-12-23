@@ -12,21 +12,28 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
+#include <time.h>
 #include <string>
+#include <vector>
 
 /**
  * ============================================================================
- * PELUCHE TUTEUR IA — ÉCRAN PIXAR × APPLE WATCHOS 360x360 (LVGL 9)
+ * PELUCHE TUTEUR IA — ÉCRAN PIXAR × APPLE WATCHOS 360x360 (LVGL 9 — 1:1 HD)
  * ============================================================================
- * - 6 expressions animées fidèles au simulateur web :
- *   idle (Blanc + clignement + sourire), happy (Vert ^ ^ + joues),
- *   thinking (Violet demi-lunes ↔ + 3 orbes), listening (Cyan + égaliseur 5 barres),
- *   surprised (Jaune étoiles ✦✦ + clignement + bouche ouverte), serious (Rouge oblique).
- * - 11 skins HD pré-rendus en Flash (RGB565A8 DMA), masqués auto en Surpris / Réflexion.
- * - Tactile capacitif CST816S :
- *   * Tap court sur le visage -> ToggleChatState() (parler / arrêter)
- *   * Swipe bas / appui long  -> Menu Circulaire Apple WatchOS (Modes + Boutique Skins)
- * - Synchronisation temps réel bidirectionnelle avec peluche.lifedeck.fr (/ws-xiaozhi).
+ * Parité complète avec le simulateur peluche.lifedeck.fr :
+ * - 6 expressions Pixar animées : Idle (+ fatigué <= 10%), Happy ^ ^, Thinking
+ *   (violet + 3 orbes), Listening (cyan + égaliseur + "Envoi dans X.X s"),
+ *   Surprised (étoiles dorées HD ✦✦ + bouche ovale dorée), Serious (rouge).
+ * - 11 skins HD à l'échelle 1:1 EXACTE (LV_COLOR_FORMAT_I8, zéro scaling CPU ->
+ *   fluidité maximale & zéro lag tactile !), masqués auto en Surpris/Réflexion.
+ * - Menu Apple WatchOS identique au simulateur :
+ *   * Barre d'état en haut : Wi-Fi HD, Batterie + %, Heure & Date FR temps réel.
+ *   * Page 1 : Libre, Cours, Histoire, Niveau XP (vraies icônes HD glossy).
+ *   * Page 2 : Boutique, Défi 5 pts, Focus, Pause (vraies icônes HD glossy).
+ *   * Sous-écrans : Niveau XP (anneau de progression), Boutique 3D (verrouillage
+ *     XP strict !), Cours & Fiches (filtres 0..3 + lancement Quiz/Feynman/Boss),
+ *     Pause Respiration 60 s animée.
  */
 class PeluchePixarDisplay : public SpiLcdDisplay {
 public:
@@ -37,6 +44,19 @@ public:
         Listening,
         Surprised,
         Serious
+    };
+
+    struct DeviceCard {
+        std::string id;
+        std::string title;
+        int score = 0;
+    };
+
+    struct DeviceSubject {
+        std::string title;
+        int total = 0;
+        int mastered = 0;
+        std::vector<DeviceCard> cards;
     };
 
     PeluchePixarDisplay(esp_lcd_panel_io_handle_t panel_io, esp_lcd_panel_handle_t panel,
@@ -52,7 +72,6 @@ public:
     }
 
     void SetupUI() override {
-        // Initialise d'abord le socle LcdDisplay (thème, fonts, locks LVGL)
         SpiLcdDisplay::SetupUI();
         DisplayLockGuard lock(this);
 
@@ -61,7 +80,7 @@ public:
         lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
         lv_obj_remove_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
 
-        // Masque les widgets emoji/texte par défaut de Xiaozhi sous notre couche Pixar
+        // Masque les widgets stock Xiaozhi sous notre UI Pixar × WatchOS
         if (container_) lv_obj_add_flag(container_, LV_OBJ_FLAG_HIDDEN);
         if (status_bar_) lv_obj_add_flag(status_bar_, LV_OBJ_FLAG_HIDDEN);
         if (top_bar_) lv_obj_add_flag(top_bar_, LV_OBJ_FLAG_HIDDEN);
@@ -69,13 +88,17 @@ public:
 
         BuildFaceLayer(screen);
         BuildWatchMenuLayer(screen);
+        BuildXpLayer(screen);
         BuildShopBarLayer(screen);
+        BuildCoursesLayer(screen);
+        BuildBreathingLayer(screen);
         BuildSystemNoticeLayer(screen);
 
         ApplyEmotionVisuals();
         ApplySkinVisuals();
+        UpdateMenuStatusBar();
+        UpdateActiveTileHighlights();
 
-        // Timer d'animation léger à 25 fps (40 ms) : fluide et très économe en CPU/batterie
         anim_timer_ = lv_timer_create([](lv_timer_t* t) {
             auto* self = static_cast<PeluchePixarDisplay*>(lv_timer_get_user_data(t));
             if (self) self->OnAnimationTick();
@@ -111,7 +134,6 @@ public:
         status_text_ = s;
         uint32_t now_ms = lv_tick_get();
 
-        // Détecte automatiquement les états locaux Xiaozhi (Écoute / Connexion / Parole / Veille / Wi-Fi)
         std::string lower = s;
         for (auto& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 
@@ -120,10 +142,11 @@ public:
                               lower.find("config") != std::string::npos);
 
         if (is_wifi_setup) {
-            ShowSystemNotice(s.c_str(), 0); // Reste visible pendant la config Wi-Fi !
+            wifi_connected_ = false;
+            ShowSystemNotice(s.c_str(), 0);
         } else if (lower.find("cout") != std::string::npos || lower.find("listen") != std::string::npos) {
+            wifi_connected_ = true;
             HideSystemNotice();
-            // Si on attend déjà la réponse IA (Thinking), ne pas repasser en Écoute prématurément
             if (!(emotion_ == Emotion::Thinking && now_ms < thinking_guard_until_ms_)) {
                 if (emotion_ != Emotion::Listening) {
                     emotion_ = Emotion::Listening;
@@ -132,6 +155,7 @@ public:
                 }
             }
         } else if (lower.find("parl") != std::string::npos || lower.find("speak") != std::string::npos) {
+            wifi_connected_ = true;
             HideSystemNotice();
             thinking_guard_until_ms_ = 0;
             countdown_end_ms_ = 0;
@@ -149,11 +173,12 @@ public:
             }
         } else if (lower.find("veille") != std::string::npos || lower.find("standby") != std::string::npos ||
                    lower.find("pr\xc3\xaa""t") != std::string::npos) {
+            wifi_connected_ = true;
             HideSystemNotice();
             countdown_end_ms_ = 0;
-            // Garde l'animation Réflexion (violet) active après StopListening() le temps que le serveur réponde !
             if (emotion_ == Emotion::Thinking && now_ms < thinking_guard_until_ms_) {
                 UpdateCountdownLabel();
+                UpdateMenuStatusBar();
                 return;
             }
             if (emotion_ == Emotion::Listening || emotion_ == Emotion::Thinking) {
@@ -163,6 +188,7 @@ public:
             }
         }
         UpdateCountdownLabel();
+        UpdateMenuStatusBar();
     }
 
     void SetChatMessage(const char* role, const char* content) override {
@@ -172,7 +198,6 @@ public:
             return;
         }
 
-        // 1. Intercepte les messages de synchronisation serveur peluche.lifedeck.fr (type: "custom")
         if (role && std::strcmp(role, "system") == 0 && content[0] == '{') {
             cJSON* root = cJSON_Parse(content);
             if (root) {
@@ -186,108 +211,172 @@ public:
             }
         }
 
-        // 2. Messages système importants (ex: portail Wi-Fi 192.168.4.1 ou erreur réseau) -> carte bien lisible !
         if (role && std::strcmp(role, "system") == 0) {
             DisplayLockGuard lock(this);
             bool persistent = (std::strstr(content, "192.168.4.1") != nullptr ||
                                std::strstr(content, "Xiaozhi") != nullptr);
-            ShowSystemNotice(content, persistent ? 0 : 4500);
+            if (persistent) wifi_connected_ = false;
+            ShowSystemNotice(content, persistent ? 0 : 4000);
+            UpdateMenuStatusBar();
         }
     }
 
 private:
-    // --- État visuel & métier ---
+    enum class ActiveOverlay {
+        None,
+        Menu,
+        Xp,
+        Shop,
+        Courses,
+        Breathing
+    };
+
+    // --- État métier synchronisé avec peluche.lifedeck.fr ---
     Emotion emotion_ = Emotion::Idle;
-    std::string mode_label_ = "LIBRE";
+    std::string active_mode_ = "libre";
     std::string status_text_ = "VEILLE";
     int skin_index_ = 0;
     int shop_preview_index_ = 0;
     int xp_ = 0;
     int level_ = 1;
+    int streak_ = 0;
+    int battery_ = 85;
+    bool wifi_connected_ = false;
     bool strict_mode_ = false;
-    bool menu_open_ = false;
-    bool shop_open_ = false;
+
+    // Horloge synchronisée depuis server_time (Europe/Paris)
+    int64_t synced_epoch_s_ = 0;
+    int tz_offset_min_ = 60;
+    uint32_t synced_tick_ms_ = 0;
+
+    // Cours & Fiches synchronisés depuis SQLite
+    std::vector<DeviceSubject> subjects_;
+    int subject_idx_ = 0;
+    int card_idx_ = 0;
+    int card_filter_ = -1; // -1 = Tout, 0..3 = score_maitrise
+    bool viewing_cards_ = false;
+
+    // Overlay actif
+    ActiveOverlay overlay_ = ActiveOverlay::None;
     int menu_page_ = 0;
-    uint32_t last_menu_activity_ms_ = 0;
+    uint32_t last_overlay_activity_ms_ = 0;
     uint32_t notice_hide_at_ms_ = 0;
     uint32_t countdown_end_ms_ = 0;
     uint32_t thinking_guard_until_ms_ = 0;
+    uint32_t breathing_start_ms_ = 0;
 
     // Animation
     uint32_t tick_ = 0;
     uint32_t next_blink_tick_ = 70;
-    int blink_frame_ = -1; // -1 = pas en cours de clignement, 0..4 = courbe clignement
+    int blink_frame_ = -1;
 
-    // Tactile (détection tap vs swipe bas / gauche / droite + appui long)
-    lv_point_t press_start_{0, 0};
-    uint32_t press_start_ms_ = 0;
+    // Gestionnaire de gestes tactiles (fluide, anti-clic fantôme pendant swipe)
+    lv_point_t press_pt_{0, 0};
+    uint32_t press_ms_ = 0;
     bool press_active_ = false;
+    bool swipe_consumed_ = false;
 
     // --- Objets LVGL ---
     lv_timer_t* anim_timer_ = nullptr;
     lv_obj_t* face_root_ = nullptr;
 
-    // Skins HD (2 couches : derrière les yeux pour SSJ/Casque, devant pour Casquette/Ninja/Couronne/Sukuna)
+    // Skins HD 1:1 (I8 — zéro redimensionnement CPU)
     lv_obj_t* skin_behind_img_ = nullptr;
     lv_obj_t* skin_front_img_ = nullptr;
     lv_image_dsc_t active_skin_dsc_{};
 
-    // Yeux Idle / Listening (ovales blancs / cyan + reflets Pixar)
+    // Yeux Idle / Listening / Tired
     lv_obj_t* pill_eye_l_ = nullptr;
     lv_obj_t* pill_eye_r_ = nullptr;
     lv_obj_t* catchlight_l_ = nullptr;
     lv_obj_t* catchlight_r_ = nullptr;
     lv_obj_t* idle_smile_ = nullptr;
+    lv_obj_t* tired_lid_l_ = nullptr;
+    lv_obj_t* tired_lid_r_ = nullptr;
 
-    // Yeux Happy (arcs verts ^ ^ + joues rosées)
+    // Yeux Happy
     lv_obj_t* happy_eye_l_ = nullptr;
     lv_obj_t* happy_eye_r_ = nullptr;
     lv_obj_t* cheek_l_ = nullptr;
     lv_obj_t* cheek_r_ = nullptr;
 
-    // Yeux Thinking (demi-lunes violettes + 3 orbes)
+    // Yeux Thinking
     lv_obj_t* think_eye_l_ = nullptr;
     lv_obj_t* think_eye_r_ = nullptr;
     lv_obj_t* think_lid_l_ = nullptr;
     lv_obj_t* think_lid_r_ = nullptr;
     lv_obj_t* think_orbs_[3] = {nullptr, nullptr, nullptr};
 
-    // Égaliseur Listening (5 barres cyan)
+    // Égaliseur Listening + Texte "Envoi dans X.X s"
     lv_obj_t* eq_bars_[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
+    lv_obj_t* countdown_label_ = nullptr;
 
-    // Yeux Surprised (étoiles jaunes 4 branches + bouche ovale)
-    lv_obj_t* star_l_v_ = nullptr;
-    lv_obj_t* star_l_h_ = nullptr;
-    lv_obj_t* star_r_v_ = nullptr;
-    lv_obj_t* star_r_h_ = nullptr;
-    lv_obj_t* surprised_mouth_ = nullptr;
+    // Yeux Surprised (Sprites HD Pixar ✦ ✦ + bouche ovale dorée)
+    lv_obj_t* star_eye_l_ = nullptr;
+    lv_obj_t* star_eye_r_ = nullptr;
+    lv_obj_t* surprised_mouth_img_ = nullptr;
 
-    // Yeux Serious (cercles rouges + paupières noires obliques)
+    // Yeux Serious
     lv_obj_t* serious_eye_l_ = nullptr;
     lv_obj_t* serious_eye_r_ = nullptr;
     lv_obj_t* serious_lid_l_ = nullptr;
     lv_obj_t* serious_lid_r_ = nullptr;
 
-    // Texte minimaliste "Envoi dans X.X s" affiché UNIQUEMENT pendant le silence d'écoute
-    lv_obj_t* countdown_label_ = nullptr;
-
-    // Carte notice système (Wi-Fi 192.168.4.1 / erreurs)
+    // Notice système (Wi-Fi 192.168.4.1)
     lv_obj_t* notice_card_ = nullptr;
     lv_obj_t* notice_label_ = nullptr;
 
-    // Menu Circulaire Apple WatchOS (2 pages de 4 tuiles)
+    // Menu Apple WatchOS
     lv_obj_t* menu_root_ = nullptr;
-    lv_obj_t* menu_header_label_ = nullptr;
+    lv_obj_t* menu_wifi_img_ = nullptr;
+    lv_obj_t* menu_bat_fill_ = nullptr;
+    lv_obj_t* menu_bat_label_ = nullptr;
+    lv_obj_t* menu_clock_label_ = nullptr;
     lv_obj_t* menu_page_0_ = nullptr;
     lv_obj_t* menu_page_1_ = nullptr;
     lv_obj_t* menu_dot_0_ = nullptr;
     lv_obj_t* menu_dot_1_ = nullptr;
 
-    // Barre Boutique (aperçu live sur le vrai visage Pixar !)
+    struct TileRefs {
+        const char* id;
+        uint32_t accent;
+        lv_obj_t* card;
+        lv_obj_t* dot;
+    };
+    std::vector<TileRefs> menu_tiles_;
+
+    // Sous-écran Niveau XP
+    lv_obj_t* xp_root_ = nullptr;
+    lv_obj_t* xp_rank_label_ = nullptr;
+    lv_obj_t* xp_arc_ = nullptr;
+    lv_obj_t* xp_level_label_ = nullptr;
+    lv_obj_t* xp_summary_label_ = nullptr;
+    lv_obj_t* xp_next_label_ = nullptr;
+
+    // Sous-écran Boutique 3D (avec verrouillage XP strict !)
     lv_obj_t* shop_bar_ = nullptr;
     lv_obj_t* shop_title_label_ = nullptr;
+    lv_obj_t* shop_xp_info_label_ = nullptr;
     lv_obj_t* shop_equip_btn_ = nullptr;
     lv_obj_t* shop_equip_label_ = nullptr;
+
+    // Sous-écran Cours & Fiches
+    lv_obj_t* courses_root_ = nullptr;
+    lv_obj_t* courses_header_label_ = nullptr;
+    lv_obj_t* courses_filter_row_ = nullptr;
+    lv_obj_t* courses_filter_btns_[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
+    lv_obj_t* courses_card_box_ = nullptr;
+    lv_obj_t* courses_main_title_ = nullptr;
+    lv_obj_t* courses_sub_meta_ = nullptr;
+    lv_obj_t* courses_open_btn_ = nullptr;
+    lv_obj_t* courses_open_lbl_ = nullptr;
+    lv_obj_t* courses_launch_row_ = nullptr;
+
+    // Sous-écran Pause Respiration
+    lv_obj_t* breath_root_ = nullptr;
+    lv_obj_t* breath_ring_ = nullptr;
+    lv_obj_t* breath_phase_label_ = nullptr;
+    lv_obj_t* breath_timer_label_ = nullptr;
 
     static Emotion MapEmotionName(const char* name) {
         if (!name) return Emotion::Idle;
@@ -314,6 +403,31 @@ private:
         return obj;
     }
 
+    static lv_obj_t* MakePillButton(lv_obj_t* parent, int x, int y, int w, int h, uint32_t bg,
+                                    const char* txt, uint32_t txt_col, lv_event_cb_t cb, void* ud) {
+        lv_obj_t* b = lv_obj_create(parent);
+        lv_obj_remove_style_all(b);
+        lv_obj_set_pos(b, x, y);
+        lv_obj_set_size(b, w, h);
+        lv_obj_set_style_bg_color(b, lv_color_hex(bg), 0);
+        lv_obj_set_style_bg_color(b, lv_color_hex(0x48484A), LV_STATE_PRESSED);
+        lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(b, h / 2, 0);
+        lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_remove_flag(b, LV_OBJ_FLAG_SCROLLABLE);
+
+        lv_obj_t* l = lv_label_create(b);
+        lv_obj_set_style_text_color(l, lv_color_hex(txt_col), 0);
+        lv_label_set_text(l, txt);
+        lv_obj_center(l);
+
+        lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, ud);
+        return b;
+    }
+
+    // =========================================================================
+    // 1. COUCHE VISAGE PIXAR 360x360
+    // =========================================================================
     void BuildFaceLayer(lv_obj_t* screen) {
         face_root_ = lv_obj_create(screen);
         lv_obj_remove_style_all(face_root_);
@@ -324,18 +438,17 @@ private:
         lv_obj_add_flag(face_root_, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_remove_flag(face_root_, LV_OBJ_FLAG_SCROLLABLE);
 
-        // Gestion tactile directe sur le visage (Tap = Parler, Swipe bas / Long press = Menu WatchOS)
         lv_obj_add_event_cb(face_root_, [](lv_event_t* e) {
             auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
             if (self) self->HandleFaceTouchEvent(e);
         }, LV_EVENT_ALL, this);
 
-        // 1. Couche Skin DERRIÈRE les yeux (SSJ Or/Bleu/Rouge/Argent, Casque Gaming Pro)
+        // Skin derrière les yeux (SSJ / Casque Gaming)
         skin_behind_img_ = lv_image_create(face_root_);
         lv_obj_add_flag(skin_behind_img_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(skin_behind_img_, LV_OBJ_FLAG_CLICKABLE);
 
-        // 2. Yeux Idle & Listening (ovales Pixar + reflets spéculaires)
+        // Yeux Idle & Listening (ovales Pixar + reflets)
         pill_eye_l_ = MakeBox(face_root_, 74, 117, 68, 98, 0xFFFFFF, 34);
         pill_eye_r_ = MakeBox(face_root_, 218, 117, 68, 98, 0xFFFFFF, 34);
         lv_obj_set_style_bg_grad_color(pill_eye_l_, lv_color_hex(0xCFD9E8), 0);
@@ -345,6 +458,10 @@ private:
 
         catchlight_l_ = MakeBox(pill_eye_l_, 14, 14, 16, 10, 0xFFFFFF, 8);
         catchlight_r_ = MakeBox(pill_eye_r_, 14, 14, 16, 10, 0xFFFFFF, 8);
+
+        // Paupières fatiguées (si batterie <= 10 %)
+        tired_lid_l_ = MakeBox(face_root_, 70, 112, 76, 54, 0x040509, 0);
+        tired_lid_r_ = MakeBox(face_root_, 214, 112, 76, 54, 0x040509, 0);
 
         idle_smile_ = lv_arc_create(face_root_);
         lv_obj_remove_style_all(idle_smile_);
@@ -357,7 +474,7 @@ private:
         lv_obj_set_style_arc_rounded(idle_smile_, true, LV_PART_MAIN);
         lv_obj_remove_flag(idle_smile_, LV_OBJ_FLAG_CLICKABLE);
 
-        // 3. Yeux Happy (arcs verts ^ ^ + joues rosées)
+        // Yeux Happy (arcs verts ^ ^ + joues rosées)
         auto makeHappyArc = [&](int x) {
             lv_obj_t* a = lv_arc_create(face_root_);
             lv_obj_remove_style_all(a);
@@ -378,7 +495,7 @@ private:
         lv_obj_set_style_bg_opa(cheek_l_, LV_OPA_40, 0);
         lv_obj_set_style_bg_opa(cheek_r_, LV_OPA_40, 0);
 
-        // 4. Yeux Thinking (demi-lunes violettes + 3 orbes en bas)
+        // Yeux Thinking (demi-lunes violettes + 3 orbes)
         think_eye_l_ = MakeBox(face_root_, 62, 134, 88, 86, 0xD896FF, 44);
         think_eye_r_ = MakeBox(face_root_, 210, 134, 88, 86, 0xD896FF, 44);
         lv_obj_set_style_bg_grad_color(think_eye_l_, lv_color_hex(0x8B3DFF), 0);
@@ -391,19 +508,31 @@ private:
             think_orbs_[i] = MakeBox(face_root_, 154 + i * 22, 262, 10, 10, 0xC06CFF, 5);
         }
 
-        // 5. Égaliseur vocal Listening (5 barres cyan)
+        // Égaliseur Listening (5 barres cyan)
         for (int i = 0; i < 5; ++i) {
             eq_bars_[i] = MakeBox(face_root_, 136 + i * 20, 256, 7, 22, 0x32D2F2, 4);
         }
 
-        // 6. Yeux Surprised (étoiles jaunes 4 branches + bouche ovale)
-        star_l_v_ = MakeBox(face_root_, 84, 96, 28, 108, 0xFFD84D, 14);
-        star_l_h_ = MakeBox(face_root_, 44, 136, 108, 28, 0xFFD84D, 14);
-        star_r_v_ = MakeBox(face_root_, 248, 96, 28, 108, 0xFFD84D, 14);
-        star_r_h_ = MakeBox(face_root_, 208, 136, 108, 28, 0xFFD84D, 14);
-        surprised_mouth_ = MakeBox(face_root_, 157, 220, 46, 56, 0xFFD84D, 28);
+        // Yeux Surprised (SPRITES HD PIXAR ✦ ✦ + BOUCHE OVALE DORÉE — identiques au simulateur !)
+        star_eye_l_ = lv_image_create(face_root_);
+        lv_image_set_src(star_eye_l_, &peluche_sprite_surprised_star);
+        lv_obj_set_pos(star_eye_l_, 98 - peluche_sprite_surprised_star.header.w / 2,
+                       152 - peluche_sprite_surprised_star.header.h / 2);
+        lv_obj_remove_flag(star_eye_l_, LV_OBJ_FLAG_CLICKABLE);
 
-        // 7. Yeux Serious (cercles rouges perçants + paupières noires inclinées)
+        star_eye_r_ = lv_image_create(face_root_);
+        lv_image_set_src(star_eye_r_, &peluche_sprite_surprised_star);
+        lv_obj_set_pos(star_eye_r_, 262 - peluche_sprite_surprised_star.header.w / 2,
+                       152 - peluche_sprite_surprised_star.header.h / 2);
+        lv_obj_remove_flag(star_eye_r_, LV_OBJ_FLAG_CLICKABLE);
+
+        surprised_mouth_img_ = lv_image_create(face_root_);
+        lv_image_set_src(surprised_mouth_img_, &peluche_sprite_surprised_mouth);
+        lv_obj_set_pos(surprised_mouth_img_, 180 - peluche_sprite_surprised_mouth.header.w / 2,
+                       248 - peluche_sprite_surprised_mouth.header.h / 2);
+        lv_obj_remove_flag(surprised_mouth_img_, LV_OBJ_FLAG_CLICKABLE);
+
+        // Yeux Serious (cercles rouges perçants + paupières obliques)
         serious_eye_l_ = MakeBox(face_root_, 52, 128, 114, 106, 0xFF2D3B, 57);
         serious_eye_r_ = MakeBox(face_root_, 194, 128, 114, 106, 0xFF2D3B, 57);
         lv_obj_set_style_bg_grad_color(serious_eye_l_, lv_color_hex(0x991B1B), 0);
@@ -414,19 +543,19 @@ private:
         serious_lid_l_ = MakeBox(face_root_, 34, 96, 154, 72, 0x100205, 0);
         lv_obj_set_style_transform_pivot_x(serious_lid_l_, 77, 0);
         lv_obj_set_style_transform_pivot_y(serious_lid_l_, 36, 0);
-        lv_obj_set_style_transform_rotation(serious_lid_l_, 200, 0); // +20° vers le centre
+        lv_obj_set_style_transform_rotation(serious_lid_l_, 200, 0);
 
         serious_lid_r_ = MakeBox(face_root_, 172, 96, 154, 72, 0x100205, 0);
         lv_obj_set_style_transform_pivot_x(serious_lid_r_, 77, 0);
         lv_obj_set_style_transform_pivot_y(serious_lid_r_, 36, 0);
-        lv_obj_set_style_transform_rotation(serious_lid_r_, -200, 0); // -20° vers le centre
+        lv_obj_set_style_transform_rotation(serious_lid_r_, -200, 0);
 
-        // 8. Couche Skin DEVANT les yeux (Casquette, Ninja, Diplômé, Couronne, Éclair, Sukuna)
+        // Skin devant les yeux (Casquette, Ninja, Diplômé, Couronne, Éclair, Sukuna)
         skin_front_img_ = lv_image_create(face_root_);
         lv_obj_add_flag(skin_front_img_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(skin_front_img_, LV_OBJ_FLAG_CLICKABLE);
 
-        // 9. Texte discret "Envoi dans X.X s" (visible uniquement pendant le silence en mode écoute)
+        // Texte discret "Envoi dans X.X s" (visible UNIQUEMENT pendant le silence en mode écoute)
         countdown_label_ = lv_label_create(face_root_);
         lv_obj_set_style_text_color(countdown_label_, lv_color_hex(0xD2F4FF), 0);
         lv_label_set_text(countdown_label_, "");
@@ -435,25 +564,39 @@ private:
         lv_obj_remove_flag(countdown_label_, LV_OBJ_FLAG_CLICKABLE);
     }
 
-    lv_obj_t* CreateWatchTile(lv_obj_t* parent, int x, int y, uint32_t badge_color,
-                              const char* icon_txt, const char* label_txt, lv_event_cb_t cb) {
+    // =========================================================================
+    // 2. MENU PRINCIPAL APPLE WATCHOS (EXACTEMENT IDENTIQUE AU SIMULATEUR !)
+    //    - Barre d'état : Wi-Fi HD + Batterie (%) + Heure & Date FR
+    //    - Page 1 : Libre, Cours, Histoire, Niveau XP
+    //    - Page 2 : Boutique, Défi 5 pts, Focus, Pause
+    // =========================================================================
+    lv_obj_t* CreateWatchTile(lv_obj_t* parent, const char* id, int x, int y, uint32_t accent,
+                              const lv_image_dsc_t* icon_dsc, const char* label_txt, lv_event_cb_t cb) {
         lv_obj_t* tile = lv_obj_create(parent);
         lv_obj_remove_style_all(tile);
         lv_obj_set_pos(tile, x, y);
-        lv_obj_set_size(tile, 116, 94);
-        lv_obj_set_style_bg_color(tile, lv_color_hex(0x1C1C1E), 0);
+        lv_obj_set_size(tile, 116, 96);
+        lv_obj_set_style_bg_color(tile, lv_color_hex(0x242428), 0);
+        lv_obj_set_style_bg_grad_color(tile, lv_color_hex(0x161619), 0);
+        lv_obj_set_style_bg_grad_dir(tile, LV_GRAD_DIR_VER, 0);
+        lv_obj_set_style_bg_color(tile, lv_color_hex(0x323238), LV_STATE_PRESSED);
         lv_obj_set_style_bg_opa(tile, LV_OPA_COVER, 0);
-        lv_obj_set_style_radius(tile, 24, 0);
+        lv_obj_set_style_radius(tile, 22, 0);
         lv_obj_set_style_border_width(tile, 1, 0);
-        lv_obj_set_style_border_color(tile, lv_color_hex(0x38383A), 0);
+        lv_obj_set_style_border_color(tile, lv_color_hex(0x38383C), 0);
         lv_obj_add_flag(tile, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_flag(tile, LV_OBJ_FLAG_EVENT_BUBBLE); // Permet le swipe partout sur le menu !
         lv_obj_remove_flag(tile, LV_OBJ_FLAG_SCROLLABLE);
 
-        lv_obj_t* badge = MakeBox(tile, 37, 13, 42, 42, badge_color, 21);
-        lv_obj_t* ico = lv_label_create(badge);
-        lv_obj_set_style_text_color(ico, lv_color_hex(0xFFFFFF), 0);
-        lv_label_set_text(ico, icon_txt);
-        lv_obj_center(ico);
+        // Pastille lumineuse en haut à droite (visible uniquement si ce mode est actif)
+        lv_obj_t* dot = MakeBox(tile, 99, 10, 7, 7, accent, 4);
+        lv_obj_add_flag(dot, LV_OBJ_FLAG_HIDDEN);
+
+        // Vraie icône HD Apple WatchOS (44x44 anti-aliasée)
+        lv_obj_t* img = lv_image_create(tile);
+        lv_image_set_src(img, icon_dsc);
+        lv_obj_align(img, LV_ALIGN_TOP_MID, 0, 14);
+        lv_obj_remove_flag(img, LV_OBJ_FLAG_CLICKABLE);
 
         lv_obj_t* lbl = lv_label_create(tile);
         lv_obj_set_style_text_color(lbl, lv_color_hex(0xF5F5F7), 0);
@@ -461,6 +604,7 @@ private:
         lv_obj_align(lbl, LV_ALIGN_BOTTOM_MID, 0, -10);
 
         lv_obj_add_event_cb(tile, cb, LV_EVENT_CLICKED, this);
+        menu_tiles_.push_back({id, accent, tile, dot});
         return tile;
     }
 
@@ -472,84 +616,117 @@ private:
         lv_obj_set_style_bg_color(menu_root_, lv_color_hex(0x05060A), 0);
         lv_obj_set_style_bg_opa(menu_root_, LV_OPA_COVER, 0);
         lv_obj_add_flag(menu_root_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(menu_root_, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_remove_flag(menu_root_, LV_OBJ_FLAG_SCROLLABLE);
 
-        menu_header_label_ = lv_label_create(menu_root_);
-        lv_obj_set_style_text_color(menu_header_label_, lv_color_hex(0xF5F5F7), 0);
-        lv_label_set_text(menu_header_label_, "MENU • NIV. 1");
-        lv_obj_align(menu_header_label_, LV_ALIGN_TOP_MID, 0, 38);
+        // Gestionnaire de swipe gauche/droite/haut sur tout le menu WatchOS
+        lv_obj_add_event_cb(menu_root_, [](lv_event_t* e) {
+            auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
+            if (self) self->HandleMenuSwipeEvent(e);
+        }, LV_EVENT_ALL, this);
 
-        // Page 1 : Libre, Quiz, Histoire, Boutique
+        // --- Barre d'état en haut : Wi-Fi HD + Batterie (%) + Heure & Date FR ---
+        menu_wifi_img_ = lv_image_create(menu_root_);
+        lv_image_set_src(menu_wifi_img_, &peluche_ico_wifi_off);
+        lv_obj_set_pos(menu_wifi_img_, 102, 22);
+        lv_obj_remove_flag(menu_wifi_img_, LV_OBJ_FLAG_CLICKABLE);
+
+        // Pile batterie Apple (contour + embout + barre remplie + %)
+        lv_obj_t* bat_body = MakeBox(menu_root_, 174, 24, 30, 15, 0x05060A, 4);
+        lv_obj_set_style_border_width(bat_body, 1, 0);
+        lv_obj_set_style_border_color(bat_body, lv_color_hex(0x9A9AA0), 0);
+        MakeBox(menu_root_, 205, 28, 3, 7, 0x9A9AA0, 1);
+        menu_bat_fill_ = MakeBox(bat_body, 2, 2, 22, 9, 0x30D158, 2);
+
+        menu_bat_label_ = lv_label_create(menu_root_);
+        lv_obj_set_style_text_color(menu_bat_label_, lv_color_hex(0xF5F5F7), 0);
+        lv_label_set_text(menu_bat_label_, "85%");
+        lv_obj_set_pos(menu_bat_label_, 213, 24);
+
+        menu_clock_label_ = lv_label_create(menu_root_);
+        lv_obj_set_style_text_color(menu_clock_label_, lv_color_hex(0xEBEBF5), 0);
+        lv_label_set_text(menu_clock_label_, "--:--");
+        lv_obj_align(menu_clock_label_, LV_ALIGN_TOP_MID, 0, 50);
+
+        // --- Page 1 : Libre, Cours, Histoire, Niveau XP ---
         menu_page_0_ = lv_obj_create(menu_root_);
         lv_obj_remove_style_all(menu_page_0_);
         lv_obj_set_pos(menu_page_0_, 0, 0);
         lv_obj_set_size(menu_page_0_, 360, 360);
         lv_obj_remove_flag(menu_page_0_, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_flag(menu_page_0_, LV_OBJ_FLAG_EVENT_BUBBLE);
 
-        CreateWatchTile(menu_page_0_, 56, 78, 0x0A84FF, "L", "Libre", [](lv_event_t* e) {
+        CreateWatchTile(menu_page_0_, "libre", 56, 80, 0x0A84FF, &peluche_ico_libre, "Libre", [](lv_event_t* e) {
             auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
+            if (self->swipe_consumed_) return;
+            self->active_mode_ = "libre";
+            self->strict_mode_ = false;
+            self->emotion_ = Emotion::Idle;
             self->TriggerServerAction("set_mode", "mode", "libre");
-            self->mode_label_ = "LIBRE";
-            self->CloseWatchMenu();
+            self->CloseOverlay();
         });
-        CreateWatchTile(menu_page_0_, 188, 78, 0xBF5AF2, "Q", "Quiz", [](lv_event_t* e) {
+        CreateWatchTile(menu_page_0_, "cours", 188, 80, 0xBF5AF2, &peluche_ico_cours, "Cours", [](lv_event_t* e) {
             auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
-            self->TriggerServerAction("set_mode", "mode", "quiz");
-            self->mode_label_ = "QUIZ";
-            self->CloseWatchMenu();
+            if (self->swipe_consumed_) return;
+            self->OpenCoursesOverlay();
         });
-        CreateWatchTile(menu_page_0_, 56, 184, 0x5E5CE6, "H", "Histoire", [](lv_event_t* e) {
+        CreateWatchTile(menu_page_0_, "histoire", 56, 186, 0x5E5CE6, &peluche_ico_histoire, "Histoire", [](lv_event_t* e) {
             auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
+            if (self->swipe_consumed_) return;
+            self->active_mode_ = "histoire";
+            self->strict_mode_ = false;
+            self->emotion_ = Emotion::Happy;
             self->TriggerServerAction("set_mode", "mode", "histoire");
-            self->mode_label_ = "HISTOIRE";
-            self->CloseWatchMenu();
+            self->CloseOverlay();
         });
-        CreateWatchTile(menu_page_0_, 188, 184, 0xFF375F, "B", "Boutique", [](lv_event_t* e) {
+        CreateWatchTile(menu_page_0_, "xp", 188, 186, 0xFFD60A, &peluche_ico_xp, "Niveau XP", [](lv_event_t* e) {
             auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
-            self->OpenShopBar();
+            if (self->swipe_consumed_) return;
+            self->OpenXpOverlay();
         });
 
-        // Page 2 : Défi 5 pts, Focus, Feynman, Fermer
+        // --- Page 2 : Boutique, Défi 5 pts, Focus, Pause ---
         menu_page_1_ = lv_obj_create(menu_root_);
         lv_obj_remove_style_all(menu_page_1_);
         lv_obj_set_pos(menu_page_1_, 0, 0);
         lv_obj_set_size(menu_page_1_, 360, 360);
         lv_obj_add_flag(menu_page_1_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(menu_page_1_, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_flag(menu_page_1_, LV_OBJ_FLAG_EVENT_BUBBLE);
 
-        CreateWatchTile(menu_page_1_, 56, 78, 0xFF9F0A, "!", "Defi 5 pts", [](lv_event_t* e) {
+        CreateWatchTile(menu_page_1_, "shop", 56, 80, 0xFF375F, &peluche_ico_shop, "Boutique", [](lv_event_t* e) {
             auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
-            self->TriggerServerAction("start_defi", nullptr, nullptr);
-            self->mode_label_ = "DEFI";
+            if (self->swipe_consumed_) return;
+            self->OpenShopOverlay();
+        });
+        CreateWatchTile(menu_page_1_, "defi", 188, 80, 0xFF9F0A, &peluche_ico_defi, "Defi 5 pts", [](lv_event_t* e) {
+            auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
+            if (self->swipe_consumed_) return;
+            self->active_mode_ = "quiz";
             self->strict_mode_ = true;
             self->emotion_ = Emotion::Serious;
-            self->ApplyEmotionVisuals();
-            self->ApplySkinVisuals();
-            self->CloseWatchMenu();
+            self->TriggerServerAction("start_defi", nullptr, nullptr);
+            self->CloseOverlay();
         });
-        CreateWatchTile(menu_page_1_, 188, 78, 0xFF453A, "F", "Focus", [](lv_event_t* e) {
+        CreateWatchTile(menu_page_1_, "focus", 56, 186, 0xFF453A, &peluche_ico_focus, "Focus", [](lv_event_t* e) {
             auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
+            if (self->swipe_consumed_) return;
+            self->active_mode_ = (self->active_mode_ == "focus") ? "libre" : "focus";
             self->TriggerServerAction("toggle_focus", nullptr, nullptr);
-            self->mode_label_ = "FOCUS";
-            self->CloseWatchMenu();
+            self->CloseOverlay();
         });
-        CreateWatchTile(menu_page_1_, 56, 184, 0x30D158, "E", "Feynman", [](lv_event_t* e) {
+        CreateWatchTile(menu_page_1_, "pause", 188, 186, 0x30D158, &peluche_ico_pause, "Pause", [](lv_event_t* e) {
             auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
-            self->TriggerServerAction("set_mode", "mode", "feynman");
-            self->mode_label_ = "FEYNMAN";
-            self->CloseWatchMenu();
-        });
-        CreateWatchTile(menu_page_1_, 188, 184, 0x636366, "X", "Retour", [](lv_event_t* e) {
-            auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
-            self->CloseWatchMenu();
+            if (self->swipe_consumed_) return;
+            self->OpenBreathingOverlay();
         });
 
         // Flèches latérales Page 1 <-> Page 2
-        auto makeSideBtn = [&](int x, const char* txt, int target_page) {
+        auto makeChevron = [&](int x, const char* txt) {
             lv_obj_t* b = lv_obj_create(menu_root_);
             lv_obj_remove_style_all(b);
-            lv_obj_set_pos(b, x, 152);
-            lv_obj_set_size(b, 42, 62);
+            lv_obj_set_pos(b, x, 148);
+            lv_obj_set_size(b, 44, 68);
             lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
             lv_obj_t* l = lv_label_create(b);
             lv_obj_set_style_text_color(l, lv_color_hex(0xAEAEB2), 0);
@@ -559,77 +736,117 @@ private:
                 auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
                 self->SwitchMenuPage(self->menu_page_ == 0 ? 1 : 0);
             }, LV_EVENT_CLICKED, this);
-            (void)target_page;
         };
-        makeSideBtn(6, "<", 0);
-        makeSideBtn(312, ">", 1);
+        makeChevron(6, "<");
+        makeChevron(310, ">");
 
         // Points de pagination + pilule retour < en bas
-        menu_dot_0_ = MakeBox(menu_root_, 168, 294, 8, 8, 0xFFFFFF, 4);
-        menu_dot_1_ = MakeBox(menu_root_, 184, 294, 8, 8, 0x48484A, 4);
+        menu_dot_0_ = MakeBox(menu_root_, 168, 294, 7, 7, 0xFFFFFF, 4);
+        menu_dot_1_ = MakeBox(menu_root_, 185, 294, 7, 7, 0x48484A, 4);
 
-        lv_obj_t* back_btn = lv_obj_create(menu_root_);
-        lv_obj_remove_style_all(back_btn);
-        lv_obj_set_pos(back_btn, 148, 312);
-        lv_obj_set_size(back_btn, 64, 30);
-        lv_obj_set_style_bg_color(back_btn, lv_color_hex(0x2C2C2E), 0);
-        lv_obj_set_style_bg_opa(back_btn, LV_OPA_COVER, 0);
-        lv_obj_set_style_radius(back_btn, 15, 0);
-        lv_obj_add_flag(back_btn, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_t* bl = lv_label_create(back_btn);
-        lv_obj_set_style_text_color(bl, lv_color_hex(0xFFFFFF), 0);
-        lv_label_set_text(bl, "<");
-        lv_obj_center(bl);
-        lv_obj_add_event_cb(back_btn, [](lv_event_t* e) {
+        MakePillButton(menu_root_, 146, 312, 68, 30, 0x2C2C2E, "<", 0xFFFFFF, [](lv_event_t* e) {
             auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
-            self->CloseWatchMenu();
-        }, LV_EVENT_CLICKED, this);
+            self->CloseOverlay();
+        }, this);
     }
 
+    // =========================================================================
+    // 3. SOUS-ÉCRAN NIVEAU XP (ANNEAU DE PROGRESSION + SÉRIE + ACCÈS BOUTIQUE)
+    // =========================================================================
+    void BuildXpLayer(lv_obj_t* screen) {
+        xp_root_ = lv_obj_create(screen);
+        lv_obj_remove_style_all(xp_root_);
+        lv_obj_set_pos(xp_root_, 0, 0);
+        lv_obj_set_size(xp_root_, 360, 360);
+        lv_obj_set_style_bg_color(xp_root_, lv_color_hex(0x05060A), 0);
+        lv_obj_set_style_bg_opa(xp_root_, LV_OPA_COVER, 0);
+        lv_obj_add_flag(xp_root_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(xp_root_, LV_OBJ_FLAG_SCROLLABLE);
+
+        xp_rank_label_ = lv_label_create(xp_root_);
+        lv_obj_set_style_text_color(xp_rank_label_, lv_color_hex(0x0A84FF), 0);
+        lv_label_set_text(xp_rank_label_, "APPRENTI CURIEUX");
+        lv_obj_align(xp_rank_label_, LV_ALIGN_TOP_MID, 0, 44);
+
+        xp_arc_ = lv_arc_create(xp_root_);
+        lv_obj_remove_style_all(xp_arc_);
+        lv_obj_set_size(xp_arc_, 116, 116);
+        lv_obj_align(xp_arc_, LV_ALIGN_TOP_MID, 0, 74);
+        lv_arc_set_rotation(xp_arc_, 270);
+        lv_arc_set_bg_angles(xp_arc_, 0, 360);
+        lv_arc_set_range(xp_arc_, 0, 50);
+        lv_arc_set_value(xp_arc_, 0);
+        lv_obj_set_style_arc_color(xp_arc_, lv_color_hex(0x2C2C2E), LV_PART_MAIN);
+        lv_obj_set_style_arc_width(xp_arc_, 9, LV_PART_MAIN);
+        lv_obj_set_style_arc_color(xp_arc_, lv_color_hex(0x0A84FF), LV_PART_INDICATOR);
+        lv_obj_set_style_arc_width(xp_arc_, 9, LV_PART_INDICATOR);
+        lv_obj_set_style_arc_rounded(xp_arc_, true, LV_PART_INDICATOR);
+        lv_obj_remove_flag(xp_arc_, LV_OBJ_FLAG_CLICKABLE);
+
+        xp_level_label_ = lv_label_create(xp_arc_);
+        lv_obj_set_style_text_color(xp_level_label_, lv_color_hex(0xFFFFFF), 0);
+        lv_label_set_text(xp_level_label_, "NIV. 1");
+        lv_obj_center(xp_level_label_);
+
+        xp_summary_label_ = lv_label_create(xp_root_);
+        lv_obj_set_style_text_color(xp_summary_label_, lv_color_hex(0xFFD60A), 0);
+        lv_label_set_text(xp_summary_label_, "0 XP  •  Serie 0 j");
+        lv_obj_align(xp_summary_label_, LV_ALIGN_TOP_MID, 0, 202);
+
+        xp_next_label_ = lv_label_create(xp_root_);
+        lv_obj_set_style_text_color(xp_next_label_, lv_color_hex(0xAEAEB2), 0);
+        lv_label_set_text(xp_next_label_, "Encore 50 XP -> Niv. 2");
+        lv_obj_align(xp_next_label_, LV_ALIGN_TOP_MID, 0, 224);
+
+        MakePillButton(xp_root_, 104, 256, 152, 36, 0x0A84FF, "Boutique 3D  >", 0xFFFFFF, [](lv_event_t* e) {
+            auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
+            self->OpenShopOverlay();
+        }, this);
+
+        MakePillButton(xp_root_, 146, 306, 68, 30, 0x2C2C2E, "<", 0xFFFFFF, [](lv_event_t* e) {
+            auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
+            self->OpenMenuOverlay();
+        }, this);
+    }
+
+    // =========================================================================
+    // 4. SOUS-ÉCRAN BOUTIQUE 3D (APERÇU LIVE + VERROUILLAGE XP STRICT !)
+    // =========================================================================
     void BuildShopBarLayer(lv_obj_t* screen) {
-        // Overlay Boutique transparent en bas de l'écran -> on voit le vrai skin HD en direct sur le visage Pixar !
         shop_bar_ = lv_obj_create(screen);
         lv_obj_remove_style_all(shop_bar_);
-        lv_obj_set_pos(shop_bar_, 0, 232);
-        lv_obj_set_size(shop_bar_, 360, 128);
+        lv_obj_set_pos(shop_bar_, 0, 218);
+        lv_obj_set_size(shop_bar_, 360, 142);
         lv_obj_set_style_bg_color(shop_bar_, lv_color_hex(0x0B0C10), 0);
         lv_obj_set_style_bg_opa(shop_bar_, LV_OPA_90, 0);
         lv_obj_add_flag(shop_bar_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(shop_bar_, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_remove_flag(shop_bar_, LV_OBJ_FLAG_SCROLLABLE);
 
         shop_title_label_ = lv_label_create(shop_bar_);
         lv_obj_set_style_text_color(shop_title_label_, lv_color_hex(0xFFFFFF), 0);
-        lv_label_set_text(shop_title_label_, "Classique");
-        lv_obj_align(shop_title_label_, LV_ALIGN_TOP_MID, 0, 10);
+        lv_label_set_text(shop_title_label_, "Classique (1/12)");
+        lv_obj_align(shop_title_label_, LV_ALIGN_TOP_MID, 0, 8);
 
-        auto makeShopNav = [&](int x, const char* txt, lv_event_cb_t cb) {
-            lv_obj_t* b = lv_obj_create(shop_bar_);
-            lv_obj_remove_style_all(b);
-            lv_obj_set_pos(b, x, 38);
-            lv_obj_set_size(b, 50, 42);
-            lv_obj_set_style_bg_color(b, lv_color_hex(0x2C2C2E), 0);
-            lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
-            lv_obj_set_style_radius(b, 21, 0);
-            lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
-            lv_obj_t* l = lv_label_create(b);
-            lv_obj_set_style_text_color(l, lv_color_hex(0xFFFFFF), 0);
-            lv_label_set_text(l, txt);
-            lv_obj_center(l);
-            lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, this);
-        };
-        makeShopNav(42, "<", [](lv_event_t* e) {
+        shop_xp_info_label_ = lv_label_create(shop_bar_);
+        lv_obj_set_style_text_color(shop_xp_info_label_, lv_color_hex(0xFFD60A), 0);
+        lv_label_set_text(shop_xp_info_label_, "0 XP disponibles");
+        lv_obj_align(shop_xp_info_label_, LV_ALIGN_TOP_MID, 0, 28);
+
+        MakePillButton(shop_bar_, 34, 52, 46, 38, 0x2C2C2E, "<", 0xFFFFFF, [](lv_event_t* e) {
             auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
             self->StepShopPreview(-1);
-        });
-        makeShopNav(268, ">", [](lv_event_t* e) {
+        }, this);
+
+        MakePillButton(shop_bar_, 280, 52, 46, 38, 0x2C2C2E, ">", 0xFFFFFF, [](lv_event_t* e) {
             auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
             self->StepShopPreview(1);
-        });
+        }, this);
 
         shop_equip_btn_ = lv_obj_create(shop_bar_);
         lv_obj_remove_style_all(shop_equip_btn_);
-        lv_obj_set_pos(shop_equip_btn_, 106, 40);
-        lv_obj_set_size(shop_equip_btn_, 148, 38);
+        lv_obj_set_pos(shop_equip_btn_, 90, 52);
+        lv_obj_set_size(shop_equip_btn_, 180, 38);
         lv_obj_set_style_bg_color(shop_equip_btn_, lv_color_hex(0x0A84FF), 0);
         lv_obj_set_style_bg_opa(shop_equip_btn_, LV_OPA_COVER, 0);
         lv_obj_set_style_radius(shop_equip_btn_, 19, 0);
@@ -643,22 +860,159 @@ private:
             self->ConfirmShopEquip();
         }, LV_EVENT_CLICKED, this);
 
-        lv_obj_t* close_btn = lv_obj_create(shop_bar_);
-        lv_obj_remove_style_all(close_btn);
-        lv_obj_set_pos(close_btn, 144, 86);
-        lv_obj_set_size(close_btn, 72, 28);
-        lv_obj_set_style_bg_color(close_btn, lv_color_hex(0x2C2C2E), 0);
-        lv_obj_set_style_bg_opa(close_btn, LV_OPA_COVER, 0);
-        lv_obj_set_style_radius(close_btn, 14, 0);
-        lv_obj_add_flag(close_btn, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_t* cl = lv_label_create(close_btn);
-        lv_obj_set_style_text_color(cl, lv_color_hex(0xEBEBF5), 0);
-        lv_label_set_text(cl, "Fermer");
-        lv_obj_center(cl);
-        lv_obj_add_event_cb(close_btn, [](lv_event_t* e) {
+        MakePillButton(shop_bar_, 146, 100, 68, 28, 0x2C2C2E, "<", 0xFFFFFF, [](lv_event_t* e) {
             auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
-            self->CloseShopBar(false);
-        }, LV_EVENT_CLICKED, this);
+            self->CloseOverlay();
+        }, this);
+    }
+
+    // =========================================================================
+    // 5. SOUS-ÉCRAN COURS & FICHES (MATIÈRES -> FILTRES 0..3 -> QUIZ/FEYNMAN/BOSS)
+    // =========================================================================
+    void BuildCoursesLayer(lv_obj_t* screen) {
+        courses_root_ = lv_obj_create(screen);
+        lv_obj_remove_style_all(courses_root_);
+        lv_obj_set_pos(courses_root_, 0, 0);
+        lv_obj_set_size(courses_root_, 360, 360);
+        lv_obj_set_style_bg_color(courses_root_, lv_color_hex(0x05060A), 0);
+        lv_obj_set_style_bg_opa(courses_root_, LV_OPA_COVER, 0);
+        lv_obj_add_flag(courses_root_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(courses_root_, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_remove_flag(courses_root_, LV_OBJ_FLAG_SCROLLABLE);
+
+        courses_header_label_ = lv_label_create(courses_root_);
+        lv_obj_set_style_text_color(courses_header_label_, lv_color_hex(0xBF5AF2), 0);
+        lv_label_set_text(courses_header_label_, "COURS");
+        lv_obj_align(courses_header_label_, LV_ALIGN_TOP_MID, 0, 36);
+
+        // Barre filtres maîtrise (Tout, 0, 1, 2, 3) visible en mode Fiches
+        courses_filter_row_ = lv_obj_create(courses_root_);
+        lv_obj_remove_style_all(courses_filter_row_);
+        lv_obj_set_pos(courses_filter_row_, 46, 64);
+        lv_obj_set_size(courses_filter_row_, 268, 28);
+        lv_obj_add_flag(courses_filter_row_, LV_OBJ_FLAG_HIDDEN);
+        static const char* kFiltLabels[5] = {"Tout", "0", "1", "2", "3"};
+        static const int kFiltX[5] = {0, 62, 110, 158, 206};
+        static const int kFiltW[5] = {56, 42, 42, 42, 42};
+        for (int i = 0; i < 5; ++i) {
+            lv_obj_t* fb = MakePillButton(courses_filter_row_, kFiltX[i], 0, kFiltW[i], 26, 0x2C2C2E,
+                kFiltLabels[i], 0xFFFFFF, [](lv_event_t* e) {
+                    auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
+                    lv_obj_t* target = static_cast<lv_obj_t*>(lv_event_get_target(e));
+                    for (int k = 0; k < 5; ++k) {
+                        if (self->courses_filter_btns_[k] == target) {
+                            self->card_filter_ = (k == 0) ? -1 : (k - 1);
+                            self->card_idx_ = 0;
+                            self->RefreshCoursesUi();
+                            break;
+                        }
+                    }
+                }, this);
+            courses_filter_btns_[i] = fb;
+        }
+
+        // Carte centrale matière / fiche
+        courses_card_box_ = MakeBox(courses_root_, 54, 102, 252, 128, 0x1C1C1E, 22);
+        lv_obj_set_style_border_width(courses_card_box_, 1, 0);
+        lv_obj_set_style_border_color(courses_card_box_, lv_color_hex(0x38383C), 0);
+
+        courses_main_title_ = lv_label_create(courses_card_box_);
+        lv_obj_set_width(courses_main_title_, 226);
+        lv_label_set_long_mode(courses_main_title_, LV_LABEL_LONG_WRAP);
+        lv_obj_set_style_text_align(courses_main_title_, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_style_text_color(courses_main_title_, lv_color_hex(0xFFFFFF), 0);
+        lv_obj_align(courses_main_title_, LV_ALIGN_TOP_MID, 0, 22);
+
+        courses_sub_meta_ = lv_label_create(courses_card_box_);
+        lv_obj_set_style_text_color(courses_sub_meta_, lv_color_hex(0xAEAEB2), 0);
+        lv_obj_align(courses_sub_meta_, LV_ALIGN_BOTTOM_MID, 0, -18);
+
+        // Flèches < et > pour parcourir matières ou fiches
+        MakePillButton(courses_root_, 10, 146, 38, 42, 0x2C2C2E, "<", 0xFFFFFF, [](lv_event_t* e) {
+            auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
+            self->StepCourseCarousel(-1);
+        }, this);
+        MakePillButton(courses_root_, 312, 146, 38, 42, 0x2C2C2E, ">", 0xFFFFFF, [](lv_event_t* e) {
+            auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
+            self->StepCourseCarousel(1);
+        }, this);
+
+        // Bouton Ouvrir (en vue Matières)
+        courses_open_btn_ = MakePillButton(courses_root_, 98, 244, 164, 36, 0xBF5AF2, "Ouvrir fiches  >", 0xFFFFFF, [](lv_event_t* e) {
+            auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
+            if (!self->subjects_.empty()) {
+                self->viewing_cards_ = true;
+                self->card_idx_ = 0;
+                self->card_filter_ = -1;
+                self->RefreshCoursesUi();
+            }
+        }, this);
+        courses_open_lbl_ = lv_obj_get_child(courses_open_btn_, 0);
+
+        // Boutons lancement rapide Quiz / Feynman / Boss (en vue Fiches)
+        courses_launch_row_ = lv_obj_create(courses_root_);
+        lv_obj_remove_style_all(courses_launch_row_);
+        lv_obj_set_pos(courses_launch_row_, 42, 244);
+        lv_obj_set_size(courses_launch_row_, 276, 36);
+        lv_obj_add_flag(courses_launch_row_, LV_OBJ_FLAG_HIDDEN);
+
+        MakePillButton(courses_launch_row_, 0, 0, 84, 34, 0x0A84FF, "Quiz", 0xFFFFFF, [](lv_event_t* e) {
+            auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
+            self->LaunchSelectedCard("quiz");
+        }, this);
+        MakePillButton(courses_launch_row_, 94, 0, 92, 34, 0xBF5AF2, "Feynman", 0xFFFFFF, [](lv_event_t* e) {
+            auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
+            self->LaunchSelectedCard("feynman");
+        }, this);
+        MakePillButton(courses_launch_row_, 196, 0, 80, 34, 0xFF453A, "Boss", 0xFFFFFF, [](lv_event_t* e) {
+            auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
+            self->LaunchSelectedCard("challenge");
+        }, this);
+
+        MakePillButton(courses_root_, 146, 304, 68, 30, 0x2C2C2E, "<", 0xFFFFFF, [](lv_event_t* e) {
+            auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
+            if (self->viewing_cards_) {
+                self->viewing_cards_ = false;
+                self->RefreshCoursesUi();
+            } else {
+                self->OpenMenuOverlay();
+            }
+        }, this);
+    }
+
+    // =========================================================================
+    // 6. SOUS-ÉCRAN PAUSE RESPIRATION 60 s (ANIMÉE)
+    // =========================================================================
+    void BuildBreathingLayer(lv_obj_t* screen) {
+        breath_root_ = lv_obj_create(screen);
+        lv_obj_remove_style_all(breath_root_);
+        lv_obj_set_pos(breath_root_, 0, 0);
+        lv_obj_set_size(breath_root_, 360, 360);
+        lv_obj_set_style_bg_color(breath_root_, lv_color_hex(0x03110C), 0);
+        lv_obj_set_style_bg_opa(breath_root_, LV_OPA_COVER, 0);
+        lv_obj_add_flag(breath_root_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(breath_root_, LV_OBJ_FLAG_SCROLLABLE);
+
+        breath_ring_ = MakeBox(breath_root_, 120, 100, 120, 120, 0x30D158, 60);
+        lv_obj_set_style_bg_opa(breath_ring_, LV_OPA_30, 0);
+        lv_obj_set_style_border_width(breath_ring_, 4, 0);
+        lv_obj_set_style_border_color(breath_ring_, lv_color_hex(0x30D158), 0);
+
+        breath_phase_label_ = lv_label_create(breath_root_);
+        lv_obj_set_style_text_color(breath_phase_label_, lv_color_hex(0xFFFFFF), 0);
+        lv_label_set_text(breath_phase_label_, "Inspire...");
+        lv_obj_align(breath_phase_label_, LV_ALIGN_CENTER, 0, -18);
+
+        breath_timer_label_ = lv_label_create(breath_root_);
+        lv_obj_set_style_text_color(breath_timer_label_, lv_color_hex(0x86EFAC), 0);
+        lv_label_set_text(breath_timer_label_, "60 s");
+        lv_obj_align(breath_timer_label_, LV_ALIGN_BOTTOM_MID, 0, -82);
+
+        MakePillButton(breath_root_, 126, 298, 108, 32, 0x2C2C2E, "Terminer", 0xFFFFFF, [](lv_event_t* e) {
+            auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
+            self->TriggerServerAction("toggle_pause", nullptr, nullptr);
+            self->CloseOverlay();
+        }, this);
     }
 
     void BuildSystemNoticeLayer(lv_obj_t* screen) {
@@ -696,14 +1050,17 @@ private:
         notice_hide_at_ms_ = 0;
     }
 
+    // =========================================================================
+    // RENDU VISAGE & SKINS HD 1:1 (ZÉRO SCALING CPU !)
+    // =========================================================================
     void HideAllEyes() {
         lv_obj_t* all[] = {
-            pill_eye_l_, pill_eye_r_, idle_smile_,
+            pill_eye_l_, pill_eye_r_, idle_smile_, tired_lid_l_, tired_lid_r_,
             happy_eye_l_, happy_eye_r_, cheek_l_, cheek_r_,
             think_eye_l_, think_eye_r_, think_lid_l_, think_lid_r_,
             think_orbs_[0], think_orbs_[1], think_orbs_[2],
             eq_bars_[0], eq_bars_[1], eq_bars_[2], eq_bars_[3], eq_bars_[4],
-            star_l_v_, star_l_h_, star_r_v_, star_r_h_, surprised_mouth_,
+            star_eye_l_, star_eye_r_, surprised_mouth_img_,
             serious_eye_l_, serious_eye_r_, serious_lid_l_, serious_lid_r_
         };
         for (auto* o : all) {
@@ -715,11 +1072,10 @@ private:
         if (!face_root_) return;
         HideAllEyes();
 
-        // Couleur de fond subtile selon l'émotion
         uint32_t bg = 0x040509;
         if (emotion_ == Emotion::Serious) bg = 0x100205;
         else if (emotion_ == Emotion::Thinking) bg = 0x0A0412;
-        else if (emotion_ == Emotion::Surprised) bg = 0x0C0A02;
+        else if (emotion_ == Emotion::Surprised) bg = 0x0B0801;
         lv_obj_set_style_bg_color(face_root_, lv_color_hex(bg), 0);
 
         if (emotion_ == Emotion::Idle) {
@@ -733,7 +1089,12 @@ private:
             lv_obj_set_size(pill_eye_r_, 68, 98);
             lv_obj_remove_flag(pill_eye_l_, LV_OBJ_FLAG_HIDDEN);
             lv_obj_remove_flag(pill_eye_r_, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_remove_flag(idle_smile_, LV_OBJ_FLAG_HIDDEN);
+            if (battery_ <= 10) {
+                lv_obj_remove_flag(tired_lid_l_, LV_OBJ_FLAG_HIDDEN);
+                lv_obj_remove_flag(tired_lid_r_, LV_OBJ_FLAG_HIDDEN);
+            } else {
+                lv_obj_remove_flag(idle_smile_, LV_OBJ_FLAG_HIDDEN);
+            }
         } else if (emotion_ == Emotion::Listening) {
             lv_obj_set_style_bg_color(pill_eye_l_, lv_color_hex(0x5CE1FF), 0);
             lv_obj_set_style_bg_grad_color(pill_eye_l_, lv_color_hex(0x0284C7), 0);
@@ -758,11 +1119,9 @@ private:
             lv_obj_remove_flag(think_lid_r_, LV_OBJ_FLAG_HIDDEN);
             for (int i = 0; i < 3; ++i) lv_obj_remove_flag(think_orbs_[i], LV_OBJ_FLAG_HIDDEN);
         } else if (emotion_ == Emotion::Surprised) {
-            lv_obj_remove_flag(star_l_v_, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_remove_flag(star_l_h_, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_remove_flag(star_r_v_, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_remove_flag(star_r_h_, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_remove_flag(surprised_mouth_, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_remove_flag(star_eye_l_, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_remove_flag(star_eye_r_, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_remove_flag(surprised_mouth_img_, LV_OBJ_FLAG_HIDDEN);
         } else if (emotion_ == Emotion::Serious) {
             lv_obj_remove_flag(serious_eye_l_, LV_OBJ_FLAG_HIDDEN);
             lv_obj_remove_flag(serious_eye_r_, LV_OBJ_FLAG_HIDDEN);
@@ -777,34 +1136,34 @@ private:
         lv_obj_add_flag(skin_behind_img_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(skin_front_img_, LV_OBJ_FLAG_HIDDEN);
 
-        int idx = shop_open_ ? shop_preview_index_ : skin_index_;
+        bool in_shop = (overlay_ == ActiveOverlay::Shop);
+        int idx = in_shop ? shop_preview_index_ : skin_index_;
         if (idx <= 0 || idx >= PELUCHE_SKIN_COUNT) return;
 
-        // Règle stricte : les items de la boutique sont masqués en modes Surpris ou Réflexion (hors aperçu Boutique)
-        if (!shop_open_ && (emotion_ == Emotion::Surprised || emotion_ == Emotion::Thinking)) {
+        // Règle stricte : aucun accessoire affiché en Surpris ou Réflexion (hors aperçu Boutique)
+        if (!in_shop && (emotion_ == Emotion::Surprised || emotion_ == Emotion::Thinking)) {
             return;
         }
 
         const auto& s = PELUCHE_SKINS[idx];
         if (!s.data || s.w == 0 || s.h == 0) return;
 
+        // Rendu 1:1 NATIF (LV_COLOR_FORMAT_I8, scale = 256, zéro scaling logiciel !)
         std::memset(&active_skin_dsc_, 0, sizeof(active_skin_dsc_));
         active_skin_dsc_.header.magic = LV_IMAGE_HEADER_MAGIC;
-        active_skin_dsc_.header.cf = LV_COLOR_FORMAT_RGB565A8;
+        active_skin_dsc_.header.cf = LV_COLOR_FORMAT_I8;
         active_skin_dsc_.header.w = s.w;
         active_skin_dsc_.header.h = s.h;
-        active_skin_dsc_.header.stride = s.w * 2;
+        active_skin_dsc_.header.stride = s.w;
         active_skin_dsc_.data_size = s.data_size;
         active_skin_dsc_.data = s.data;
 
         lv_obj_t* target = s.behind_eyes ? skin_behind_img_ : skin_front_img_;
         lv_image_set_src(target, &active_skin_dsc_);
-        lv_image_set_scale(target, s.scale_256);
-        lv_image_set_antialias(target, true);
-        lv_image_set_pivot(target, s.w / 2, s.h / 2);
-
-        // Positionne le centre du sprite exactement sur (s.center_x, s.center_y)
-        lv_obj_set_pos(target, s.center_x - s.w / 2, s.center_y - s.h / 2);
+        lv_obj_set_pos(target, s.pos_x, s.pos_y);
+        // Légère transparence en Boutique si l'item est verrouillé
+        bool locked = (xp_ < s.required_xp);
+        lv_obj_set_style_image_opa(target, (in_shop && locked) ? LV_OPA_50 : LV_OPA_COVER, 0);
         lv_obj_remove_flag(target, LV_OBJ_FLAG_HIDDEN);
     }
 
@@ -823,17 +1182,64 @@ private:
         }
     }
 
+    void UpdateMenuStatusBar() {
+        if (!menu_wifi_img_ || !menu_bat_fill_ || !menu_bat_label_ || !menu_clock_label_) return;
+        lv_image_set_src(menu_wifi_img_, wifi_connected_ ? &peluche_ico_wifi_on : &peluche_ico_wifi_off);
+
+        int bat = std::max(0, std::min(100, battery_));
+        int fill_w = std::max(2, (24 * bat) / 100);
+        uint32_t bat_col = (bat > 30) ? 0x30D158 : ((bat > 15) ? 0xFF9F0A : 0xFF453A);
+        lv_obj_set_width(menu_bat_fill_, fill_w);
+        lv_obj_set_style_bg_color(menu_bat_fill_, lv_color_hex(bat_col), 0);
+
+        char btxt[12];
+        std::snprintf(btxt, sizeof(btxt), "%d%%", bat);
+        lv_label_set_text(menu_bat_label_, btxt);
+
+        if (synced_epoch_s_ > 1700000000LL) {
+            uint32_t elapsed_s = (lv_tick_get() - synced_tick_ms_) / 1000;
+            time_t local_t = static_cast<time_t>(synced_epoch_s_ + static_cast<int64_t>(tz_offset_min_) * 60 + elapsed_s);
+            struct tm tm_buf{};
+            gmtime_r(&local_t, &tm_buf);
+            static const char* kDays[7] = {"Dim.", "Lun.", "Mar.", "Mer.", "Jeu.", "Ven.", "Sam."};
+            static const char* kMonths[12] = {"janv.", "fev.", "mars", "avr.", "mai", "juin",
+                                              "juil.", "aout", "sept.", "oct.", "nov.", "dec."};
+            int wd = std::max(0, std::min(6, tm_buf.tm_wday));
+            int mo = std::max(0, std::min(11, tm_buf.tm_mon));
+            char clk[40];
+            std::snprintf(clk, sizeof(clk), "%02d:%02d  •  %s %d %s",
+                          tm_buf.tm_hour, tm_buf.tm_min, kDays[wd], tm_buf.tm_mday, kMonths[mo]);
+            lv_label_set_text(menu_clock_label_, clk);
+        } else {
+            lv_label_set_text(menu_clock_label_, "Synchro heure...");
+        }
+    }
+
+    void UpdateActiveTileHighlights() {
+        for (const auto& t : menu_tiles_) {
+            bool active = (active_mode_ == t.id) ||
+                          (std::strcmp(t.id, "defi") == 0 && strict_mode_) ||
+                          (std::strcmp(t.id, "cours") == 0 && (active_mode_ == "quiz" || active_mode_ == "feynman" || active_mode_ == "socratique") && !strict_mode_);
+            lv_obj_set_style_border_width(t.card, active ? 2 : 1, 0);
+            lv_obj_set_style_border_color(t.card, lv_color_hex(active ? t.accent : 0x38383C), 0);
+            if (active) lv_obj_remove_flag(t.dot, LV_OBJ_FLAG_HIDDEN);
+            else lv_obj_add_flag(t.dot, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+
     void ApplyServerSyncJson(cJSON* root) {
         DisplayLockGuard lock(this);
         uint32_t now_ms = lv_tick_get();
+        wifi_connected_ = true;
+
         cJSON* acc = cJSON_GetObjectItem(root, "accessory");
         if (cJSON_IsString(acc)) {
             skin_index_ = FindPelucheSkinIndex(acc->valuestring);
         }
         cJSON* mode = cJSON_GetObjectItem(root, "mode");
         if (cJSON_IsString(mode)) {
-            mode_label_ = mode->valuestring;
-            for (auto& c : mode_label_) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+            active_mode_ = mode->valuestring;
+            for (auto& c : active_mode_) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         }
         cJSON* strict = cJSON_GetObjectItem(root, "strict");
         if (cJSON_IsBool(strict)) strict_mode_ = cJSON_IsTrue(strict);
@@ -841,12 +1247,57 @@ private:
         cJSON* xp = cJSON_GetObjectItem(root, "xp");
         if (cJSON_IsNumber(xp)) xp_ = xp->valueint;
         cJSON* lvl = cJSON_GetObjectItem(root, "level");
-        if (cJSON_IsNumber(lvl)) level_ = lvl->valueint;
+        if (cJSON_IsNumber(lvl)) level_ = std::max(1, lvl->valueint);
+        cJSON* st = cJSON_GetObjectItem(root, "streak");
+        if (cJSON_IsNumber(st)) streak_ = std::max(0, st->valueint);
+        cJSON* bat = cJSON_GetObjectItem(root, "battery");
+        if (cJSON_IsNumber(bat)) battery_ = std::max(0, std::min(100, bat->valueint));
+
+        cJSON* ep = cJSON_GetObjectItem(root, "epoch_s");
+        if (cJSON_IsNumber(ep) && ep->valuedouble > 1700000000.0) {
+            synced_epoch_s_ = static_cast<int64_t>(ep->valuedouble);
+            synced_tick_ms_ = now_ms;
+        }
+        cJSON* tzo = cJSON_GetObjectItem(root, "tz_offset_min");
+        if (cJSON_IsNumber(tzo)) tz_offset_min_ = tzo->valueint;
 
         cJSON* cd = cJSON_GetObjectItem(root, "listen_countdown_ms");
         if (cJSON_IsNumber(cd)) {
             int ms = cd->valueint;
             countdown_end_ms_ = ms > 0 ? (now_ms + static_cast<uint32_t>(ms)) : 0;
+        }
+
+        // Parse la liste des cours & fiches du profil enfant actif si fournie
+        cJSON* courses = cJSON_GetObjectItem(root, "courses");
+        if (cJSON_IsArray(courses)) {
+            subjects_.clear();
+            cJSON* sub = nullptr;
+            cJSON_ArrayForEach(sub, courses) {
+                DeviceSubject ds;
+                cJSON* t = cJSON_GetObjectItem(sub, "t");
+                cJSON* n = cJSON_GetObjectItem(sub, "n");
+                cJSON* m = cJSON_GetObjectItem(sub, "m");
+                if (cJSON_IsString(t)) ds.title = t->valuestring;
+                if (cJSON_IsNumber(n)) ds.total = n->valueint;
+                if (cJSON_IsNumber(m)) ds.mastered = m->valueint;
+                cJSON* cards = cJSON_GetObjectItem(sub, "c");
+                if (cJSON_IsArray(cards)) {
+                    cJSON* cj = nullptr;
+                    cJSON_ArrayForEach(cj, cards) {
+                        DeviceCard dc;
+                        cJSON* cid = cJSON_GetObjectItem(cj, "id");
+                        cJSON* ct = cJSON_GetObjectItem(cj, "t");
+                        cJSON* cs = cJSON_GetObjectItem(cj, "s");
+                        if (cJSON_IsString(cid)) dc.id = cid->valuestring;
+                        if (cJSON_IsString(ct)) dc.title = ct->valuestring;
+                        if (cJSON_IsNumber(cs)) dc.score = cs->valueint;
+                        if (!dc.id.empty()) ds.cards.push_back(std::move(dc));
+                    }
+                }
+                if (!ds.title.empty()) subjects_.push_back(std::move(ds));
+            }
+            if (subject_idx_ >= static_cast<int>(subjects_.size())) subject_idx_ = 0;
+            if (overlay_ == ActiveOverlay::Courses) RefreshCoursesUi();
         }
 
         cJSON* emo = cJSON_GetObjectItem(root, "emotion");
@@ -861,30 +1312,40 @@ private:
             }
         }
 
-        if (menu_header_label_) {
-            char hdr[48];
-            std::snprintf(hdr, sizeof(hdr), "MENU • NIV. %d (%d XP)", level_, xp_);
-            lv_label_set_text(menu_header_label_, hdr);
-        }
         ApplyEmotionVisuals();
         ApplySkinVisuals();
+        UpdateMenuStatusBar();
+        UpdateActiveTileHighlights();
+        if (overlay_ == ActiveOverlay::Xp) RefreshXpUi();
+        if (overlay_ == ActiveOverlay::Shop) UpdateShopBarUi();
     }
 
+    // =========================================================================
+    // BOUCLE D'ANIMATION 25 FPS (ÉCONOME & FLUIDE)
+    // =========================================================================
     void OnAnimationTick() {
         tick_++;
         uint32_t now_ms = lv_tick_get();
 
-        // Fermeture auto des notifs temporaires
         if (notice_hide_at_ms_ > 0 && now_ms >= notice_hide_at_ms_) {
             HideSystemNotice();
         }
-        // Fermeture auto du menu WatchOS après 15 s d'inactivité
-        if (menu_open_ && (now_ms - last_menu_activity_ms_ > 15000)) {
-            CloseWatchMenu();
-        }
-        if (menu_open_) return; // Zéro calcul visage quand le menu recouvre l'écran
 
-        // Clignement naturel (Idle, Listening, Surprised)
+        if (overlay_ == ActiveOverlay::Menu) {
+            if ((tick_ % 25) == 0) UpdateMenuStatusBar();
+            if (now_ms - last_overlay_activity_ms_ > 20000) CloseOverlay();
+            return;
+        }
+        if (overlay_ == ActiveOverlay::Xp || overlay_ == ActiveOverlay::Courses) {
+            if (now_ms - last_overlay_activity_ms_ > 30000) CloseOverlay();
+            return;
+        }
+        if (overlay_ == ActiveOverlay::Breathing) {
+            AnimateBreathing(now_ms);
+            return;
+        }
+
+        // Clignement naturel (Idle, Listening)
         if (blink_frame_ < 0 && tick_ >= next_blink_tick_) {
             blink_frame_ = 0;
         }
@@ -895,7 +1356,7 @@ private:
             blink_frame_++;
             if (blink_frame_ >= 5) {
                 blink_frame_ = -1;
-                next_blink_tick_ = tick_ + 58 + (tick_ * 17) % 72; // 2.3s .. 5.2s
+                next_blink_tick_ = tick_ + 58 + (tick_ * 17) % 72;
             }
         }
 
@@ -903,10 +1364,8 @@ private:
 
         if (emotion_ == Emotion::Idle || emotion_ == Emotion::Listening) {
             int base_h = (emotion_ == Emotion::Idle) ? 98 : 84;
-            int base_w = (emotion_ == Emotion::Idle) ? 68 : 58;
-            int base_y = (emotion_ == Emotion::Idle) ? 166 : 166;
             int h = std::max(8, static_cast<int>(base_h * (1.0f - blink * 0.92f)));
-            int y = static_cast<int>(base_y + float_y) - h / 2;
+            int y = static_cast<int>(166 + float_y) - h / 2;
             lv_obj_set_y(pill_eye_l_, y);
             lv_obj_set_height(pill_eye_l_, h);
             lv_obj_set_y(pill_eye_r_, y);
@@ -918,7 +1377,6 @@ private:
                 lv_obj_add_flag(catchlight_l_, LV_OBJ_FLAG_HIDDEN);
                 lv_obj_add_flag(catchlight_r_, LV_OBJ_FLAG_HIDDEN);
             }
-            (void)base_w;
 
             if (emotion_ == Emotion::Listening) {
                 for (int i = 0; i < 5; ++i) {
@@ -927,9 +1385,7 @@ private:
                     lv_obj_set_height(eq_bars_[i], bh);
                     lv_obj_set_y(eq_bars_[i], 266 - bh / 2);
                 }
-                if ((tick_ % 3) == 0) {
-                    UpdateCountdownLabel();
-                }
+                if ((tick_ % 3) == 0) UpdateCountdownLabel();
             }
         } else if (emotion_ == Emotion::Thinking) {
             float glance = std::tanh(std::sin(tick_ * 0.06f) * 2.0f);
@@ -946,45 +1402,83 @@ private:
                 lv_obj_set_pos(think_orbs_[i], ox, oy);
             }
         } else if (emotion_ == Emotion::Surprised) {
-            int vh = std::max(10, static_cast<int>(108.0f * (1.0f - blink * 0.90f)));
-            int vy = 150 - vh / 2;
-            lv_obj_set_y(star_l_v_, vy);
-            lv_obj_set_height(star_l_v_, vh);
-            lv_obj_set_y(star_r_v_, vy);
-            lv_obj_set_height(star_r_v_, vh);
+            // Léger flottement joyeux des étoiles dorées HD ✦✦ (zéro scaling CPU !)
+            int sy = 152 - peluche_sprite_surprised_star.header.h / 2 + static_cast<int>(std::sin(tick_ * 0.22f) * 3.0f);
+            lv_obj_set_y(star_eye_l_, sy);
+            lv_obj_set_y(star_eye_r_, sy);
         }
     }
 
-    // --- Gestes tactiles sur l'écran rond ---
+    void AnimateBreathing(uint32_t now_ms) {
+        uint32_t elapsed_ms = now_ms - breathing_start_ms_;
+        if (elapsed_ms >= 60000) {
+            TriggerServerAction("toggle_pause", nullptr, nullptr);
+            CloseOverlay();
+            return;
+        }
+        int rem_s = static_cast<int>((60000 - elapsed_ms + 999) / 1000);
+        if ((tick_ % 5) == 0) {
+            char buf[16];
+            std::snprintf(buf, sizeof(buf), "%d s", rem_s);
+            lv_label_set_text(breath_timer_label_, buf);
+        }
+        // Cycle 10 s : 4 s Inspire, 2 s Bloque, 4 s Expire
+        uint32_t phase_ms = elapsed_ms % 10000;
+        float k = 0.0f;
+        const char* txt = "Inspire...";
+        if (phase_ms < 4000) {
+            k = phase_ms / 4000.0f;
+            txt = "Inspire...";
+        } else if (phase_ms < 6000) {
+            k = 1.0f;
+            txt = "Bloque...";
+        } else {
+            k = 1.0f - (phase_ms - 6000) / 4000.0f;
+            txt = "Expire...";
+        }
+        int sz = 92 + static_cast<int>(k * 86.0f);
+        lv_obj_set_size(breath_ring_, sz, sz);
+        lv_obj_set_style_radius(breath_ring_, sz / 2, 0);
+        lv_obj_set_pos(breath_ring_, 180 - sz / 2, 162 - sz / 2);
+        lv_label_set_text(breath_phase_label_, txt);
+    }
+
+    // =========================================================================
+    // GESTION TACTILE FLUIDE (66 HZ — TAP, SWIPE BAS, SWIPE GAUCHE/DROITE)
+    // =========================================================================
     void HandleFaceTouchEvent(lv_event_t* e) {
         lv_event_code_t code = lv_event_get_code(e);
         if (code == LV_EVENT_PRESSED) {
             lv_indev_t* indev = lv_indev_active();
-            if (indev) lv_indev_get_point(indev, &press_start_);
-            press_start_ms_ = lv_tick_get();
+            if (indev) lv_indev_get_point(indev, &press_pt_);
+            press_ms_ = lv_tick_get();
             press_active_ = true;
         } else if (code == LV_EVENT_RELEASED && press_active_) {
             press_active_ = false;
-            lv_point_t end_pt = press_start_;
+            lv_point_t end_pt = press_pt_;
             lv_indev_t* indev = lv_indev_active();
             if (indev) lv_indev_get_point(indev, &end_pt);
 
-            int dx = end_pt.x - press_start_.x;
-            int dy = end_pt.y - press_start_.y;
-            uint32_t held_ms = lv_tick_get() - press_start_ms_;
+            int dx = end_pt.x - press_pt_.x;
+            int dy = end_pt.y - press_pt_.y;
+            uint32_t held_ms = lv_tick_get() - press_ms_;
 
-            if (shop_open_) return;
+            if (overlay_ == ActiveOverlay::Shop) {
+                if (std::abs(dx) > 36 && std::abs(dx) > std::abs(dy)) {
+                    StepShopPreview(dx < 0 ? 1 : -1);
+                }
+                return;
+            }
+            if (overlay_ != ActiveOverlay::None) return;
 
-            // Swipe vers le bas OU appui long >= 700 ms -> ouvre le Menu WatchOS
-            if ((dy > 42 && std::abs(dy) > std::abs(dx)) || (held_ms >= 700 && std::abs(dx) < 28 && std::abs(dy) < 28)) {
-                OpenWatchMenu();
+            // Swipe vers le bas (> 36 px) OU appui long >= 650 ms -> ouvre le Menu WatchOS
+            if ((dy > 36 && std::abs(dy) > std::abs(dx)) || (held_ms >= 650 && std::abs(dx) < 28 && std::abs(dy) < 28)) {
+                OpenMenuOverlay();
                 return;
             }
 
-            // Tap court sur le visage :
-            // - Si déjà en écoute -> envoie immédiatement la parole (StopListening) et bascule en Réflexion (violet) !
-            // - Sinon -> démarre l'écoute (ou interrompt la parole en cours) via ToggleChatState().
-            if (std::abs(dx) < 26 && std::abs(dy) < 26) {
+            // Tap court sur le visage : envoie si en écoute (StopListening), sinon ToggleChatState
+            if (std::abs(dx) < 30 && std::abs(dy) < 30) {
                 auto& app = Application::GetInstance();
                 if (app.GetDeviceState() == kDeviceStateListening) {
                     countdown_end_ms_ = 0;
@@ -1000,22 +1494,60 @@ private:
         }
     }
 
-    void OpenWatchMenu() {
-        menu_open_ = true;
-        last_menu_activity_ms_ = lv_tick_get();
+    void HandleMenuSwipeEvent(lv_event_t* e) {
+        lv_event_code_t code = lv_event_get_code(e);
+        if (code == LV_EVENT_PRESSED) {
+            lv_indev_t* indev = lv_indev_active();
+            if (indev) lv_indev_get_point(indev, &press_pt_);
+            swipe_consumed_ = false;
+            last_overlay_activity_ms_ = lv_tick_get();
+        } else if (code == LV_EVENT_RELEASED) {
+            lv_point_t end_pt = press_pt_;
+            lv_indev_t* indev = lv_indev_active();
+            if (indev) lv_indev_get_point(indev, &end_pt);
+            int dx = end_pt.x - press_pt_.x;
+            int dy = end_pt.y - press_pt_.y;
+            if (std::abs(dx) > 40 && std::abs(dx) > std::abs(dy)) {
+                swipe_consumed_ = true;
+                SwitchMenuPage(dx < 0 ? 1 : 0);
+            } else if (dy < -48 && std::abs(dy) > std::abs(dx)) {
+                swipe_consumed_ = true;
+                CloseOverlay();
+            }
+        }
+    }
+
+    // =========================================================================
+    // NAVIGATION ENTRE LES OVERLAYS WATCHOS
+    // =========================================================================
+    void HideAllOverlays() {
+        lv_obj_add_flag(menu_root_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(xp_root_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(shop_bar_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(courses_root_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(breath_root_, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    void CloseOverlay() {
+        HideAllOverlays();
+        overlay_ = ActiveOverlay::None;
+        ApplyEmotionVisuals();
+        ApplySkinVisuals();
+    }
+
+    void OpenMenuOverlay() {
+        HideAllOverlays();
+        overlay_ = ActiveOverlay::Menu;
+        last_overlay_activity_ms_ = lv_tick_get();
+        UpdateMenuStatusBar();
+        UpdateActiveTileHighlights();
         SwitchMenuPage(0);
         lv_obj_remove_flag(menu_root_, LV_OBJ_FLAG_HIDDEN);
     }
 
-    void CloseWatchMenu() {
-        menu_open_ = false;
-        lv_obj_add_flag(menu_root_, LV_OBJ_FLAG_HIDDEN);
-        UpdateCountdownLabel();
-    }
-
     void SwitchMenuPage(int page) {
         menu_page_ = (page == 1) ? 1 : 0;
-        last_menu_activity_ms_ = lv_tick_get();
+        last_overlay_activity_ms_ = lv_tick_get();
         if (menu_page_ == 0) {
             lv_obj_remove_flag(menu_page_0_, LV_OBJ_FLAG_HIDDEN);
             lv_obj_add_flag(menu_page_1_, LV_OBJ_FLAG_HIDDEN);
@@ -1029,9 +1561,46 @@ private:
         }
     }
 
-    void OpenShopBar() {
-        CloseWatchMenu();
-        shop_open_ = true;
+    void OpenXpOverlay() {
+        HideAllOverlays();
+        overlay_ = ActiveOverlay::Xp;
+        last_overlay_activity_ms_ = lv_tick_get();
+        RefreshXpUi();
+        lv_obj_remove_flag(xp_root_, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    void RefreshXpUi() {
+        static const char* kRankTitles[6] = {
+            "APPRENTI CURIEUX", "EXPLORATEUR", "DETECTIVE MALIN",
+            "CHAMPION", "MAITRE GALACTIQUE", "LEGENDE COSMIQUE"
+        };
+        static const uint32_t kRankColors[6] = {
+            0x0A84FF, 0x30D158, 0xBF5AF2, 0xFFD60A, 0xFF375F, 0xFFD60A
+        };
+        int idx = std::max(0, std::min(5, level_ - 1));
+        uint32_t col = kRankColors[idx];
+
+        lv_label_set_text(xp_rank_label_, kRankTitles[idx]);
+        lv_obj_set_style_text_color(xp_rank_label_, lv_color_hex(col), 0);
+        lv_obj_set_style_arc_color(xp_arc_, lv_color_hex(col), LV_PART_INDICATOR);
+
+        int prog = xp_ % 50;
+        lv_arc_set_value(xp_arc_, prog);
+
+        char buf[48];
+        std::snprintf(buf, sizeof(buf), "NIV. %d", level_);
+        lv_label_set_text(xp_level_label_, buf);
+
+        std::snprintf(buf, sizeof(buf), "%d XP  •  Serie %d j", xp_, streak_);
+        lv_label_set_text(xp_summary_label_, buf);
+
+        std::snprintf(buf, sizeof(buf), "Encore %d XP -> Niv. %d", 50 - prog, level_ + 1);
+        lv_label_set_text(xp_next_label_, buf);
+    }
+
+    void OpenShopOverlay() {
+        HideAllOverlays();
+        overlay_ = ActiveOverlay::Shop;
         shop_preview_index_ = skin_index_;
         emotion_ = Emotion::Idle;
         ApplyEmotionVisuals();
@@ -1049,23 +1618,150 @@ private:
         char title[48];
         std::snprintf(title, sizeof(title), "%s (%d/%d)", s.label, shop_preview_index_ + 1, PELUCHE_SKIN_COUNT);
         lv_label_set_text(shop_title_label_, title);
+
+        char xinfo[48];
+        bool unlocked = (xp_ >= s.required_xp);
         bool eq = (shop_preview_index_ == skin_index_);
-        lv_obj_set_style_bg_color(shop_equip_btn_, lv_color_hex(eq ? 0x30D158 : 0x0A84FF), 0);
-        lv_label_set_text(shop_equip_label_, eq ? "Equipe" : "Equiper");
+        if (unlocked) {
+            std::snprintf(xinfo, sizeof(xinfo), "%d XP  •  Debloque", xp_);
+            lv_obj_set_style_text_color(shop_xp_info_label_, lv_color_hex(0x30D158), 0);
+            lv_obj_set_style_bg_color(shop_equip_btn_, lv_color_hex(eq ? 0x30D158 : 0x0A84FF), 0);
+            lv_label_set_text(shop_equip_label_, eq ? "Equipe" : "Equiper");
+        } else {
+            std::snprintf(xinfo, sizeof(xinfo), "Requis : %d XP (tu as %d XP)", s.required_xp, xp_);
+            lv_obj_set_style_text_color(shop_xp_info_label_, lv_color_hex(0xFF9F0A), 0);
+            lv_obj_set_style_bg_color(shop_equip_btn_, lv_color_hex(0x3A3A3C), 0);
+            char lbuf[32];
+            std::snprintf(lbuf, sizeof(lbuf), "Verrouille (%d XP)", s.required_xp);
+            lv_label_set_text(shop_equip_label_, lbuf);
+        }
+        lv_label_set_text(shop_xp_info_label_, xinfo);
         ApplySkinVisuals();
     }
 
     void ConfirmShopEquip() {
+        const auto& s = PELUCHE_SKINS[shop_preview_index_];
+        // VERROUILLAGE XP STRICT : impossible d'équiper un accessoire non débloqué !
+        if (xp_ < s.required_xp) {
+            return;
+        }
         skin_index_ = shop_preview_index_;
-        TriggerServerAction("set_accessory", "accessory", PELUCHE_SKINS[skin_index_].id);
-        CloseShopBar(true);
+        TriggerServerAction("set_accessory", "accessory", s.id);
+        CloseOverlay();
     }
 
-    void CloseShopBar(bool keep_equipped) {
-        (void)keep_equipped;
-        shop_open_ = false;
-        lv_obj_add_flag(shop_bar_, LV_OBJ_FLAG_HIDDEN);
-        ApplySkinVisuals();
+    void OpenCoursesOverlay() {
+        HideAllOverlays();
+        overlay_ = ActiveOverlay::Courses;
+        last_overlay_activity_ms_ = lv_tick_get();
+        viewing_cards_ = false;
+        TriggerServerAction("request_courses", nullptr, nullptr);
+        RefreshCoursesUi();
+        lv_obj_remove_flag(courses_root_, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    std::vector<const DeviceCard*> GetFilteredCards() const {
+        std::vector<const DeviceCard*> out;
+        if (subjects_.empty()) return out;
+        const auto& sub = subjects_[subject_idx_ % subjects_.size()];
+        for (const auto& c : sub.cards) {
+            if (card_filter_ < 0 || c.score == card_filter_) {
+                out.push_back(&c);
+            }
+        }
+        return out;
+    }
+
+    void StepCourseCarousel(int delta) {
+        last_overlay_activity_ms_ = lv_tick_get();
+        if (!viewing_cards_) {
+            if (!subjects_.empty()) {
+                int n = static_cast<int>(subjects_.size());
+                subject_idx_ = (subject_idx_ + delta + n) % n;
+            }
+        } else {
+            auto cards = GetFilteredCards();
+            if (!cards.empty()) {
+                int n = static_cast<int>(cards.size());
+                card_idx_ = (card_idx_ + delta + n) % n;
+            }
+        }
+        RefreshCoursesUi();
+    }
+
+    void RefreshCoursesUi() {
+        if (subjects_.empty()) {
+            lv_label_set_text(courses_header_label_, "COURS");
+            lv_obj_add_flag(courses_filter_row_, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(courses_open_btn_, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(courses_launch_row_, LV_OBJ_FLAG_HIDDEN);
+            lv_label_set_text(courses_main_title_, "Aucun cours sur ce profil");
+            lv_label_set_text(courses_sub_meta_, "Importez un cours sur le web");
+            return;
+        }
+        const auto& sub = subjects_[subject_idx_ % subjects_.size()];
+        if (!viewing_cards_) {
+            char hdr[40];
+            std::snprintf(hdr, sizeof(hdr), "MATIERES  %d/%d", subject_idx_ + 1, static_cast<int>(subjects_.size()));
+            lv_label_set_text(courses_header_label_, hdr);
+            lv_obj_add_flag(courses_filter_row_, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_remove_flag(courses_open_btn_, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(courses_launch_row_, LV_OBJ_FLAG_HIDDEN);
+
+            lv_label_set_text(courses_main_title_, sub.title.c_str());
+            char meta[48];
+            std::snprintf(meta, sizeof(meta), "%d fiches  •  %d/%d maitrisees", sub.total, sub.mastered, sub.total);
+            lv_label_set_text(courses_sub_meta_, meta);
+        } else {
+            lv_label_set_text(courses_header_label_, sub.title.c_str());
+            lv_obj_remove_flag(courses_filter_row_, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(courses_open_btn_, LV_OBJ_FLAG_HIDDEN);
+
+            static const uint32_t kFiltCol[5] = {0x0A84FF, 0x8E8E93, 0xFF453A, 0xFF9F0A, 0x30D158};
+            for (int i = 0; i < 5; ++i) {
+                bool sel = (i == 0 && card_filter_ < 0) || (i > 0 && card_filter_ == (i - 1));
+                lv_obj_set_style_bg_color(courses_filter_btns_[i], lv_color_hex(sel ? kFiltCol[i] : 0x2C2C2E), 0);
+            }
+
+            auto cards = GetFilteredCards();
+            if (cards.empty()) {
+                lv_obj_add_flag(courses_launch_row_, LV_OBJ_FLAG_HIDDEN);
+                lv_label_set_text(courses_main_title_, "Aucune fiche dans ce filtre");
+                lv_label_set_text(courses_sub_meta_, "Touche Tout ou un autre niveau");
+            } else {
+                if (card_idx_ >= static_cast<int>(cards.size())) card_idx_ = 0;
+                const auto* c = cards[card_idx_];
+                lv_obj_remove_flag(courses_launch_row_, LV_OBJ_FLAG_HIDDEN);
+                lv_label_set_text(courses_main_title_, c->title.c_str());
+                char meta[48];
+                std::snprintf(meta, sizeof(meta), "Fiche %d/%d  •  Maitrise %d/3",
+                              card_idx_ + 1, static_cast<int>(cards.size()), c->score);
+                lv_label_set_text(courses_sub_meta_, meta);
+            }
+        }
+    }
+
+    void LaunchSelectedCard(const char* mode) {
+        auto cards = GetFilteredCards();
+        if (cards.empty()) return;
+        const auto* c = cards[card_idx_ % cards.size()];
+        char json[200];
+        std::snprintf(json, sizeof(json),
+                      "{\"peluche_action\":\"start_node_mode\",\"nodeId\":\"%s\",\"mode\":\"%s\"}",
+                      c->id.c_str(), mode);
+        Application::GetInstance().SendMcpMessage(std::string(json));
+        active_mode_ = mode;
+        strict_mode_ = (std::strcmp(mode, "challenge") == 0);
+        emotion_ = strict_mode_ ? Emotion::Serious : Emotion::Happy;
+        CloseOverlay();
+    }
+
+    void OpenBreathingOverlay() {
+        HideAllOverlays();
+        overlay_ = ActiveOverlay::Breathing;
+        breathing_start_ms_ = lv_tick_get();
+        TriggerServerAction("toggle_pause", nullptr, nullptr);
+        lv_obj_remove_flag(breath_root_, LV_OBJ_FLAG_HIDDEN);
     }
 
     void TriggerServerAction(const char* action, const char* key, const char* value) {

@@ -452,7 +452,8 @@ export function attachXiaozhiConnection({
 
   function sendPelucheSync(override = {}) {
     if (ws.readyState !== 1) return;
-    const base = typeof getSyncState === 'function' ? getSyncState() : {};
+    const includeCourses = Boolean(override.includeCourses);
+    const base = typeof getSyncState === 'function' ? getSyncState({ includeCourses }) : {};
     const payload = {
       peluche_sync: true,
       emotion: override.emotion ?? base.emotion ?? 'idle',
@@ -461,8 +462,15 @@ export function attachXiaozhiConnection({
       xp: Number(override.xp ?? base.xp ?? 0),
       level: Number(override.level ?? base.level ?? 1),
       streak: Number(override.streak ?? base.streak ?? 0),
+      battery: Number(override.battery ?? base.battery ?? 85),
+      epoch_s: Number(override.epoch_s ?? base.epoch_s ?? Math.floor(Date.now() / 1000)),
+      tz_offset_min: Number(override.tz_offset_min ?? base.tz_offset_min ?? 60),
       strict: Boolean(override.strict ?? base.strict ?? false)
     };
+    const courses = override.courses ?? base.courses;
+    if (Array.isArray(courses)) {
+      payload.courses = courses;
+    }
     if (override.listen_countdown_ms !== undefined) {
       payload.listen_countdown_ms = Math.max(0, Math.round(Number(override.listen_countdown_ms) || 0));
     }
@@ -739,8 +747,8 @@ export function attachXiaozhiConnection({
             frame_duration: state.frameDurationMs
           }
         });
-        // Envoie immédiatement le skin HD, le mode et le niveau XP courants à l'écran Pixar de l'ESP32
-        sendPelucheSync();
+        // Envoie immédiatement le skin HD, le mode, l'heure, les XP et les cours/fiches à l'écran Pixar de l'ESP32
+        sendPelucheSync({ includeCourses: true });
         break;
       }
 
