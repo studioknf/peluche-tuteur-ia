@@ -5215,11 +5215,7 @@
           }
 
           // VUE 2b : BOUTIQUE D'ACCESSOIRES (swipe ← → + tap pour équiper)
-          if (appState.menu.view === 'settings') {
-        appState.menu.settingsPage = ((appState.menu.settingsPage || 0) + (dir > 0 ? 1 : 2)) % 3;
-        return;
-      }
-      if (appState.menu.view === 'shop') {
+          if (appState.menu.view === 'shop') {
             if (x < 44) {
               handleMenuHorizontalSwipe(-1);
               return;
