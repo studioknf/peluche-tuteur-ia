@@ -570,13 +570,34 @@ export function createTuteurServer(options = {}) {
   heartbeatInterval.unref?.();
 
   // --- Gestion des connexions matérielles Xiaozhi-ESP32 (/ws-xiaozhi) ---
+  function buildXiaozhiSyncPayload() {
+    const gami = getProfileGamification(db, sharedState.profileId);
+    return {
+      emotion: sharedState.emotion,
+      mode: sharedState.pomodoro.running ? 'focus' : sharedState.mode,
+      accessory: gami.equippedAccessory || 'none',
+      xp: gami.xp || 0,
+      level: gami.level || 1,
+      streak: gami.streakDays || 0,
+      strict: Boolean(sharedState.strict || sharedState.boss.active || sharedState.raid.active)
+    };
+  }
+
+  function broadcastXiaozhiSync(override = {}) {
+    for (const client of xiaozhiWss.clients) {
+      if (client.readyState === WebSocket.OPEN && typeof client.sendPelucheSync === 'function') {
+        client.sendPelucheSync(override);
+      }
+    }
+  }
+
   xiaozhiWss.on('connection', (ws, req) => {
     ws.isAlive = true;
     ws.on('pong', () => {
       ws.isAlive = true;
     });
 
-    attachXiaozhiConnection({
+    const handle = attachXiaozhiConnection({
       ws,
       req,
       provider,
@@ -584,9 +605,49 @@ export function createTuteurServer(options = {}) {
       audioConverter: options.xiaozhiAudioConverter,
       getTtsConfig: () => getSavedTtsConfig(db),
       getKnownProfileNames: () => listProfiles(db).map((p) => p.name).filter(Boolean),
+      getSyncState: buildXiaozhiSyncPayload,
       onEmotionChange(emotion) {
         sharedState.emotion = emotion;
         broadcast({ type: 'state_sync', emotion, source: 'esp32_xiaozhi' });
+      },
+      onPelucheAction(actionPayload) {
+        const act = String(actionPayload?.peluche_action || '');
+        if (act === 'set_mode') {
+          const nextMode = normalizeMode(actionPayload.mode || 'libre');
+          sharedState.mode = nextMode;
+          sharedState.strict = false;
+          sharedState.boss.active = false;
+          sharedState.raid.active = false;
+          sharedState.emotion = nextMode === 'histoire' ? 'happy' : 'idle';
+          syncFreeChatSessionForMode(nextMode);
+          broadcast({
+            type: 'state_sync',
+            mode: sharedState.mode,
+            emotion: sharedState.emotion,
+            strict: false,
+            source: 'esp32_menu'
+          });
+        } else if (act === 'set_accessory') {
+          const accId = String(actionPayload.accessory || 'none');
+          try {
+            const gami = equipAccessory(db, sharedState.profileId, accId);
+            broadcast({ type: 'gamification_updated', profileId: sharedState.profileId, gamification: gami });
+          } catch {
+            // Si verrouillé côté XP, on ignore silencieusement et renvoie l'état actuel
+          }
+        } else if (act === 'start_defi') {
+          sharedState.mode = 'quiz';
+          sharedState.strict = true;
+          sharedState.emotion = 'serious';
+          broadcast({ type: 'state_sync', mode: 'quiz', emotion: 'serious', strict: true, source: 'esp32_menu' });
+        } else if (act === 'toggle_focus') {
+          const nextRunning = !sharedState.pomodoro.running;
+          sharedState.pomodoro.active = nextRunning;
+          sharedState.pomodoro.running = nextRunning;
+          sharedState.pomodoro.updatedAt = Date.now();
+          broadcast({ type: 'pomodoro', pomodoro: sharedState.pomodoro, source: 'esp32_menu' });
+        }
+        return buildXiaozhiSyncPayload();
       },
       async onUserTranscript(text, { deviceId }) {
         const activePid = sharedState.profileId;
@@ -695,6 +756,7 @@ export function createTuteurServer(options = {}) {
         return finalReply;
       }
     });
+    ws.sendPelucheSync = handle.sendPelucheSync;
   });
 
   // --- Gestion des connexions WebSocket (/ws) ---
@@ -890,6 +952,7 @@ export function createTuteurServer(options = {}) {
             nodeId: sharedState.nodeId,
             source: clientId
           });
+          broadcastXiaozhiSync();
           break;
         }
 
@@ -909,6 +972,7 @@ export function createTuteurServer(options = {}) {
             profiles: listProfiles(db),
             memory: target.memory
           });
+          broadcastXiaozhiSync();
           break;
         }
 
@@ -2440,6 +2504,7 @@ export function createTuteurServer(options = {}) {
       profiles: listProfiles(db),
       memory: target.memory
     });
+    broadcastXiaozhiSync();
     return res.json({ activeProfileId: target.id, nodeId: sharedState.nodeId, profile: target });
   });
 
@@ -2465,6 +2530,7 @@ export function createTuteurServer(options = {}) {
       profiles: listProfiles(db),
       memory: active?.memory || getUserMemory(db)
     });
+    broadcastXiaozhiSync();
     return res.json({ deleted: true, activeProfileId: sharedState.profileId });
   });
 
@@ -2655,6 +2721,7 @@ export function createTuteurServer(options = {}) {
       const pid = String(req.body?.profileId || sharedState.profileId || 'default');
       const gami = equipAccessory(db, pid, String(req.body?.accessoryId || 'none'));
       broadcast({ type: 'gamification_updated', profileId: pid, gamification: gami });
+      broadcastXiaozhiSync({ accessory: gami.equippedAccessory });
       return res.json(gami);
     } catch (err) {
       return res.status(err.status || 400).json({ error: 'ACCESSORY_ERROR', message: err.message });

@@ -20,6 +20,11 @@ on:
           - 'waveshare/esp32-s3-touch-lcd-1.85'
           - 'waveshare/esp32-s3-touch-lcd-1.85c'
           - 'waveshare/esp32-s3-touch-lcd-1.85b'
+      pixar_ui:
+        description: 'Activer l interface Pixar × WatchOS + 11 skins HD + Tactile CST816S'
+        required: true
+        default: true
+        type: boolean
       language:
         description: 'Langue de l écran'
         required: true
@@ -39,18 +44,24 @@ jobs:
     container:
       image: espressif/idf:release-v6.1
     steps:
+      - name: Récupérer le dépôt Peluche Tuteur IA (skins HD + UI Pixar)
+        uses: actions/checkout@v4
+        with:
+          path: peluche-repo
+
       - name: Cloner Xiaozhi-ESP32 (${{ inputs.xiaozhi_tag }})
         shell: bash
         run: |
           git clone --depth 1 --branch "${{ inputs.xiaozhi_tag }}" https://github.com/78/xiaozhi-esp32.git xiaozhi
 
-      - name: Injecter l'URL OTA de votre Tuteur IA (sans jamais exposer le token dans Git)
+      - name: Générer les 11 skins HD (RGB565A8) et patcher la board Waveshare 1.85
         shell: bash
         env:
           INPUT_TOKEN: ${{ inputs.device_token }}
           SECRET_TOKEN: ${{ secrets.DEVICE_TOKEN }}
           OTA_DOMAIN: ${{ inputs.ota_domain }}
           BOARD: ${{ inputs.board }}
+          PIXAR_UI: ${{ inputs.pixar_ui }}
         run: |
           TOKEN="${INPUT_TOKEN:-$SECRET_TOKEN}"
           if [[ -z "$TOKEN" ]]; then
@@ -59,21 +70,32 @@ jobs:
           fi
           echo "::add-mask::$TOKEN"
           OTA_URL="https://${OTA_DOMAIN}/xiaozhi/ota/?token=${TOKEN}"
-          python3 - "$BOARD" "$OTA_URL" << 'PYEOF'
-          import json, sys
-          from pathlib import Path
 
-          board, ota_url = sys.argv[1], sys.argv[2]
-          cfg_path = Path("xiaozhi/main/boards") / board / "config.json"
-          cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
-          for b in cfg.get("builds", []):
-              appends = list(b.get("sdkconfig_append", []))
-              appends = [line for line in appends if not line.startswith("CONFIG_OTA_URL=")]
-              appends.append(f'CONFIG_OTA_URL="{ota_url}"')
-              b["sdkconfig_append"] = appends
-          cfg_path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-          print(f"Configured {cfg_path} for Peluche Tuteur IA OTA endpoint.")
-          PYEOF
+          if [[ "$PIXAR_UI" == "true" ]]; then
+            source "$IDF_PATH/export.sh"
+            python3 -m pip install --quiet pillow || python3 -m pip install --quiet --break-system-packages pillow
+            python3 peluche-repo/firmware/generate_lvgl_skins.py \
+              peluche-repo/public/assets/accessories \
+              peluche-repo/firmware/peluche_skins_data.h
+            python3 peluche-repo/firmware/patch_waveshare_185.py \
+              xiaozhi \
+              peluche-repo/firmware \
+              "$OTA_URL" \
+              "$BOARD"
+          else
+            python3 - "$BOARD" "$OTA_URL" << 'PYEOF'
+            import json, sys
+            from pathlib import Path
+            board, ota_url = sys.argv[1], sys.argv[2]
+            cfg_path = Path("xiaozhi/main/boards") / board / "config.json"
+            cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+            for b in cfg.get("builds", []):
+                appends = [line for line in b.get("sdkconfig_append", []) if not line.startswith("CONFIG_OTA_URL=")]
+                appends.append(f'CONFIG_OTA_URL="{ota_url}"')
+                b["sdkconfig_append"] = appends
+            cfg_path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            PYEOF
+          fi
 
       - name: Compiler le firmware ESP32-S3 (français + merged-binary.bin)
         shell: bash
@@ -86,7 +108,7 @@ jobs:
       - name: Publier le firmware prêt à flasher (adresse 0x0)
         uses: actions/upload-artifact@v4
         with:
-          name: peluche-tuteur-${{ inputs.xiaozhi_tag }}-waveshare-1.85
+          name: peluche-pixar-${{ inputs.xiaozhi_tag }}-waveshare-1.85
           path: |
             xiaozhi/build/merged-binary.bin
             xiaozhi/releases/*.zip

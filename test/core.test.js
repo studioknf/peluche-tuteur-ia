@@ -2045,6 +2045,37 @@ test('Passerelle matérielle Xiaozhi-ESP32 : Ogg/Opus RAM, /xiaozhi/ota (auth DE
     await new Promise((r) => setTimeout(r, 40));
     const helloAck = espMessages.find((m) => m.type === 'hello');
     assert.ok(helloAck && helloAck.transport === 'websocket' && helloAck.session_id);
+    const initialSync = espMessages.find((m) => m.type === 'custom' && m.payload?.peluche_sync === true);
+    assert.ok(initialSync, 'L ESP32 doit recevoir un message custom peluche_sync dès le handshake hello');
+
+    // Débloque assez d'XP (2 fiches maîtrisées = 30 XP) puis équipe 'cap' côté web -> synchronisé vers l'ESP32
+    upsertNode(instance.db, { id: 'xp-n1', titre: 'N1', resume: 'R1', score_maitrise: 3 });
+    upsertNode(instance.db, { id: 'xp-n2', titre: 'N2', resume: 'R2', score_maitrise: 3 });
+    const accRes = await fetch(`http://127.0.0.1:${port}/api/gamification/accessory`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ accessoryId: 'cap' })
+    });
+    assert.equal(accRes.status, 200);
+    await new Promise((r) => setTimeout(r, 40));
+    assert.ok(
+      espMessages.some((m) => m.type === 'custom' && m.payload?.peluche_sync === true && m.payload?.accessory === 'cap'),
+      'Le changement de skin côté web doit être poussé immédiatement vers l ESP32'
+    );
+
+    // Action tactile menu WatchOS ESP32 -> change le mode côté serveur et resynchronise
+    espWs.send(
+      JSON.stringify({
+        session_id: helloAck.session_id,
+        type: 'mcp',
+        payload: { peluche_action: 'set_mode', mode: 'histoire' }
+      })
+    );
+    await new Promise((r) => setTimeout(r, 40));
+    assert.ok(
+      espMessages.some((m) => m.type === 'custom' && m.payload?.peluche_sync === true && m.payload?.mode === 'histoire'),
+      'Une action tactile WatchOS sur l ESP32 doit basculer le mode serveur et confirmer via peluche_sync'
+    );
 
     espWs.send(JSON.stringify({ session_id: helloAck.session_id, type: 'listen', state: 'start', mode: 'manual' }));
     for (let i = 0; i < 6; i++) {

@@ -358,8 +358,10 @@ export function attachXiaozhiConnection({
   ttsProvider,
   getTtsConfig,
   getKnownProfileNames,
+  getSyncState,
   onUserTranscript,
   onEmotionChange,
+  onPelucheAction,
   audioConverter = convertAudioBufferToOpusFrames
 }) {
   const sessionId = crypto.randomBytes(8).toString('hex');
@@ -390,6 +392,22 @@ export function attachXiaozhiConnection({
     }
   }
 
+  function sendPelucheSync(override = {}) {
+    if (ws.readyState !== 1) return;
+    const base = typeof getSyncState === 'function' ? getSyncState() : {};
+    const payload = {
+      peluche_sync: true,
+      emotion: override.emotion ?? base.emotion ?? 'idle',
+      mode: override.mode ?? base.mode ?? 'libre',
+      accessory: override.accessory ?? base.accessory ?? 'none',
+      xp: Number(override.xp ?? base.xp ?? 0),
+      level: Number(override.level ?? base.level ?? 1),
+      streak: Number(override.streak ?? base.streak ?? 0),
+      strict: Boolean(override.strict ?? base.strict ?? false)
+    };
+    sendJson({ type: 'custom', payload });
+  }
+
   function clearSilenceTimer() {
     if (state.silenceTimer) {
       clearTimeout(state.silenceTimer);
@@ -406,6 +424,7 @@ export function attachXiaozhiConnection({
     if (!cleanText || ws.readyState !== 1) return;
 
     const mapped = mapTutorEmotionToXiaozhi(emotion);
+    sendPelucheSync({ emotion, strict });
     sendJson({ type: 'llm', emotion: mapped.emotion, text: mapped.emoji });
     sendJson({ type: 'tts', state: 'start' });
     sendJson({ type: 'tts', state: 'sentence_start', text: cleanText });
@@ -590,6 +609,8 @@ export function attachXiaozhiConnection({
             frame_duration: state.frameDurationMs
           }
         });
+        // Envoie immédiatement le skin HD, le mode et le niveau XP courants à l'écran Pixar de l'ESP32
+        sendPelucheSync();
         break;
       }
 
@@ -626,8 +647,25 @@ export function attachXiaozhiConnection({
       }
 
       case 'mcp': {
-        // Réponse JSON-RPC 2.0 minimale si l'ESP32 envoie une négociation MCP
-        const rpc = msg.payload;
+        // 1. Commandes tactiles du menu circulaire WatchOS de la Peluche (changement de mode / skin)
+        let rpc = msg.payload;
+        if (typeof rpc === 'string') {
+          try {
+            rpc = JSON.parse(rpc);
+          } catch {
+            rpc = null;
+          }
+        }
+        if (rpc && rpc.peluche_action && typeof onPelucheAction === 'function') {
+          try {
+            const updated = await onPelucheAction(rpc);
+            sendPelucheSync(updated || {});
+          } catch (err) {
+            console.error(`[Xiaozhi ${deviceId}] Erreur peluche_action:`, err.message);
+          }
+          break;
+        }
+        // 2. Réponse JSON-RPC 2.0 minimale si l'ESP32 envoie une négociation MCP standard
         if (rpc && rpc.id !== undefined && rpc.method) {
           if (rpc.method === 'initialize') {
             sendJson({
@@ -660,5 +698,5 @@ export function attachXiaozhiConnection({
     state.audioFrames = [];
   });
 
-  return { state, streamOpusReply };
+  return { state, streamOpusReply, sendPelucheSync };
 }
