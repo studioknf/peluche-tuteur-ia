@@ -22,11 +22,23 @@ def main():
     firmware_dir = Path(sys.argv[2])
     ota_url = sys.argv[3]
     board = sys.argv[4]
+    stock_only = "--stock" in sys.argv[5:]
 
     board_dir = xiaozhi_dir / "main/boards" / board
     if not board_dir.exists():
         print(f"[ERROR] Board dir not found: {board_dir}", file=sys.stderr)
         sys.exit(1)
+
+    if stock_only:
+        cfg_path = board_dir / "config.json"
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        for b in cfg.get("builds", []):
+            appends = [line for line in b.get("sdkconfig_append", []) if not line.startswith("CONFIG_OTA_URL=")]
+            appends.append(f'CONFIG_OTA_URL="{ota_url}"')
+            b["sdkconfig_append"] = appends
+        cfg_path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        print(f"Updated {cfg_path} (stock Xiaozhi + OTA_URL).")
+        return
 
     # 1. Copier nos headers C++ (UI Pixar + 11 skins RGB565A8)
     for fname in ("peluche_pixar_ui.h", "peluche_skins_data.h"):

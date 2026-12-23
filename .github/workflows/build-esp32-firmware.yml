@@ -83,18 +83,12 @@ jobs:
               "$OTA_URL" \
               "$BOARD"
           else
-            python3 - "$BOARD" "$OTA_URL" << 'PYEOF'
-            import json, sys
-            from pathlib import Path
-            board, ota_url = sys.argv[1], sys.argv[2]
-            cfg_path = Path("xiaozhi/main/boards") / board / "config.json"
-            cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
-            for b in cfg.get("builds", []):
-                appends = [line for line in b.get("sdkconfig_append", []) if not line.startswith("CONFIG_OTA_URL=")]
-                appends.append(f'CONFIG_OTA_URL="{ota_url}"')
-                b["sdkconfig_append"] = appends
-            cfg_path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-            PYEOF
+            python3 peluche-repo/firmware/patch_waveshare_185.py \
+              xiaozhi \
+              peluche-repo/firmware \
+              "$OTA_URL" \
+              "$BOARD" \
+              --stock
           fi
 
       - name: Compiler le firmware ESP32-S3 (français + merged-binary.bin)
