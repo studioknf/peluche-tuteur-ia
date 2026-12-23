@@ -304,6 +304,52 @@ export function convertAudioBufferToOpusFrames(
   });
 }
 
+/**
+ * Mesure l'énergie RMS (0..32767) d'un court lot de trames Opus en RAM via ffmpeg -> s16le.
+ * Permet une détection fiable voix vs silence même quand l'encodeur Opus ESP32 désactive le DTX.
+ */
+export function measureOpusChunkRms(opusFrames, { sampleRate = 16000, frameDurationMs = 60, timeoutMs = 2500 } = {}) {
+  if (!Array.isArray(opusFrames) || opusFrames.length === 0) return Promise.resolve(0);
+  const oggBuf = packOpusFramesToOgg(opusFrames, { sampleRate, channels: 1, frameDurationMs });
+  return new Promise((resolve) => {
+    const args = ['-hide_banner', '-loglevel', 'error', '-i', 'pipe:0', '-f', 's16le', '-ac', '1', '-ar', String(sampleRate), 'pipe:1'];
+    const proc = spawn('ffmpeg', args, { stdio: ['pipe', 'pipe', 'pipe'] });
+    const chunks = [];
+    let settled = false;
+    const finish = (val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(val);
+    };
+    const timer = setTimeout(() => {
+      try {
+        proc.kill('SIGKILL');
+      } catch {
+        // ignore
+      }
+      finish(null);
+    }, timeoutMs);
+
+    proc.stdout.on('data', (c) => chunks.push(c));
+    proc.on('error', () => finish(null));
+    proc.on('close', (code) => {
+      if (code !== 0) return finish(null);
+      const pcm = Buffer.concat(chunks);
+      const samples = Math.floor(pcm.length / 2);
+      if (samples === 0) return finish(0);
+      let sumSq = 0;
+      for (let i = 0; i < samples; i++) {
+        const s = pcm.readInt16LE(i * 2);
+        sumSq += s * s;
+      }
+      finish(Math.sqrt(sumSq / samples));
+    });
+    proc.stdin.on('error', () => {});
+    proc.stdin.end(oggBuf);
+  });
+}
+
 // ----------------------------------------------------------------------------
 // 4. MAPPING ÉMOTIONS & RÉPONSE OTA XIAOZHI
 // ----------------------------------------------------------------------------
@@ -349,7 +395,10 @@ export function buildXiaozhiOtaResponse({ req, deviceToken, firmwareVersion = '2
 // ----------------------------------------------------------------------------
 const MAX_UTTERANCE_FRAMES = 320; // ~19s max @ 60ms/frame (anti-fuite RAM)
 const MIN_UTTERANCE_FRAMES = 5; // ~300ms min pour éviter les faux déclenchements
-const AUTO_SILENCE_STOP_MS = 1150; // fin de parole auto après 1,15s de silence/DTX
+const VAD_CHUNK_FRAMES = 5; // ~300ms par fenêtre d'analyse RMS
+const DEFAULT_SILENCE_AUTO_SEND_MS = 2200; // envoi auto après 2,2 s de silence réel après parole
+const NO_SPEECH_TIMEOUT_MS = 6500; // retour calme en idle si l'enfant a tapé sans parler
+const SPEECH_RMS_MIN = 280; // seuil RMS PCM 16-bit plancher (voix ~1200-6000, pièce calme ~40-200)
 
 export function attachXiaozhiConnection({
   ws,
@@ -362,7 +411,9 @@ export function attachXiaozhiConnection({
   onUserTranscript,
   onEmotionChange,
   onPelucheAction,
-  audioConverter = convertAudioBufferToOpusFrames
+  audioConverter = convertAudioBufferToOpusFrames,
+  voiceEnergyMeter = measureOpusChunkRms,
+  silenceAutoSendMs = DEFAULT_SILENCE_AUTO_SEND_MS
 }) {
   const sessionId = crypto.randomBytes(8).toString('hex');
   const deviceId = String(req?.headers?.['device-id'] || 'esp32-waveshare');
@@ -376,10 +427,17 @@ export function attachXiaozhiConnection({
     serverSampleRate: 24000,
     frameDurationMs: 60,
     listening: false,
-    listenMode: 'manual',
+    listenMode: 'auto',
+    listenStartedAt: 0,
     audioFrames: [],
+    vadPendingFrames: [],
+    vadRunning: false,
+    noiseFloor: 140,
+    noiseSamples: 0,
     hasVoiceEnergy: false,
     lastVoiceFrameAt: 0,
+    lastCountdownSyncAt: 0,
+    countdownActive: false,
     silenceTimer: null,
     processing: false,
     speaking: false,
@@ -405,6 +463,9 @@ export function attachXiaozhiConnection({
       streak: Number(override.streak ?? base.streak ?? 0),
       strict: Boolean(override.strict ?? base.strict ?? false)
     };
+    if (override.listen_countdown_ms !== undefined) {
+      payload.listen_countdown_ms = Math.max(0, Math.round(Number(override.listen_countdown_ms) || 0));
+    }
     sendJson({ type: 'custom', payload });
   }
 
@@ -413,6 +474,18 @@ export function attachXiaozhiConnection({
       clearTimeout(state.silenceTimer);
       state.silenceTimer = null;
     }
+  }
+
+  function resetListeningCapture() {
+    clearSilenceTimer();
+    state.audioFrames = [];
+    state.vadPendingFrames = [];
+    state.hasVoiceEnergy = false;
+    state.noiseFloor = 140;
+    state.noiseSamples = 0;
+    state.lastVoiceFrameAt = 0;
+    state.lastCountdownSyncAt = 0;
+    state.countdownActive = false;
   }
 
   function abortCurrentTts() {
@@ -424,7 +497,7 @@ export function attachXiaozhiConnection({
     if (!cleanText || ws.readyState !== 1) return;
 
     const mapped = mapTutorEmotionToXiaozhi(emotion);
-    sendPelucheSync({ emotion, strict });
+    sendPelucheSync({ emotion, strict, listen_countdown_ms: 0 });
     sendJson({ type: 'llm', emotion: mapped.emotion, text: mapped.emoji });
     sendJson({ type: 'tts', state: 'start' });
     sendJson({ type: 'tts', state: 'sentence_start', text: cleanText });
@@ -483,16 +556,22 @@ export function attachXiaozhiConnection({
     if (!state.listening && state.audioFrames.length === 0) return;
 
     const frames = state.audioFrames;
-    state.audioFrames = [];
     state.listening = false;
-    state.hasVoiceEnergy = false;
+    resetListeningCapture();
 
     if (state.processing || frames.length < MIN_UTTERANCE_FRAMES) {
+      if (!state.processing) {
+        onEmotionChange?.('idle');
+        sendPelucheSync({ emotion: 'idle', listen_countdown_ms: 0 });
+      }
       return;
     }
 
     state.processing = true;
+    // Passage immédiat en mode Réflexion (yeux violets + 3 orbes) sur le simulateur ET l'ESP32-S3 !
     onEmotionChange?.('thinking');
+    sendPelucheSync({ emotion: 'thinking', listen_countdown_ms: 0 });
+    sendJson({ type: 'llm', emotion: 'thinking', text: '🤔' });
 
     try {
       const oggBuffer = packOpusFramesToOgg(frames, {
@@ -511,6 +590,8 @@ export function attachXiaozhiConnection({
       const transcript = String(sttRes?.text || '').trim();
       if (!transcript || ws.readyState !== 1) {
         onEmotionChange?.('idle');
+        sendPelucheSync({ emotion: 'idle', listen_countdown_ms: 0 });
+        sendJson({ type: 'llm', emotion: 'neutral', text: '🙂' });
         return;
       }
 
@@ -522,9 +603,14 @@ export function attachXiaozhiConnection({
           strict: Boolean(reply.strict || reply.emotion === 'serious'),
           lowBattery: Boolean(reply.lowBattery)
         });
+      } else if (ws.readyState === 1) {
+        onEmotionChange?.('idle');
+        sendPelucheSync({ emotion: 'idle', listen_countdown_ms: 0 });
       }
     } catch (err) {
       console.error(`[Xiaozhi ${deviceId}] Erreur traitement vocal:`, err.message);
+      onEmotionChange?.('idle');
+      sendPelucheSync({ emotion: 'idle', listen_countdown_ms: 0 });
       sendJson({
         type: 'alert',
         status: 'Erreur',
@@ -536,41 +622,85 @@ export function attachXiaozhiConnection({
     }
   }
 
-  function scheduleAutoSilenceCheck() {
-    clearSilenceTimer();
-    if (state.listenMode !== 'auto') return;
-    state.silenceTimer = setTimeout(() => {
-      if (state.listening && state.audioFrames.length >= MIN_UTTERANCE_FRAMES) {
-        finalizeUtterance();
+  async function evaluateVadChunk(chunk) {
+    if (!state.listening || state.processing || state.speaking || state.listenMode === 'manual') return;
+    state.vadRunning = true;
+    try {
+      const rms = await voiceEnergyMeter(chunk, {
+        sampleRate: state.clientSampleRate,
+        frameDurationMs: state.frameDurationMs
+      });
+      if (!state.listening || state.processing || state.speaking || rms === null || !Number.isFinite(rms)) return;
+
+      const now = Date.now();
+      const speechThreshold = Math.max(SPEECH_RMS_MIN, state.noiseFloor * 2.1);
+
+      if (rms >= speechThreshold) {
+        state.hasVoiceEnergy = true;
+        state.lastVoiceFrameAt = now;
+        if (state.countdownActive) {
+          state.countdownActive = false;
+          sendPelucheSync({ emotion: 'listening', listen_countdown_ms: 0 });
+        }
+      } else {
+        // Calibre en douceur le bruit ambiant de la pièce quand personne ne parle
+        if (!state.hasVoiceEnergy && state.noiseSamples < 10) {
+          state.noiseFloor = Math.min(450, Math.round(state.noiseFloor * 0.75 + rms * 0.25));
+          state.noiseSamples += 1;
+        }
+
+        if (state.hasVoiceEnergy) {
+          const silentMs = now - state.lastVoiceFrameAt;
+          const remainingMs = Math.max(0, silenceAutoSendMs - silentMs);
+          if (remainingMs <= 0) {
+            await finalizeUtterance();
+            return;
+          }
+          if (!state.countdownActive || now - state.lastCountdownSyncAt >= 650) {
+            state.countdownActive = true;
+            state.lastCountdownSyncAt = now;
+            sendPelucheSync({ emotion: 'listening', listen_countdown_ms: remainingMs });
+          }
+        } else if (now - state.listenStartedAt >= NO_SPEECH_TIMEOUT_MS) {
+          // L'utilisateur n'a rien dit pendant 6,5 s -> retour silencieux en veille (0 token dépensé)
+          state.listening = false;
+          resetListeningCapture();
+          onEmotionChange?.('idle');
+          sendPelucheSync({ emotion: 'idle', listen_countdown_ms: 0 });
+        }
       }
-    }, AUTO_SILENCE_STOP_MS);
+    } catch {
+      // ignore VAD glitch
+    } finally {
+      state.vadRunning = false;
+    }
   }
 
   ws.on('message', async (data, isBinary) => {
     if (isBinary) {
-      if (state.speaking) return; // Ignore les frames micro pendant la lecture TTS (anti-écho)
+      // CRITIQUE : ignore aussi les trames pendant state.processing pour ne jamais écraser Thinking !
+      if (state.speaking || state.processing) return;
       const { type, payload } = unwrapXiaozhiBinary(data, state.protocolVersion);
       if (type !== 0 || !payload.length) return;
 
       if (!state.listening) {
         state.listening = true;
-        state.audioFrames = [];
+        state.listenStartedAt = Date.now();
+        resetListeningCapture();
         onEmotionChange?.('listening');
+        sendPelucheSync({ emotion: 'listening', listen_countdown_ms: 0 });
       }
 
       if (state.audioFrames.length < MAX_UTTERANCE_FRAMES) {
         state.audioFrames.push(payload);
       }
 
-      // Heuristique VAD légère : les trames Opus contenant de la voix font typiquement > 14 octets (DTX/silence <= 10 octets)
-      if (payload.length > 14) {
-        state.hasVoiceEnergy = true;
-        state.lastVoiceFrameAt = Date.now();
-        if (state.listenMode === 'auto') {
-          scheduleAutoSilenceCheck();
+      if (state.listenMode !== 'manual') {
+        state.vadPendingFrames.push(payload);
+        if (state.vadPendingFrames.length >= VAD_CHUNK_FRAMES && !state.vadRunning) {
+          const chunk = state.vadPendingFrames.splice(0, state.vadPendingFrames.length);
+          evaluateVadChunk(chunk);
         }
-      } else if (state.listenMode === 'auto' && state.hasVoiceEnergy && !state.silenceTimer) {
-        scheduleAutoSilenceCheck();
       }
 
       if (state.audioFrames.length >= MAX_UTTERANCE_FRAMES) {
@@ -616,23 +746,24 @@ export function attachXiaozhiConnection({
 
       case 'listen': {
         const listenState = String(msg.state || '').toLowerCase();
-        if (msg.mode) state.listenMode = String(msg.mode).toLowerCase();
+        state.listenMode = msg.mode ? String(msg.mode).toLowerCase() : 'auto';
 
         if (listenState === 'start') {
           abortCurrentTts();
-          clearSilenceTimer();
           state.listening = true;
-          state.audioFrames = [];
-          state.hasVoiceEnergy = false;
+          state.listenStartedAt = Date.now();
+          resetListeningCapture();
           onEmotionChange?.('listening');
+          sendPelucheSync({ emotion: 'listening', listen_countdown_ms: 0 });
         } else if (listenState === 'stop') {
           await finalizeUtterance();
         } else if (listenState === 'detect') {
           // Mot de réveil détecté ("Hi ESP" / "Hello Xiaozhi") -> salutation courte ou prêt à écouter
           abortCurrentTts();
           state.listening = false;
-          state.audioFrames = [];
+          resetListeningCapture();
           onEmotionChange?.('happy');
+          sendPelucheSync({ emotion: 'happy', listen_countdown_ms: 0 });
           sendJson({ type: 'llm', emotion: 'happy', text: '😄' });
         }
         break;
@@ -640,9 +771,8 @@ export function attachXiaozhiConnection({
 
       case 'abort': {
         abortCurrentTts();
-        clearSilenceTimer();
         state.listening = false;
-        state.audioFrames = [];
+        resetListeningCapture();
         break;
       }
 

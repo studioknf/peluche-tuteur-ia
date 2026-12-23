@@ -4700,26 +4700,6 @@
         if (drawAccBehind) drawEquippedAccessory(now, equippedId);
         drawEyes(now, appState.emotion);
         if (!drawAccBehind) drawEquippedAccessory(now, equippedId);
-
-        // Micro-capsule de statut WatchOS en bas de l'écran
-        const strictTag = appState.strict || appState.boss.active || appState.raid.active ? ' • STRICT' : '';
-        const tiredTag = appState.emotion === 'idle' && appState.battery <= 10 ? ' • FATIGUÉ' : '';
-        const modeHud = appState.pomodoro.running ? 'FOCUS' : appState.mode.toUpperCase();
-        const hudText = `${modeHud} • ${appState.emotion.toUpperCase()}${tiredTag}${strictTag}`;
-        ctx.save();
-        ctx.font = `600 10.5px ${SF_FONT}`;
-        const pillW = Math.min(240, ctx.measureText(hudText).width + 22);
-        ctx.fillStyle = appState.emotion === 'serious' ? 'rgba(60, 10, 16, 0.72)' : 'rgba(28, 28, 30, 0.72)';
-        ctx.strokeStyle = appState.emotion === 'serious' ? 'rgba(255, 69, 58, 0.35)' : 'rgba(255, 255, 255, 0.09)';
-        ctx.lineWidth = 1;
-        drawRoundedRect(180 - pillW / 2, 314, pillW, 22, 11);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = appState.emotion === 'serious' ? '#ff6961' : 'rgba(235, 235, 245, 0.78)';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(hudText, 180, 325.5);
-        ctx.restore();
       }
 
       drawMainMenu(now);

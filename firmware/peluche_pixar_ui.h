@@ -87,11 +87,19 @@ public:
         Emotion next = MapEmotionName(emotion);
         {
             DisplayLockGuard lock(this);
+            if (next == Emotion::Thinking) {
+                thinking_guard_until_ms_ = lv_tick_get() + 15000;
+                countdown_end_ms_ = 0;
+            } else {
+                thinking_guard_until_ms_ = 0;
+                if (next != Emotion::Listening) countdown_end_ms_ = 0;
+            }
             if (next != emotion_) {
                 emotion_ = next;
                 ApplyEmotionVisuals();
                 ApplySkinVisuals();
             }
+            UpdateCountdownLabel();
         }
         return true;
     }
@@ -101,8 +109,9 @@ public:
         std::string s(status);
         DisplayLockGuard lock(this);
         status_text_ = s;
+        uint32_t now_ms = lv_tick_get();
 
-        // Détecte automatiquement les états locaux Xiaozhi (Écoute / Connexion / Veille / Wi-Fi)
+        // Détecte automatiquement les états locaux Xiaozhi (Écoute / Connexion / Parole / Veille / Wi-Fi)
         std::string lower = s;
         for (auto& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 
@@ -114,12 +123,25 @@ public:
             ShowSystemNotice(s.c_str(), 0); // Reste visible pendant la config Wi-Fi !
         } else if (lower.find("cout") != std::string::npos || lower.find("listen") != std::string::npos) {
             HideSystemNotice();
-            if (emotion_ != Emotion::Listening) {
-                emotion_ = Emotion::Listening;
+            // Si on attend déjà la réponse IA (Thinking), ne pas repasser en Écoute prématurément
+            if (!(emotion_ == Emotion::Thinking && now_ms < thinking_guard_until_ms_)) {
+                if (emotion_ != Emotion::Listening) {
+                    emotion_ = Emotion::Listening;
+                    ApplyEmotionVisuals();
+                    ApplySkinVisuals();
+                }
+            }
+        } else if (lower.find("parl") != std::string::npos || lower.find("speak") != std::string::npos) {
+            HideSystemNotice();
+            thinking_guard_until_ms_ = 0;
+            countdown_end_ms_ = 0;
+            if (emotion_ == Emotion::Listening || emotion_ == Emotion::Thinking) {
+                emotion_ = strict_mode_ ? Emotion::Serious : Emotion::Happy;
                 ApplyEmotionVisuals();
                 ApplySkinVisuals();
             }
         } else if (lower.find("connect") != std::string::npos || lower.find("r\xc3\xa9""fl") != std::string::npos) {
+            countdown_end_ms_ = 0;
             if (emotion_ != Emotion::Thinking) {
                 emotion_ = Emotion::Thinking;
                 ApplyEmotionVisuals();
@@ -128,13 +150,19 @@ public:
         } else if (lower.find("veille") != std::string::npos || lower.find("standby") != std::string::npos ||
                    lower.find("pr\xc3\xaa""t") != std::string::npos) {
             HideSystemNotice();
+            countdown_end_ms_ = 0;
+            // Garde l'animation Réflexion (violet) active après StopListening() le temps que le serveur réponde !
+            if (emotion_ == Emotion::Thinking && now_ms < thinking_guard_until_ms_) {
+                UpdateCountdownLabel();
+                return;
+            }
             if (emotion_ == Emotion::Listening || emotion_ == Emotion::Thinking) {
                 emotion_ = strict_mode_ ? Emotion::Serious : Emotion::Idle;
                 ApplyEmotionVisuals();
                 ApplySkinVisuals();
             }
         }
-        UpdateHudPill();
+        UpdateCountdownLabel();
     }
 
     void SetChatMessage(const char* role, const char* content) override {
@@ -182,6 +210,8 @@ private:
     int menu_page_ = 0;
     uint32_t last_menu_activity_ms_ = 0;
     uint32_t notice_hide_at_ms_ = 0;
+    uint32_t countdown_end_ms_ = 0;
+    uint32_t thinking_guard_until_ms_ = 0;
 
     // Animation
     uint32_t tick_ = 0;
@@ -238,9 +268,8 @@ private:
     lv_obj_t* serious_lid_l_ = nullptr;
     lv_obj_t* serious_lid_r_ = nullptr;
 
-    // Micro-capsule statut WatchOS en bas
-    lv_obj_t* hud_pill_ = nullptr;
-    lv_obj_t* hud_label_ = nullptr;
+    // Texte minimaliste "Envoi dans X.X s" affiché UNIQUEMENT pendant le silence d'écoute
+    lv_obj_t* countdown_label_ = nullptr;
 
     // Carte notice système (Wi-Fi 192.168.4.1 / erreurs)
     lv_obj_t* notice_card_ = nullptr;
@@ -397,16 +426,13 @@ private:
         lv_obj_add_flag(skin_front_img_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(skin_front_img_, LV_OBJ_FLAG_CLICKABLE);
 
-        // 9. Micro-capsule statut WatchOS en bas
-        hud_pill_ = MakeBox(face_root_, 90, 314, 180, 24, 0x1C1C1E, 12);
-        lv_obj_set_style_bg_opa(hud_pill_, LV_OPA_80, 0);
-        lv_obj_set_style_border_width(hud_pill_, 1, 0);
-        lv_obj_set_style_border_color(hud_pill_, lv_color_hex(0x3A3A3C), 0);
-
-        hud_label_ = lv_label_create(hud_pill_);
-        lv_obj_set_style_text_color(hud_label_, lv_color_hex(0xEBEBF5), 0);
-        lv_obj_center(hud_label_);
-        lv_label_set_text(hud_label_, "LIBRE • PRÊT");
+        // 9. Texte discret "Envoi dans X.X s" (visible uniquement pendant le silence en mode écoute)
+        countdown_label_ = lv_label_create(face_root_);
+        lv_obj_set_style_text_color(countdown_label_, lv_color_hex(0xD2F4FF), 0);
+        lv_label_set_text(countdown_label_, "");
+        lv_obj_align(countdown_label_, LV_ALIGN_BOTTOM_MID, 0, -24);
+        lv_obj_add_flag(countdown_label_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(countdown_label_, LV_OBJ_FLAG_CLICKABLE);
     }
 
     lv_obj_t* CreateWatchTile(lv_obj_t* parent, int x, int y, uint32_t badge_color,
@@ -743,7 +769,7 @@ private:
             lv_obj_remove_flag(serious_lid_l_, LV_OBJ_FLAG_HIDDEN);
             lv_obj_remove_flag(serious_lid_r_, LV_OBJ_FLAG_HIDDEN);
         }
-        UpdateHudPill();
+        UpdateCountdownLabel();
     }
 
     void ApplySkinVisuals() {
@@ -782,32 +808,24 @@ private:
         lv_obj_remove_flag(target, LV_OBJ_FLAG_HIDDEN);
     }
 
-    void UpdateHudPill() {
-        if (!hud_label_ || !hud_pill_) return;
-        const char* emo = "IDLE";
-        if (emotion_ == Emotion::Happy) emo = "HAPPY";
-        else if (emotion_ == Emotion::Thinking) emo = "REFLEXION";
-        else if (emotion_ == Emotion::Listening) emo = "ECOUTE";
-        else if (emotion_ == Emotion::Surprised) emo = "SURPRIS";
-        else if (emotion_ == Emotion::Serious) emo = "SERIOUS";
-
-        char buf[64];
-        std::snprintf(buf, sizeof(buf), "%s • %s", mode_label_.c_str(), emo);
-        lv_label_set_text(hud_label_, buf);
-
-        if (emotion_ == Emotion::Serious) {
-            lv_obj_set_style_bg_color(hud_pill_, lv_color_hex(0x3B0A10), 0);
-            lv_obj_set_style_border_color(hud_pill_, lv_color_hex(0xFF453A), 0);
-            lv_obj_set_style_text_color(hud_label_, lv_color_hex(0xFF8A84), 0);
+    void UpdateCountdownLabel() {
+        if (!countdown_label_) return;
+        uint32_t now_ms = lv_tick_get();
+        if (emotion_ == Emotion::Listening && countdown_end_ms_ > now_ms) {
+            uint32_t rem_ms = countdown_end_ms_ - now_ms;
+            int tenths = static_cast<int>((rem_ms + 50) / 100);
+            char buf[32];
+            std::snprintf(buf, sizeof(buf), "Envoi dans %d.%d s", tenths / 10, tenths % 10);
+            lv_label_set_text(countdown_label_, buf);
+            lv_obj_remove_flag(countdown_label_, LV_OBJ_FLAG_HIDDEN);
         } else {
-            lv_obj_set_style_bg_color(hud_pill_, lv_color_hex(0x1C1C1E), 0);
-            lv_obj_set_style_border_color(hud_pill_, lv_color_hex(0x3A3A3C), 0);
-            lv_obj_set_style_text_color(hud_label_, lv_color_hex(0xEBEBF5), 0);
+            lv_obj_add_flag(countdown_label_, LV_OBJ_FLAG_HIDDEN);
         }
     }
 
     void ApplyServerSyncJson(cJSON* root) {
         DisplayLockGuard lock(this);
+        uint32_t now_ms = lv_tick_get();
         cJSON* acc = cJSON_GetObjectItem(root, "accessory");
         if (cJSON_IsString(acc)) {
             skin_index_ = FindPelucheSkinIndex(acc->valuestring);
@@ -825,9 +843,22 @@ private:
         cJSON* lvl = cJSON_GetObjectItem(root, "level");
         if (cJSON_IsNumber(lvl)) level_ = lvl->valueint;
 
+        cJSON* cd = cJSON_GetObjectItem(root, "listen_countdown_ms");
+        if (cJSON_IsNumber(cd)) {
+            int ms = cd->valueint;
+            countdown_end_ms_ = ms > 0 ? (now_ms + static_cast<uint32_t>(ms)) : 0;
+        }
+
         cJSON* emo = cJSON_GetObjectItem(root, "emotion");
         if (cJSON_IsString(emo)) {
             emotion_ = MapEmotionName(emo->valuestring);
+            if (emotion_ == Emotion::Thinking) {
+                thinking_guard_until_ms_ = now_ms + 15000;
+                countdown_end_ms_ = 0;
+            } else {
+                thinking_guard_until_ms_ = 0;
+                if (emotion_ != Emotion::Listening) countdown_end_ms_ = 0;
+            }
         }
 
         if (menu_header_label_) {
@@ -896,6 +927,9 @@ private:
                     lv_obj_set_height(eq_bars_[i], bh);
                     lv_obj_set_y(eq_bars_[i], 266 - bh / 2);
                 }
+                if ((tick_ % 3) == 0) {
+                    UpdateCountdownLabel();
+                }
             }
         } else if (emotion_ == Emotion::Thinking) {
             float glance = std::tanh(std::sin(tick_ * 0.06f) * 2.0f);
@@ -947,9 +981,21 @@ private:
                 return;
             }
 
-            // Tap court sur le visage -> active/arrête l'écoute micro (comme le bouton BOOT !)
+            // Tap court sur le visage :
+            // - Si déjà en écoute -> envoie immédiatement la parole (StopListening) et bascule en Réflexion (violet) !
+            // - Sinon -> démarre l'écoute (ou interrompt la parole en cours) via ToggleChatState().
             if (std::abs(dx) < 26 && std::abs(dy) < 26) {
-                Application::GetInstance().ToggleChatState();
+                auto& app = Application::GetInstance();
+                if (app.GetDeviceState() == kDeviceStateListening) {
+                    countdown_end_ms_ = 0;
+                    thinking_guard_until_ms_ = lv_tick_get() + 15000;
+                    emotion_ = Emotion::Thinking;
+                    ApplyEmotionVisuals();
+                    ApplySkinVisuals();
+                    app.StopListening();
+                } else {
+                    app.ToggleChatState();
+                }
             }
         }
     }
@@ -964,7 +1010,7 @@ private:
     void CloseWatchMenu() {
         menu_open_ = false;
         lv_obj_add_flag(menu_root_, LV_OBJ_FLAG_HIDDEN);
-        UpdateHudPill();
+        UpdateCountdownLabel();
     }
 
     void SwitchMenuPage(int page) {

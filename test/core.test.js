@@ -1990,11 +1990,18 @@ test('Passerelle matérielle Xiaozhi-ESP32 : Ogg/Opus RAM, /xiaozhi/ota (auth DE
     }
   };
   const fakeOpusReplyFrames = [Buffer.from([0xfc, 0x01, 0x02, 0x03]), Buffer.from([0xfc, 0x04, 0x05, 0x06])];
+  let vadCallIdx = 0;
   const instance = createTuteurServer({
     dbPath: ':memory:',
     provider: createMockProvider(),
     ttsProvider: fakeTts,
     xiaozhiAudioConverter: async () => fakeOpusReplyFrames,
+    xiaozhiVoiceEnergyMeter: async () => {
+      vadCallIdx += 1;
+      // 1er lot = voix forte (2500 RMS), lots suivants = silence ambiant (60 RMS)
+      return vadCallIdx === 1 ? 2500 : 60;
+    },
+    xiaozhiSilenceAutoSendMs: 80,
     deviceToken: 'esp32-secret-token',
     maxRequests: 50
   });
@@ -2094,10 +2101,40 @@ test('Passerelle matérielle Xiaozhi-ESP32 : Ogg/Opus RAM, /xiaozhi/ota (auth DE
     });
 
     assert.ok(espMessages.some((m) => m.type === 'stt' && m.text.length > 0), 'L ESP32 doit recevoir la transcription stt');
-    assert.ok(espMessages.some((m) => m.type === 'llm' && m.emotion), 'L ESP32 doit recevoir l émotion llm');
+    assert.ok(
+      espMessages.some((m) => m.type === 'custom' && m.payload?.peluche_sync === true && m.payload?.emotion === 'thinking'),
+      'L ESP32 doit recevoir emotion=thinking immédiatement à la fin d écoute'
+    );
+    assert.ok(espMessages.some((m) => m.type === 'llm' && m.emotion === 'thinking'), 'L ESP32 doit recevoir llm thinking');
     assert.ok(espMessages.some((m) => m.type === 'tts' && m.state === 'sentence_start' && m.text.length > 0));
     assert.equal(espBinary.length, 2, 'L ESP32 doit recevoir les 2 trames audio binaires Opus');
     assert.ok(mirrorEvents.some((m) => m.type === 'tutor_reply'), 'Le simulateur /ws doit recevoir la réponse en miroir');
+
+    // Vérifie le mode écoute mains libres 'auto' (VAD RMS -> compte à rebours -> envoi auto -> thinking -> réponse sans listen:stop)
+    const beforeTtsStops = espMessages.filter((m) => m.type === 'tts' && m.state === 'stop').length;
+    espWs.send(JSON.stringify({ session_id: helloAck.session_id, type: 'listen', state: 'start', mode: 'auto' }));
+    // Lot 1 (5 trames = voix forte 2500 RMS)
+    for (let i = 0; i < 5; i++) espWs.send(fakeFrames[i % fakeFrames.length], { binary: true });
+    await new Promise((r) => setTimeout(r, 25));
+    // Lot 2 (5 trames = silence 60 RMS -> déclenche listen_countdown_ms)
+    for (let i = 0; i < 5; i++) espWs.send(fakeFrames[i % fakeFrames.length], { binary: true });
+    await new Promise((r) => setTimeout(r, 95));
+    // Lot 3 (5 trames = silence après 80ms -> déclenche envoi automatique SANS listen:stop !)
+    for (let i = 0; i < 5; i++) espWs.send(fakeFrames[i % fakeFrames.length], { binary: true });
+
+    await new Promise((resolve, reject) => {
+      const deadline = Date.now() + 3000;
+      const check = () => {
+        if (espMessages.filter((m) => m.type === 'tts' && m.state === 'stop').length > beforeTtsStops) return resolve();
+        if (Date.now() > deadline) return reject(new Error('Timeout attente envoi auto VAD RMS Xiaozhi'));
+        setTimeout(check, 25);
+      };
+      check();
+    });
+    assert.ok(
+      espMessages.some((m) => m.type === 'custom' && Number(m.payload?.listen_countdown_ms) > 0),
+      'Le compte à rebours listen_countdown_ms doit être envoyé pendant le silence'
+    );
 
     espWs.close();
     mirrorWs.close();

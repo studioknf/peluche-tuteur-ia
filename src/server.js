@@ -603,6 +603,8 @@ export function createTuteurServer(options = {}) {
       provider,
       ttsProvider,
       audioConverter: options.xiaozhiAudioConverter,
+      voiceEnergyMeter: options.xiaozhiVoiceEnergyMeter,
+      silenceAutoSendMs: options.xiaozhiSilenceAutoSendMs,
       getTtsConfig: () => getSavedTtsConfig(db),
       getKnownProfileNames: () => listProfiles(db).map((p) => p.name).filter(Boolean),
       getSyncState: buildXiaozhiSyncPayload,
