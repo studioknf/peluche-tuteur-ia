@@ -2,9 +2,11 @@
 
 #include "display/lcd_display.h"
 #include "application.h"
+#include "wifi_board.h"
 #include "peluche_skins_data.h"
 
 #include <cJSON.h>
+#include <esp_app_desc.h>
 #include <lvgl.h>
 #include <algorithm>
 #include <cctype>
@@ -92,10 +94,13 @@ public:
         BuildShopBarLayer(screen);
         BuildCoursesLayer(screen);
         BuildBreathingLayer(screen);
+        BuildSettingsLayer(screen);
         BuildSystemNoticeLayer(screen);
 
+        ApplyVolumeToHardware(volume_);
         ApplyEmotionVisuals();
         ApplySkinVisuals();
+        UpdateStopButtonVisibility();
         UpdateMenuStatusBar();
         UpdateActiveTileHighlights();
 
@@ -141,12 +146,23 @@ public:
                               lower.find("192.168") != std::string::npos || lower.find("point d'acc") != std::string::npos ||
                               lower.find("config") != std::string::npos);
 
+        bool is_ota_status = (lower.find("upgrad") != std::string::npos || lower.find("mise") != std::string::npos ||
+                              lower.find("t\xc3\xa9""l\xc3\xa9""charg") != std::string::npos || lower.find("%") != std::string::npos);
+
         if (is_wifi_setup) {
             wifi_connected_ = false;
+            ShowSystemNotice(s.c_str(), 0);
+        } else if (is_ota_status) {
             ShowSystemNotice(s.c_str(), 0);
         } else if (lower.find("cout") != std::string::npos || lower.find("listen") != std::string::npos) {
             wifi_connected_ = true;
             HideSystemNotice();
+            // Sécurité anti-monologue : si écran éteint OU veille silencieuse sans demande explicite -> coupe aussitôt !
+            auto* bl = Board::GetInstance().GetBacklight();
+            if ((bl && bl->brightness() == 0) || (!discussion_active_ && !wake_listen_pending_)) {
+                Application::GetInstance().StopListening();
+                return;
+            }
             if (!(emotion_ == Emotion::Thinking && now_ms < thinking_guard_until_ms_)) {
                 if (emotion_ != Emotion::Listening) {
                     emotion_ = Emotion::Listening;
@@ -159,6 +175,7 @@ public:
             HideSystemNotice();
             thinking_guard_until_ms_ = 0;
             countdown_end_ms_ = 0;
+            wake_listen_pending_ = false;
             if (emotion_ == Emotion::Listening || emotion_ == Emotion::Thinking) {
                 emotion_ = strict_mode_ ? Emotion::Serious : Emotion::Happy;
                 ApplyEmotionVisuals();
@@ -176,6 +193,7 @@ public:
             wifi_connected_ = true;
             HideSystemNotice();
             countdown_end_ms_ = 0;
+            wake_listen_pending_ = false;
             if (emotion_ == Emotion::Thinking && now_ms < thinking_guard_until_ms_) {
                 UpdateCountdownLabel();
                 UpdateMenuStatusBar();
@@ -188,6 +206,7 @@ public:
             }
         }
         UpdateCountdownLabel();
+        UpdateStopButtonVisibility();
         UpdateMenuStatusBar();
     }
 
@@ -228,13 +247,21 @@ private:
         Xp,
         Shop,
         Courses,
-        Breathing
+        Breathing,
+        Settings
     };
 
     // --- État métier synchronisé avec peluche.lifedeck.fr ---
     Emotion emotion_ = Emotion::Idle;
     std::string active_mode_ = "libre";
     std::string status_text_ = "VEILLE";
+    std::string companion_name_ = "Peluche";
+    std::string ota_version_ = "";
+    std::string ota_url_ = "";
+    int volume_ = 55; // Volume doux par défaut (fini le haut-parleur à 100 % !)
+    bool discussion_active_ = false; // Veille silencieuse par défaut : zéro monologue !
+    bool wake_listen_pending_ = false;
+    int settings_page_ = 0;
     int skin_index_ = 0;
     int shop_preview_index_ = 0;
     int xp_ = 0;
@@ -307,9 +334,10 @@ private:
     lv_obj_t* think_lid_r_ = nullptr;
     lv_obj_t* think_orbs_[3] = {nullptr, nullptr, nullptr};
 
-    // Égaliseur Listening + Texte "Envoi dans X.X s"
+    // Égaliseur Listening + Texte "Envoi dans X.X s" + Bouton rouge Stop (visible uniquement en discussion active)
     lv_obj_t* eq_bars_[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
     lv_obj_t* countdown_label_ = nullptr;
+    lv_obj_t* stop_discussion_btn_ = nullptr;
 
     // Yeux Surprised (Sprites HD Pixar ✦ ✦ + bouche ovale dorée)
     lv_obj_t* star_eye_l_ = nullptr;
@@ -334,8 +362,10 @@ private:
     lv_obj_t* menu_clock_label_ = nullptr;
     lv_obj_t* menu_page_0_ = nullptr;
     lv_obj_t* menu_page_1_ = nullptr;
+    lv_obj_t* menu_page_2_ = nullptr;
     lv_obj_t* menu_dot_0_ = nullptr;
     lv_obj_t* menu_dot_1_ = nullptr;
+    lv_obj_t* menu_dot_2_ = nullptr;
 
     struct TileRefs {
         const char* id;
@@ -377,6 +407,20 @@ private:
     lv_obj_t* breath_ring_ = nullptr;
     lv_obj_t* breath_phase_label_ = nullptr;
     lv_obj_t* breath_timer_label_ = nullptr;
+
+    // Sous-écran Paramètres (Page 1 : Volume + Nom peluche | Page 2 : Wi-Fi + Mise à jour logicielle)
+    lv_obj_t* settings_root_ = nullptr;
+    lv_obj_t* settings_header_label_ = nullptr;
+    lv_obj_t* settings_page_0_ = nullptr;
+    lv_obj_t* settings_page_1_ = nullptr;
+    lv_obj_t* settings_vol_label_ = nullptr;
+    lv_obj_t* settings_vol_fill_ = nullptr;
+    lv_obj_t* settings_name_label_ = nullptr;
+    lv_obj_t* settings_wifi_label_ = nullptr;
+    lv_obj_t* settings_model_label_ = nullptr;
+    lv_obj_t* settings_ver_label_ = nullptr;
+    lv_obj_t* settings_ota_btn_ = nullptr;
+    lv_obj_t* settings_ota_btn_lbl_ = nullptr;
 
     static Emotion MapEmotionName(const char* name) {
         if (!name) return Emotion::Idle;
@@ -555,13 +599,20 @@ private:
         lv_obj_add_flag(skin_front_img_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(skin_front_img_, LV_OBJ_FLAG_CLICKABLE);
 
-        // Texte discret "Envoi dans X.X s" (visible UNIQUEMENT pendant le silence en mode écoute)
+        // Texte discret "Envoi dans X.X s" (au-dessus du bouton Stop pendant le silence d'écoute)
         countdown_label_ = lv_label_create(face_root_);
         lv_obj_set_style_text_color(countdown_label_, lv_color_hex(0xD2F4FF), 0);
         lv_label_set_text(countdown_label_, "");
-        lv_obj_align(countdown_label_, LV_ALIGN_BOTTOM_MID, 0, -24);
+        lv_obj_align(countdown_label_, LV_ALIGN_BOTTOM_MID, 0, -56);
         lv_obj_add_flag(countdown_label_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(countdown_label_, LV_OBJ_FLAG_CLICKABLE);
+
+        // Bouton rouge Stop (visible UNIQUEMENT quand le mode Discussion est activé)
+        stop_discussion_btn_ = MakePillButton(face_root_, 126, 312, 108, 30, 0xFF3B30, "Stop", 0xFFFFFF, [](lv_event_t* e) {
+            auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
+            self->StopDiscussionSession();
+        }, this);
+        lv_obj_add_flag(stop_discussion_btn_, LV_OBJ_FLAG_HIDDEN);
     }
 
     // =========================================================================
@@ -656,14 +707,10 @@ private:
         lv_obj_remove_flag(menu_page_0_, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_flag(menu_page_0_, LV_OBJ_FLAG_EVENT_BUBBLE);
 
-        CreateWatchTile(menu_page_0_, "libre", 56, 80, 0x0A84FF, &peluche_ico_libre, "Libre", [](lv_event_t* e) {
+        CreateWatchTile(menu_page_0_, "libre", 56, 80, 0x0A84FF, &peluche_ico_libre, "Discussion", [](lv_event_t* e) {
             auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
             if (self->swipe_consumed_) return;
-            self->active_mode_ = "libre";
-            self->strict_mode_ = false;
-            self->emotion_ = Emotion::Idle;
-            self->TriggerServerAction("set_mode", "mode", "libre");
-            self->CloseOverlay();
+            self->StartDiscussionSession("libre");
         });
         CreateWatchTile(menu_page_0_, "cours", 188, 80, 0xBF5AF2, &peluche_ico_cours, "Cours", [](lv_event_t* e) {
             auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
@@ -673,11 +720,7 @@ private:
         CreateWatchTile(menu_page_0_, "histoire", 56, 186, 0x5E5CE6, &peluche_ico_histoire, "Histoire", [](lv_event_t* e) {
             auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
             if (self->swipe_consumed_) return;
-            self->active_mode_ = "histoire";
-            self->strict_mode_ = false;
-            self->emotion_ = Emotion::Happy;
-            self->TriggerServerAction("set_mode", "mode", "histoire");
-            self->CloseOverlay();
+            self->StartDiscussionSession("histoire");
         });
         CreateWatchTile(menu_page_0_, "xp", 188, 186, 0xFFD60A, &peluche_ico_xp, "Niveau XP", [](lv_event_t* e) {
             auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
@@ -704,9 +747,12 @@ private:
             if (self->swipe_consumed_) return;
             self->active_mode_ = "quiz";
             self->strict_mode_ = true;
+            self->discussion_active_ = true;
             self->emotion_ = Emotion::Serious;
             self->TriggerServerAction("start_defi", nullptr, nullptr);
             self->CloseOverlay();
+            auto& app = Application::GetInstance();
+            if (app.GetDeviceState() == kDeviceStateIdle) app.ToggleChatState();
         });
         CreateWatchTile(menu_page_1_, "focus", 56, 186, 0xFF453A, &peluche_ico_focus, "Focus", [](lv_event_t* e) {
             auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
@@ -721,8 +767,23 @@ private:
             self->OpenBreathingOverlay();
         });
 
-        // Flèches latérales Page 1 <-> Page 2
-        auto makeChevron = [&](int x, const char* txt) {
+        // --- Page 3 : Paramètres (Son, Wi-Fi, Nom peluche, Mise à jour logicielle) ---
+        menu_page_2_ = lv_obj_create(menu_root_);
+        lv_obj_remove_style_all(menu_page_2_);
+        lv_obj_set_pos(menu_page_2_, 0, 0);
+        lv_obj_set_size(menu_page_2_, 360, 360);
+        lv_obj_add_flag(menu_page_2_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(menu_page_2_, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_flag(menu_page_2_, LV_OBJ_FLAG_EVENT_BUBBLE);
+
+        CreateWatchTile(menu_page_2_, "settings", 122, 130, 0x8E8E93, &peluche_ico_settings, "Parametres", [](lv_event_t* e) {
+            auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
+            if (self->swipe_consumed_) return;
+            self->OpenSettingsOverlay();
+        });
+
+        // Flèches latérales Page 1 <-> Page 2 <-> Page 3
+        auto makeChevron = [&](int x, const char* txt, int delta) {
             lv_obj_t* b = lv_obj_create(menu_root_);
             lv_obj_remove_style_all(b);
             lv_obj_set_pos(b, x, 148);
@@ -732,17 +793,25 @@ private:
             lv_obj_set_style_text_color(l, lv_color_hex(0xAEAEB2), 0);
             lv_label_set_text(l, txt);
             lv_obj_center(l);
-            lv_obj_add_event_cb(b, [](lv_event_t* e) {
-                auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
-                self->SwitchMenuPage(self->menu_page_ == 0 ? 1 : 0);
-            }, LV_EVENT_CLICKED, this);
+            if (delta < 0) {
+                lv_obj_add_event_cb(b, [](lv_event_t* e) {
+                    auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
+                    self->SwitchMenuPage((self->menu_page_ + 2) % 3);
+                }, LV_EVENT_CLICKED, this);
+            } else {
+                lv_obj_add_event_cb(b, [](lv_event_t* e) {
+                    auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
+                    self->SwitchMenuPage((self->menu_page_ + 1) % 3);
+                }, LV_EVENT_CLICKED, this);
+            }
         };
-        makeChevron(6, "<");
-        makeChevron(310, ">");
+        makeChevron(6, "<", -1);
+        makeChevron(310, ">", 1);
 
-        // Points de pagination + pilule retour < en bas
-        menu_dot_0_ = MakeBox(menu_root_, 168, 294, 7, 7, 0xFFFFFF, 4);
-        menu_dot_1_ = MakeBox(menu_root_, 185, 294, 7, 7, 0x48484A, 4);
+        // 3 points de pagination + pilule retour < en bas
+        menu_dot_0_ = MakeBox(menu_root_, 161, 294, 7, 7, 0xFFFFFF, 4);
+        menu_dot_1_ = MakeBox(menu_root_, 177, 294, 7, 7, 0x48484A, 4);
+        menu_dot_2_ = MakeBox(menu_root_, 193, 294, 7, 7, 0x48484A, 4);
 
         MakePillButton(menu_root_, 146, 312, 68, 30, 0x2C2C2E, "<", 0xFFFFFF, [](lv_event_t* e) {
             auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
@@ -1015,6 +1084,137 @@ private:
         }, this);
     }
 
+    // =========================================================================
+    // 7. SOUS-ÉCRAN PARAMÈTRES (VOLUME, NOM PELUCHE, WI-FI, MAJ LOGICIELLE)
+    // =========================================================================
+    void BuildSettingsLayer(lv_obj_t* screen) {
+        settings_root_ = lv_obj_create(screen);
+        lv_obj_remove_style_all(settings_root_);
+        lv_obj_set_pos(settings_root_, 0, 0);
+        lv_obj_set_size(settings_root_, 360, 360);
+        lv_obj_set_style_bg_color(settings_root_, lv_color_hex(0x05060A), 0);
+        lv_obj_set_style_bg_opa(settings_root_, LV_OPA_COVER, 0);
+        lv_obj_add_flag(settings_root_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(settings_root_, LV_OBJ_FLAG_SCROLLABLE);
+
+        settings_header_label_ = lv_label_create(settings_root_);
+        lv_obj_set_style_text_color(settings_header_label_, lv_color_hex(0xAEAEB2), 0);
+        lv_label_set_text(settings_header_label_, "PARAMETRES  1/2");
+        lv_obj_align(settings_header_label_, LV_ALIGN_TOP_MID, 0, 34);
+
+        // Page 1 : Volume sonore + Nom personnalisé de la peluche
+        settings_page_0_ = lv_obj_create(settings_root_);
+        lv_obj_remove_style_all(settings_page_0_);
+        lv_obj_set_pos(settings_page_0_, 0, 0);
+        lv_obj_set_size(settings_page_0_, 360, 360);
+        lv_obj_remove_flag(settings_page_0_, LV_OBJ_FLAG_CLICKABLE);
+
+        // Carte Volume
+        lv_obj_t* vol_card = MakeBox(settings_page_0_, 54, 68, 252, 98, 0x1C1C1E, 20);
+        lv_obj_set_style_border_width(vol_card, 1, 0);
+        lv_obj_set_style_border_color(vol_card, lv_color_hex(0x38383C), 0);
+        settings_vol_label_ = lv_label_create(vol_card);
+        lv_obj_set_style_text_color(settings_vol_label_, lv_color_hex(0xFFFFFF), 0);
+        lv_label_set_text(settings_vol_label_, "Volume : 55%");
+        lv_obj_align(settings_vol_label_, LV_ALIGN_TOP_MID, 0, 10);
+
+        lv_obj_t* vol_track = MakeBox(vol_card, 64, 46, 124, 12, 0x2C2C2E, 6);
+        settings_vol_fill_ = MakeBox(vol_track, 0, 0, 68, 12, 0x0A84FF, 6);
+
+        MakePillButton(vol_card, 12, 34, 42, 36, 0x2C2C2E, "-", 0xFFFFFF, [](lv_event_t* e) {
+            auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
+            self->AdjustVolume(-10);
+        }, this);
+        MakePillButton(vol_card, 198, 34, 42, 36, 0x2C2C2E, "+", 0xFFFFFF, [](lv_event_t* e) {
+            auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
+            self->AdjustVolume(10);
+        }, this);
+
+        // Carte Nom de la peluche
+        lv_obj_t* name_card = MakeBox(settings_page_0_, 54, 176, 252, 94, 0x1C1C1E, 20);
+        lv_obj_set_style_border_width(name_card, 1, 0);
+        lv_obj_set_style_border_color(name_card, lv_color_hex(0x38383C), 0);
+        lv_obj_t* n_hdr = lv_label_create(name_card);
+        lv_obj_set_style_text_color(n_hdr, lv_color_hex(0xAEAEB2), 0);
+        lv_label_set_text(n_hdr, "Nom de la peluche");
+        lv_obj_align(n_hdr, LV_ALIGN_TOP_MID, 0, 10);
+
+        settings_name_label_ = lv_label_create(name_card);
+        lv_obj_set_style_text_color(settings_name_label_, lv_color_hex(0xFFFFFF), 0);
+        lv_label_set_text(settings_name_label_, "Peluche");
+        lv_obj_align(settings_name_label_, LV_ALIGN_BOTTOM_MID, 0, -22);
+
+        MakePillButton(name_card, 12, 40, 42, 36, 0x2C2C2E, "<", 0xFFFFFF, [](lv_event_t* e) {
+            auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
+            self->CycleCompanionName(-1);
+        }, this);
+        MakePillButton(name_card, 198, 40, 42, 36, 0x2C2C2E, ">", 0xFFFFFF, [](lv_event_t* e) {
+            auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
+            self->CycleCompanionName(1);
+        }, this);
+
+        // Page 2 : Wi-Fi + Mise à jour logicielle & Infos modèle
+        settings_page_1_ = lv_obj_create(settings_root_);
+        lv_obj_remove_style_all(settings_page_1_);
+        lv_obj_set_pos(settings_page_1_, 0, 0);
+        lv_obj_set_size(settings_page_1_, 360, 360);
+        lv_obj_add_flag(settings_page_1_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(settings_page_1_, LV_OBJ_FLAG_CLICKABLE);
+
+        // Carte Wi-Fi
+        lv_obj_t* wifi_card = MakeBox(settings_page_1_, 54, 68, 252, 74, 0x1C1C1E, 20);
+        lv_obj_set_style_border_width(wifi_card, 1, 0);
+        lv_obj_set_style_border_color(wifi_card, lv_color_hex(0x38383C), 0);
+        settings_wifi_label_ = lv_label_create(wifi_card);
+        lv_obj_set_style_text_color(settings_wifi_label_, lv_color_hex(0xFFFFFF), 0);
+        lv_label_set_text(settings_wifi_label_, "Wi-Fi : Connecte");
+        lv_obj_align(settings_wifi_label_, LV_ALIGN_LEFT_MID, 16, 0);
+
+        MakePillButton(wifi_card, 148, 20, 92, 34, 0x0A84FF, "Config", 0xFFFFFF, [](lv_event_t* e) {
+            auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
+            self->CloseOverlay();
+            self->ShowSystemNotice("Mode Wi-Fi active (192.168.4.1)", 0);
+            Application::GetInstance().Schedule([]() {
+                static_cast<WifiBoard&>(Board::GetInstance()).EnterWifiConfigMode();
+            });
+        }, this);
+
+        // Carte Mise à jour logicielle + Infos modèle
+        lv_obj_t* ota_card = MakeBox(settings_page_1_, 54, 150, 252, 126, 0x1C1C1E, 20);
+        lv_obj_set_style_border_width(ota_card, 1, 0);
+        lv_obj_set_style_border_color(ota_card, lv_color_hex(0x38383C), 0);
+
+        settings_model_label_ = lv_label_create(ota_card);
+        lv_obj_set_style_text_color(settings_model_label_, lv_color_hex(0xAEAEB2), 0);
+        lv_label_set_text(settings_model_label_, "Waveshare 1.85\" ESP32-S3");
+        lv_obj_align(settings_model_label_, LV_ALIGN_TOP_MID, 0, 12);
+
+        settings_ver_label_ = lv_label_create(ota_card);
+        lv_obj_set_style_text_color(settings_ver_label_, lv_color_hex(0xFFFFFF), 0);
+        lv_label_set_text(settings_ver_label_, "Logiciel : v2.6.0");
+        lv_obj_align(settings_ver_label_, LV_ALIGN_TOP_MID, 0, 36);
+
+        settings_ota_btn_ = MakePillButton(ota_card, 32, 74, 188, 36, 0x0A84FF, "Rechercher MAJ", 0xFFFFFF, [](lv_event_t* e) {
+            auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
+            self->HandleOtaButtonClick();
+        }, this);
+        settings_ota_btn_lbl_ = lv_obj_get_child(settings_ota_btn_, 0);
+
+        // Navigation Page 1/2 <-> Page 2/2 + Retour Menu
+        MakePillButton(settings_root_, 10, 152, 36, 44, 0x2C2C2E, "<", 0xFFFFFF, [](lv_event_t* e) {
+            auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
+            self->SwitchSettingsPage(self->settings_page_ == 0 ? 1 : 0);
+        }, this);
+        MakePillButton(settings_root_, 314, 152, 36, 44, 0x2C2C2E, ">", 0xFFFFFF, [](lv_event_t* e) {
+            auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
+            self->SwitchSettingsPage(self->settings_page_ == 0 ? 1 : 0);
+        }, this);
+        MakePillButton(settings_root_, 146, 304, 68, 30, 0x2C2C2E, "<", 0xFFFFFF, [](lv_event_t* e) {
+            auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
+            self->OpenMenuOverlay();
+        }, this);
+    }
+
     void BuildSystemNoticeLayer(lv_obj_t* screen) {
         notice_card_ = lv_obj_create(screen);
         lv_obj_remove_style_all(notice_card_);
@@ -1253,6 +1453,34 @@ private:
         cJSON* bat = cJSON_GetObjectItem(root, "battery");
         if (cJSON_IsNumber(bat)) battery_ = std::max(0, std::min(100, bat->valueint));
 
+        cJSON* disc = cJSON_GetObjectItem(root, "discussion_active");
+        if (cJSON_IsBool(disc)) {
+            bool next_disc = cJSON_IsTrue(disc);
+            if (discussion_active_ && !next_disc) {
+                // Arrêt demandé par la phrase code "STOP la discussion" -> coupe le micro !
+                Application::GetInstance().StopListening();
+            }
+            discussion_active_ = next_disc;
+            UpdateStopButtonVisibility();
+        }
+        cJSON* cname = cJSON_GetObjectItem(root, "companion_name");
+        if (cJSON_IsString(cname) && cname->valuestring[0]) {
+            companion_name_ = cname->valuestring;
+        }
+        cJSON* vol = cJSON_GetObjectItem(root, "volume");
+        if (cJSON_IsNumber(vol)) {
+            int nv = std::max(10, std::min(100, vol->valueint));
+            if (nv != volume_) {
+                volume_ = nv;
+                ApplyVolumeToHardware(volume_);
+            }
+        }
+        cJSON* ov = cJSON_GetObjectItem(root, "ota_version");
+        if (cJSON_IsString(ov)) ota_version_ = ov->valuestring;
+        cJSON* ou = cJSON_GetObjectItem(root, "ota_url");
+        if (cJSON_IsString(ou)) ota_url_ = ou->valuestring;
+        if (overlay_ == ActiveOverlay::Settings) RefreshSettingsUi();
+
         cJSON* ep = cJSON_GetObjectItem(root, "epoch_s");
         if (cJSON_IsNumber(ep) && ep->valuedouble > 1700000000.0) {
             synced_epoch_s_ = static_cast<int64_t>(ep->valuedouble);
@@ -1336,7 +1564,7 @@ private:
             if (now_ms - last_overlay_activity_ms_ > 20000) CloseOverlay();
             return;
         }
-        if (overlay_ == ActiveOverlay::Xp || overlay_ == ActiveOverlay::Courses) {
+        if (overlay_ == ActiveOverlay::Xp || overlay_ == ActiveOverlay::Courses || overlay_ == ActiveOverlay::Settings) {
             if (now_ms - last_overlay_activity_ms_ > 30000) CloseOverlay();
             return;
         }
@@ -1477,7 +1705,11 @@ private:
                 return;
             }
 
-            // Tap court sur le visage : envoie si en écoute (StopListening), sinon ToggleChatState
+            // Tap court sur le visage :
+            // - Si Discussion active et en écoute -> envoie immédiatement la parole (StopListening) et passe en violet.
+            // - Si Discussion active et veille -> démarre l'écoute.
+            // - Si Veille silencieuse (discussion_active_ == false) -> ouvre 1 écoute phrase-code ("C'est parti mon ami")
+            //   SANS jamais lancer de monologue automatique !
             if (std::abs(dx) < 30 && std::abs(dy) < 30) {
                 auto& app = Application::GetInstance();
                 if (app.GetDeviceState() == kDeviceStateListening) {
@@ -1488,6 +1720,10 @@ private:
                     ApplySkinVisuals();
                     app.StopListening();
                 } else {
+                    if (!discussion_active_) {
+                        wake_listen_pending_ = true;
+                        ShowSystemNotice("Dites \"C'est parti mon ami\" ou glissez bas", 2600);
+                    }
                     app.ToggleChatState();
                 }
             }
@@ -1509,7 +1745,7 @@ private:
             int dy = end_pt.y - press_pt_.y;
             if (std::abs(dx) > 40 && std::abs(dx) > std::abs(dy)) {
                 swipe_consumed_ = true;
-                SwitchMenuPage(dx < 0 ? 1 : 0);
+                SwitchMenuPage((menu_page_ + (dx < 0 ? 1 : 2)) % 3);
             } else if (dy < -48 && std::abs(dy) > std::abs(dx)) {
                 swipe_consumed_ = true;
                 CloseOverlay();
@@ -1518,14 +1754,60 @@ private:
     }
 
     // =========================================================================
-    // NAVIGATION ENTRE LES OVERLAYS WATCHOS
+    // NAVIGATION ENTRE LES OVERLAYS WATCHOS & GESTION DISCUSSION / PARAMÈTRES
     // =========================================================================
+    void ApplyVolumeToHardware(int vol) {
+        int clamped = std::max(10, std::min(100, vol));
+        auto* codec = Board::GetInstance().GetAudioCodec();
+        if (codec) codec->SetOutputVolume(clamped);
+    }
+
+    void UpdateStopButtonVisibility() {
+        if (!stop_discussion_btn_) return;
+        if (discussion_active_ && overlay_ == ActiveOverlay::None) {
+            lv_obj_remove_flag(stop_discussion_btn_, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(stop_discussion_btn_, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+
+    void StartDiscussionSession(const char* mode) {
+        active_mode_ = mode;
+        strict_mode_ = false;
+        discussion_active_ = true;
+        wake_listen_pending_ = false;
+        emotion_ = (std::strcmp(mode, "histoire") == 0) ? Emotion::Happy : Emotion::Idle;
+        TriggerServerAction("start_discussion", "mode", mode);
+        CloseOverlay();
+        auto& app = Application::GetInstance();
+        if (app.GetDeviceState() == kDeviceStateIdle) {
+            app.ToggleChatState();
+        }
+    }
+
+    void StopDiscussionSession() {
+        discussion_active_ = false;
+        wake_listen_pending_ = false;
+        strict_mode_ = false;
+        countdown_end_ms_ = 0;
+        thinking_guard_until_ms_ = 0;
+        emotion_ = Emotion::Idle;
+        auto& app = Application::GetInstance();
+        app.AbortSpeaking(kAbortReasonNone);
+        app.StopListening();
+        TriggerServerAction("stop_discussion", nullptr, nullptr);
+        ApplyEmotionVisuals();
+        ApplySkinVisuals();
+        UpdateStopButtonVisibility();
+    }
+
     void HideAllOverlays() {
         lv_obj_add_flag(menu_root_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(xp_root_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(shop_bar_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(courses_root_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(breath_root_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(settings_root_, LV_OBJ_FLAG_HIDDEN);
     }
 
     void CloseOverlay() {
@@ -1533,12 +1815,14 @@ private:
         overlay_ = ActiveOverlay::None;
         ApplyEmotionVisuals();
         ApplySkinVisuals();
+        UpdateStopButtonVisibility();
     }
 
     void OpenMenuOverlay() {
         HideAllOverlays();
         overlay_ = ActiveOverlay::Menu;
         last_overlay_activity_ms_ = lv_tick_get();
+        UpdateStopButtonVisibility();
         UpdateMenuStatusBar();
         UpdateActiveTileHighlights();
         SwitchMenuPage(0);
@@ -1546,18 +1830,123 @@ private:
     }
 
     void SwitchMenuPage(int page) {
-        menu_page_ = (page == 1) ? 1 : 0;
+        menu_page_ = (page >= 0 && page <= 2) ? page : 0;
         last_overlay_activity_ms_ = lv_tick_get();
-        if (menu_page_ == 0) {
-            lv_obj_remove_flag(menu_page_0_, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_add_flag(menu_page_1_, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_set_style_bg_color(menu_dot_0_, lv_color_hex(0xFFFFFF), 0);
-            lv_obj_set_style_bg_color(menu_dot_1_, lv_color_hex(0x48484A), 0);
+        lv_obj_add_flag(menu_page_0_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(menu_page_1_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(menu_page_2_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_style_bg_color(menu_dot_0_, lv_color_hex(menu_page_ == 0 ? 0xFFFFFF : 0x48484A), 0);
+        lv_obj_set_style_bg_color(menu_dot_1_, lv_color_hex(menu_page_ == 1 ? 0xFFFFFF : 0x48484A), 0);
+        lv_obj_set_style_bg_color(menu_dot_2_, lv_color_hex(menu_page_ == 2 ? 0xFFFFFF : 0x48484A), 0);
+        if (menu_page_ == 0) lv_obj_remove_flag(menu_page_0_, LV_OBJ_FLAG_HIDDEN);
+        else if (menu_page_ == 1) lv_obj_remove_flag(menu_page_1_, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_remove_flag(menu_page_2_, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    static bool IsRemoteVersionNewer(const std::string& cur, const std::string& rem) {
+        if (rem.empty()) return false;
+        int c[3] = {0, 0, 0}, r[3] = {0, 0, 0};
+        std::sscanf(cur.c_str(), "%d.%d.%d", &c[0], &c[1], &c[2]);
+        std::sscanf(rem.c_str(), "%d.%d.%d", &r[0], &r[1], &r[2]);
+        for (int i = 0; i < 3; ++i) {
+            if (r[i] != c[i]) return r[i] > c[i];
+        }
+        return false;
+    }
+
+    void OpenSettingsOverlay() {
+        HideAllOverlays();
+        overlay_ = ActiveOverlay::Settings;
+        last_overlay_activity_ms_ = lv_tick_get();
+        UpdateStopButtonVisibility();
+        SwitchSettingsPage(0);
+        TriggerServerAction("check_ota", nullptr, nullptr);
+        RefreshSettingsUi();
+        lv_obj_remove_flag(settings_root_, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    void SwitchSettingsPage(int page) {
+        settings_page_ = (page == 1) ? 1 : 0;
+        last_overlay_activity_ms_ = lv_tick_get();
+        char hdr[32];
+        std::snprintf(hdr, sizeof(hdr), "PARAMETRES  %d/2", settings_page_ + 1);
+        lv_label_set_text(settings_header_label_, hdr);
+        if (settings_page_ == 0) {
+            lv_obj_remove_flag(settings_page_0_, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(settings_page_1_, LV_OBJ_FLAG_HIDDEN);
         } else {
-            lv_obj_add_flag(menu_page_0_, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_remove_flag(menu_page_1_, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_set_style_bg_color(menu_dot_0_, lv_color_hex(0x48484A), 0);
-            lv_obj_set_style_bg_color(menu_dot_1_, lv_color_hex(0xFFFFFF), 0);
+            lv_obj_add_flag(settings_page_0_, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_remove_flag(settings_page_1_, LV_OBJ_FLAG_HIDDEN);
+        }
+        RefreshSettingsUi();
+    }
+
+    void AdjustVolume(int delta) {
+        last_overlay_activity_ms_ = lv_tick_get();
+        volume_ = std::max(10, std::min(100, volume_ + delta));
+        ApplyVolumeToHardware(volume_);
+        char json[96];
+        std::snprintf(json, sizeof(json), "{\"peluche_action\":\"set_volume\",\"volume\":%d}", volume_);
+        Application::GetInstance().SendMcpMessage(std::string(json));
+        RefreshSettingsUi();
+    }
+
+    void CycleCompanionName(int delta) {
+        last_overlay_activity_ms_ = lv_tick_get();
+        static const char* kPresets[8] = {"Peluche", "Lumi", "Nova", "Kibo", "Pixel", "Tomo", "Milo", "Sora"};
+        int idx = 0;
+        for (int i = 0; i < 8; ++i) {
+            if (companion_name_ == kPresets[i]) { idx = i; break; }
+        }
+        idx = (idx + delta + 8) % 8;
+        companion_name_ = kPresets[idx];
+        TriggerServerAction("set_companion_name", "name", companion_name_.c_str());
+        RefreshSettingsUi();
+    }
+
+    void RefreshSettingsUi() {
+        if (!settings_vol_label_) return;
+        char buf[64];
+        std::snprintf(buf, sizeof(buf), "Volume : %d%%", volume_);
+        lv_label_set_text(settings_vol_label_, buf);
+        lv_obj_set_width(settings_vol_fill_, std::max(8, (124 * volume_) / 100));
+        lv_label_set_text(settings_name_label_, companion_name_.c_str());
+
+        lv_label_set_text(settings_wifi_label_, wifi_connected_ ? "Wi-Fi : Connecte" : "Wi-Fi : Hors ligne");
+        lv_obj_set_style_text_color(settings_wifi_label_, lv_color_hex(wifi_connected_ ? 0x30D158 : 0xFF453A), 0);
+
+        const esp_app_desc_t* desc = esp_app_get_description();
+        std::string cur_ver = (desc && desc->version[0]) ? std::string(desc->version) : "2.6.0";
+        bool has_upd = IsRemoteVersionNewer(cur_ver, ota_version_) && !ota_url_.empty();
+
+        if (has_upd) {
+            std::snprintf(buf, sizeof(buf), "v%s -> v%s dispo !", cur_ver.c_str(), ota_version_.c_str());
+            lv_label_set_text(settings_ver_label_, buf);
+            lv_obj_set_style_bg_color(settings_ota_btn_, lv_color_hex(0x30D158), 0);
+            std::snprintf(buf, sizeof(buf), "Installer v%s", ota_version_.c_str());
+            lv_label_set_text(settings_ota_btn_lbl_, buf);
+        } else {
+            std::snprintf(buf, sizeof(buf), "Logiciel : v%s (a jour)", cur_ver.c_str());
+            lv_label_set_text(settings_ver_label_, buf);
+            lv_obj_set_style_bg_color(settings_ota_btn_, lv_color_hex(0x0A84FF), 0);
+            lv_label_set_text(settings_ota_btn_lbl_, "Rechercher MAJ");
+        }
+    }
+
+    void HandleOtaButtonClick() {
+        const esp_app_desc_t* desc = esp_app_get_description();
+        std::string cur_ver = (desc && desc->version[0]) ? std::string(desc->version) : "2.6.0";
+        if (IsRemoteVersionNewer(cur_ver, ota_version_) && !ota_url_.empty()) {
+            std::string url = ota_url_;
+            std::string ver = ota_version_;
+            CloseOverlay();
+            ShowSystemNotice("Telechargement MAJ Wi-Fi...", 0);
+            Application::GetInstance().Schedule([url, ver]() {
+                Application::GetInstance().UpgradeFirmware(url, ver);
+            });
+        } else {
+            lv_label_set_text(settings_ota_btn_lbl_, "Verification...");
+            TriggerServerAction("check_ota", nullptr, nullptr);
         }
     }
 
@@ -1752,8 +2141,11 @@ private:
         Application::GetInstance().SendMcpMessage(std::string(json));
         active_mode_ = mode;
         strict_mode_ = (std::strcmp(mode, "challenge") == 0);
+        discussion_active_ = true;
         emotion_ = strict_mode_ ? Emotion::Serious : Emotion::Happy;
         CloseOverlay();
+        auto& app = Application::GetInstance();
+        if (app.GetDeviceState() == kDeviceStateIdle) app.ToggleChatState();
     }
 
     void OpenBreathingOverlay() {

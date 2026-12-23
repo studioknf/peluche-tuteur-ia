@@ -404,14 +404,59 @@ export function buildXiaozhiOtaResponse({
 }
 
 // ----------------------------------------------------------------------------
-// 5. GESTIONNAIRE DE SESSION WEBSOCKET XIAOZHI-ESP32 (/ws-xiaozhi)
+// 5. PHRASES CODES & ANTI-HALLUCINATION STT (VEILLE SILENCIEUSE PAR DÉFAUT)
+// ----------------------------------------------------------------------------
+function normalizeVoiceCommand(text = '') {
+  return String(text || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function isPhantomSttNoise(text = '') {
+  const norm = normalizeVoiceCommand(text);
+  if (!norm || norm.length < 2) return true;
+  if (/^(silence|bruit|rien|aucun|merci|sous titrage|sous titres|music|musique|applaudissements|hm+|uh+|euh+|ah+|oh+)$/.test(norm)) {
+    return true;
+  }
+  return false;
+}
+
+export function matchesWakeDiscussionPhrase(text = '', companionName = '') {
+  const norm = normalizeVoiceCommand(text);
+  if (!norm) return false;
+  if (/\bc\s*est\s+parti\s+(mon\s+ami|mon\s+pote|les\s+amis|l\s+ami)\b/.test(norm)) return true;
+  if (/\b(demarre|lance|active|ouvre)\s+(la\s+|le\s+)?discussion\b/.test(norm)) return true;
+  const cleanName = normalizeVoiceCommand(companionName);
+  if (cleanName && cleanName.length >= 2) {
+    const escaped = cleanName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (new RegExp(`\\bc\\s*est\\s+parti\\s+${escaped}\\b`).test(norm)) return true;
+  }
+  return false;
+}
+
+export function matchesStopDiscussionPhrase(text = '') {
+  const norm = normalizeVoiceCommand(text);
+  if (!norm) return false;
+  if (/\b(stop|arrete|arret|coupe|fin|termine|ferme)\b.{0,18}\b(discussion|conversation|micro|ecoute)\b/.test(norm)) {
+    return true;
+  }
+  if (/^(stop|arrete)\s+(la|le)\s+discussion$/.test(norm)) return true;
+  return false;
+}
+
+// ----------------------------------------------------------------------------
+// 6. GESTIONNAIRE DE SESSION WEBSOCKET XIAOZHI-ESP32 (/ws-xiaozhi)
 // ----------------------------------------------------------------------------
 const MAX_UTTERANCE_FRAMES = 320; // ~19s max @ 60ms/frame (anti-fuite RAM)
 const MIN_UTTERANCE_FRAMES = 5; // ~300ms min pour éviter les faux déclenchements
 const VAD_CHUNK_FRAMES = 5; // ~300ms par fenêtre d'analyse RMS
 const DEFAULT_SILENCE_AUTO_SEND_MS = 2200; // envoi auto après 2,2 s de silence réel après parole
 const NO_SPEECH_TIMEOUT_MS = 6500; // retour calme en idle si l'enfant a tapé sans parler
-const SPEECH_RMS_MIN = 280; // seuil RMS PCM 16-bit plancher (voix ~1200-6000, pièce calme ~40-200)
+const SPEECH_RMS_MIN = 440; // seuil RMS anti-bruit ambiant (évite les faux monologues)
 
 export function attachXiaozhiConnection({
   ws,
@@ -426,7 +471,8 @@ export function attachXiaozhiConnection({
   onPelucheAction,
   audioConverter = convertAudioBufferToOpusFrames,
   voiceEnergyMeter = measureOpusChunkRms,
-  silenceAutoSendMs = DEFAULT_SILENCE_AUTO_SEND_MS
+  silenceAutoSendMs = DEFAULT_SILENCE_AUTO_SEND_MS,
+  initialDiscussionActive = false
 }) {
   const sessionId = crypto.randomBytes(8).toString('hex');
   const deviceId = String(req?.headers?.['device-id'] || 'esp32-waveshare');
@@ -439,14 +485,16 @@ export function attachXiaozhiConnection({
     clientSampleRate: 16000,
     serverSampleRate: 24000,
     frameDurationMs: 60,
+    discussionActive: Boolean(initialDiscussionActive),
     listening: false,
     listenMode: 'auto',
     listenStartedAt: 0,
     audioFrames: [],
     vadPendingFrames: [],
     vadRunning: false,
-    noiseFloor: 140,
+    noiseFloor: 180,
     noiseSamples: 0,
+    consecutiveSpeechChunks: 0,
     hasVoiceEnergy: false,
     lastVoiceFrameAt: 0,
     lastCountdownSyncAt: 0,
@@ -466,11 +514,14 @@ export function attachXiaozhiConnection({
   function sendPelucheSync(override = {}) {
     if (ws.readyState !== 1) return;
     const includeCourses = Boolean(override.includeCourses);
-    const base = typeof getSyncState === 'function' ? getSyncState({ includeCourses }) : {};
+    const base = typeof getSyncState === 'function' ? getSyncState({ includeCourses, req }) : {};
     const payload = {
       peluche_sync: true,
       emotion: override.emotion ?? base.emotion ?? 'idle',
       mode: override.mode ?? base.mode ?? 'libre',
+      discussion_active: override.discussion_active !== undefined ? Boolean(override.discussion_active) : state.discussionActive,
+      companion_name: String(override.companion_name ?? base.companion_name ?? 'Peluche'),
+      volume: Number(override.volume ?? base.volume ?? 55),
       accessory: override.accessory ?? base.accessory ?? 'none',
       xp: Number(override.xp ?? base.xp ?? 0),
       level: Number(override.level ?? base.level ?? 1),
@@ -480,6 +531,10 @@ export function attachXiaozhiConnection({
       tz_offset_min: Number(override.tz_offset_min ?? base.tz_offset_min ?? 60),
       strict: Boolean(override.strict ?? base.strict ?? false)
     };
+    const otaVer = override.ota_version ?? base.ota_version;
+    const otaUrl = override.ota_url ?? base.ota_url;
+    if (otaVer) payload.ota_version = String(otaVer);
+    if (otaUrl) payload.ota_url = String(otaUrl);
     const courses = override.courses ?? base.courses;
     if (Array.isArray(courses)) {
       payload.courses = courses;
@@ -501,8 +556,9 @@ export function attachXiaozhiConnection({
     clearSilenceTimer();
     state.audioFrames = [];
     state.vadPendingFrames = [];
+    state.consecutiveSpeechChunks = 0;
     state.hasVoiceEnergy = false;
-    state.noiseFloor = 140;
+    state.noiseFloor = 180;
     state.noiseSamples = 0;
     state.lastVoiceFrameAt = 0;
     state.lastCountdownSyncAt = 0;
@@ -609,9 +665,40 @@ export function attachXiaozhiConnection({
       });
 
       const transcript = String(sttRes?.text || '').trim();
-      if (!transcript || ws.readyState !== 1) {
+      if (!transcript || isPhantomSttNoise(transcript) || ws.readyState !== 1) {
         onEmotionChange?.('idle');
         sendPelucheSync({ emotion: 'idle', listen_countdown_ms: 0 });
+        sendJson({ type: 'llm', emotion: 'neutral', text: '🙂' });
+        return;
+      }
+
+      const syncSnapshot = typeof getSyncState === 'function' ? getSyncState({ includeCourses: false, req }) : {};
+      const companionName = String(syncSnapshot?.companion_name || 'Peluche');
+
+      // 1. Phrase code d'arrêt : "STOP la/le discussion" -> coupe immédiatement (0 token LLM !)
+      if (matchesStopDiscussionPhrase(transcript)) {
+        state.discussionActive = false;
+        sendJson({ type: 'stt', text: transcript });
+        sendPelucheSync({ discussion_active: false, emotion: 'idle', listen_countdown_ms: 0 });
+        onEmotionChange?.('idle');
+        await streamOpusReply("D'accord, j'arrête la discussion. À tout à l'heure !", 'idle');
+        sendPelucheSync({ discussion_active: false, emotion: 'idle', listen_countdown_ms: 0 });
+        return;
+      }
+
+      // 2. Veille silencieuse : si la discussion n'est PAS activée, seule la phrase code "C'est parti mon ami" débloque !
+      if (!state.discussionActive) {
+        if (matchesWakeDiscussionPhrase(transcript, companionName)) {
+          state.discussionActive = true;
+          sendJson({ type: 'stt', text: transcript });
+          sendPelucheSync({ discussion_active: true, emotion: 'happy', listen_countdown_ms: 0 });
+          onEmotionChange?.('happy');
+          await streamOpusReply("C'est parti mon ami ! Je t'écoute !", 'happy');
+          return;
+        }
+        // Sinon : 100 % MUET (jamais de monologue, 0 token dépensé !)
+        onEmotionChange?.('idle');
+        sendPelucheSync({ discussion_active: false, emotion: 'idle', listen_countdown_ms: 0 });
         sendJson({ type: 'llm', emotion: 'neutral', text: '🙂' });
         return;
       }
@@ -619,7 +706,7 @@ export function attachXiaozhiConnection({
       sendJson({ type: 'stt', text: transcript });
 
       const reply = await onUserTranscript(transcript, { deviceId: state.deviceId, sessionId: state.sessionId });
-      if (reply?.text && ws.readyState === 1) {
+      if (reply?.text && ws.readyState === 1 && state.discussionActive) {
         await streamOpusReply(reply.text, reply.emotion || 'idle', {
           strict: Boolean(reply.strict || reply.emotion === 'serious'),
           lowBattery: Boolean(reply.lowBattery)
@@ -657,13 +744,18 @@ export function attachXiaozhiConnection({
       const speechThreshold = Math.max(SPEECH_RMS_MIN, state.noiseFloor * 2.1);
 
       if (rms >= speechThreshold) {
-        state.hasVoiceEnergy = true;
+        state.consecutiveSpeechChunks += 1;
         state.lastVoiceFrameAt = now;
+        // Exige une vraie parole soutenue (anti-claquement/bruit ambiant), tout en restant réactif
+        if (state.consecutiveSpeechChunks >= 1) {
+          state.hasVoiceEnergy = true;
+        }
         if (state.countdownActive) {
           state.countdownActive = false;
           sendPelucheSync({ emotion: 'listening', listen_countdown_ms: 0 });
         }
       } else {
+        state.consecutiveSpeechChunks = 0;
         // Calibre en douceur le bruit ambiant de la pièce quand personne ne parle
         if (!state.hasVoiceEnergy && state.noiseSamples < 10) {
           state.noiseFloor = Math.min(450, Math.round(state.noiseFloor * 0.75 + rms * 0.25));
@@ -809,8 +901,17 @@ export function attachXiaozhiConnection({
         }
         if (rpc && rpc.peluche_action && typeof onPelucheAction === 'function') {
           try {
-            const updated = await onPelucheAction(rpc);
-            sendPelucheSync(updated || {});
+            const act = String(rpc.peluche_action);
+            if (act === 'start_discussion' || act === 'set_mode' || act === 'start_node_mode' || act === 'start_defi') {
+              state.discussionActive = true;
+            } else if (act === 'stop_discussion') {
+              state.discussionActive = false;
+              abortCurrentTts();
+              state.listening = false;
+              resetListeningCapture();
+            }
+            const updated = await onPelucheAction(rpc, { req });
+            sendPelucheSync({ ...(updated || {}), discussion_active: state.discussionActive });
           } catch (err) {
             console.error(`[Xiaozhi ${deviceId}] Erreur peluche_action:`, err.message);
           }

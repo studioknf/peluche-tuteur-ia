@@ -22,6 +22,9 @@ import { computeFocusPlan } from '../src/services/focus.js';
 import { buildContextualSearchQuery, shouldSearchWeb } from '../src/services/search.js';
 import {
   extractOpusPacketsFromOgg,
+  isPhantomSttNoise,
+  matchesStopDiscussionPhrase,
+  matchesWakeDiscussionPhrase,
   packOpusFramesToOgg,
   unwrapXiaozhiBinary,
   wrapXiaozhiBinary
@@ -2102,7 +2105,46 @@ test('Passerelle matérielle Xiaozhi-ESP32 : Ogg/Opus RAM, /xiaozhi/ota (auth DE
       'Le changement de skin côté web doit être poussé immédiatement vers l ESP32'
     );
 
-    // Action tactile menu WatchOS ESP32 -> change le mode côté serveur et resynchronise
+    // Vérifie le gate Discussion (phrases codes + anti-hallucination + nom peluche + volume)
+    assert.equal(isPhantomSttNoise('...'), true);
+    assert.equal(isPhantomSttNoise('Merci.'), true);
+    assert.equal(isPhantomSttNoise('Explique-moi la photosynthèse'), false);
+    assert.equal(matchesWakeDiscussionPhrase("C'est parti mon ami", 'Nova'), true);
+    assert.equal(matchesWakeDiscussionPhrase("C'est parti Nova", 'Nova'), true);
+    assert.equal(matchesWakeDiscussionPhrase('Il fait beau dehors', 'Nova'), false);
+    assert.equal(matchesStopDiscussionPhrase('STOP le discussion'), true);
+    assert.equal(matchesStopDiscussionPhrase('Stop la discussion'), true);
+    assert.equal(matchesStopDiscussionPhrase('Continue stp'), false);
+
+    // Identité peluche & volume (/api/companion) -> synchronisé en temps réel vers l'ESP32
+    const compPut = await fetch(`http://127.0.0.1:${port}/api/companion`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Nova', volume: 45 })
+    });
+    assert.equal(compPut.status, 200);
+    const compJson = await compPut.json();
+    assert.equal(compJson.name, 'Nova');
+    assert.equal(compJson.volume, 45);
+    await new Promise((r) => setTimeout(r, 40));
+    assert.ok(
+      espMessages.some((m) => m.type === 'custom' && m.payload?.companion_name === 'Nova' && m.payload?.volume === 45),
+      'Le nom personnalisé et le volume doivent être poussés vers l ESP32 via peluche_sync'
+    );
+
+    // En veille silencieuse (discussion_active = false), une phrase aléatoire est IGNORÉE (0 monologue)
+    const beforeVoiceTts = espMessages.filter((m) => m.type === 'tts' && m.state === 'stop').length;
+    espWs.send(JSON.stringify({ session_id: helloAck.session_id, type: 'listen', state: 'start', mode: 'manual' }));
+    for (let i = 0; i < 6; i++) espWs.send(fakeFrames[i % fakeFrames.length], { binary: true });
+    espWs.send(JSON.stringify({ session_id: helloAck.session_id, type: 'listen', state: 'stop' }));
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(
+      espMessages.filter((m) => m.type === 'tts' && m.state === 'stop').length,
+      beforeVoiceTts,
+      'En veille silencieuse, la peluche ne doit JAMAIS répondre ni monologuer sans activation'
+    );
+
+    // Action tactile menu WatchOS ESP32 -> active la discussion, change le mode serveur et resynchronise
     espWs.send(
       JSON.stringify({
         session_id: helloAck.session_id,
@@ -2112,8 +2154,10 @@ test('Passerelle matérielle Xiaozhi-ESP32 : Ogg/Opus RAM, /xiaozhi/ota (auth DE
     );
     await new Promise((r) => setTimeout(r, 40));
     assert.ok(
-      espMessages.some((m) => m.type === 'custom' && m.payload?.peluche_sync === true && m.payload?.mode === 'histoire'),
-      'Une action tactile WatchOS sur l ESP32 doit basculer le mode serveur et confirmer via peluche_sync'
+      espMessages.some(
+        (m) => m.type === 'custom' && m.payload?.peluche_sync === true && m.payload?.mode === 'histoire' && m.payload?.discussion_active === true
+      ),
+      'Une action tactile WatchOS sur l ESP32 doit activer la discussion, basculer le mode serveur et confirmer via peluche_sync'
     );
 
     espWs.send(JSON.stringify({ session_id: helloAck.session_id, type: 'listen', state: 'start', mode: 'manual' }));

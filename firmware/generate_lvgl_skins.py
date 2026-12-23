@@ -295,6 +295,19 @@ def build_watch_icons():
     d.ellipse((78, 78, 98, 98), fill=W)
     icons["ico_pause"] = im.resize((44, 44), Image.Resampling.LANCZOS)
 
+    # 9. Paramètres (engrenage blanc Apple WatchOS sur gris métallisé)
+    im = _make_glossy_circle((142, 142, 147), (99, 99, 102))
+    d = ImageDraw.Draw(im)
+    cx, cy = 88, 88
+    for i in range(8):
+        ang = i * (math.pi / 4.0)
+        tx = cx + math.cos(ang) * 40
+        ty = cy + math.sin(ang) * 40
+        d.ellipse((tx - 10, ty - 10, tx + 10, ty + 10), fill=W)
+    d.ellipse((cx - 32, cy - 32, cx + 32, cy + 32), fill=W)
+    d.ellipse((cx - 16, cy - 16, cx + 16, cy + 16), fill=(118, 118, 122, 255))
+    icons["ico_settings"] = im.resize((44, 44), Image.Resampling.LANCZOS)
+
     # 9 & 10. Wi-Fi ON (vert/blanc) & Wi-Fi OFF (gris + barre rouge Apple)
     def make_wifi(connected: bool):
         w, h = 28 * S, 22 * S

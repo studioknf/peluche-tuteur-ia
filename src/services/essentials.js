@@ -311,3 +311,52 @@ export function equipAccessory(db, profileId = 'default', accessoryId = 'none') 
   updateUserMemory(db, { equipped_accessory: found.id }, { profileId });
   return { ...gami, equippedAccessory: found.id };
 }
+
+// ----------------------------------------------------------------------------
+// 5. PARAMÈTRES DE LA PELUCHE (NOM PERSONNALISÉ + VOLUME SONORE PAR DÉFAUT)
+// ----------------------------------------------------------------------------
+export function getCompanionSettings(db) {
+  const row = db.prepare("SELECT data FROM memory WHERE key = 'companion_settings'").get();
+  const defaults = { name: 'Peluche', volume: 55 };
+  if (!row) return defaults;
+  try {
+    const parsed = JSON.parse(row.data);
+    const cleanName = String(parsed?.name || '')
+      .replace(/[\r\n\t<>"{}]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 24);
+    const rawVol = Number(parsed?.volume);
+    const volume = Number.isFinite(rawVol) ? Math.max(10, Math.min(100, Math.round(rawVol))) : 55;
+    return {
+      name: cleanName || 'Peluche',
+      volume
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+export function updateCompanionSettings(db, patch = {}) {
+  const current = getCompanionSettings(db);
+  let nextName = current.name;
+  if (patch.name !== undefined) {
+    const clean = String(patch.name || '')
+      .replace(/[\r\n\t<>"{}]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 24);
+    if (clean) nextName = clean;
+  }
+  let nextVolume = current.volume;
+  if (patch.volume !== undefined && Number.isFinite(Number(patch.volume))) {
+    nextVolume = Math.max(10, Math.min(100, Math.round(Number(patch.volume))));
+  }
+  const updated = { name: nextName, volume: nextVolume };
+  db.prepare(`
+    INSERT INTO memory (key, data, updated_at)
+    VALUES ('companion_settings', ?, datetime('now'))
+    ON CONFLICT(key) DO UPDATE SET data = excluded.data, updated_at = datetime('now')
+  `).run(JSON.stringify(updated));
+  return updated;
+}

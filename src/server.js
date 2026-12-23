@@ -17,6 +17,7 @@ import {
   createExam,
   deleteExam,
   equipAccessory,
+  getCompanionSettings,
   getParentPinStatus,
   getProfileGamification,
   getSleepScheduleStatus,
@@ -24,6 +25,7 @@ import {
   listExams,
   normalizeHHMM,
   setParentPin,
+  updateCompanionSettings,
   updateExamStatus,
   verifyParentPin
 } from './services/essentials.js';
@@ -615,9 +617,20 @@ export function createTuteurServer(options = {}) {
     return Array.from(grouped.values()).slice(0, 6);
   }
 
-  function buildXiaozhiSyncPayload(includeCourses = false) {
+  function buildXiaozhiSyncPayload(includeCourses = false, req = null) {
     const gami = getProfileGamification(db, sharedState.profileId);
+    const companion = getCompanionSettings(db);
+    const otaMeta = readOtaMetadata();
     const now = new Date();
+    let otaUrl = '';
+    if (otaMeta && req) {
+      const forwardedProto = String(req?.headers?.['x-forwarded-proto'] || '').split(',')[0].trim();
+      const isSecure = forwardedProto === 'https' || req?.socket?.encrypted === true;
+      const host = String(req?.headers?.['x-forwarded-host'] || req?.headers?.host || '').split(',')[0].trim();
+      if (host) {
+        otaUrl = `${isSecure ? 'https' : 'http'}://${host}/xiaozhi/ota/firmware.bin?token=${encodeURIComponent(deviceToken || '')}`;
+      }
+    }
     const payload = {
       emotion: sharedState.emotion,
       mode: sharedState.breathing.active
@@ -625,6 +638,8 @@ export function createTuteurServer(options = {}) {
         : sharedState.pomodoro.running
           ? 'focus'
           : sharedState.mode,
+      companion_name: companion.name,
+      volume: companion.volume,
       accessory: gami.equippedAccessory || 'none',
       xp: gami.xp || 0,
       level: gami.level || 1,
@@ -632,7 +647,9 @@ export function createTuteurServer(options = {}) {
       battery: sharedState.battery,
       epoch_s: Math.floor(now.getTime() / 1000),
       tz_offset_min: getParisTzOffsetMinutes(now),
-      strict: Boolean(sharedState.strict || sharedState.boss.active || sharedState.raid.active)
+      strict: Boolean(sharedState.strict || sharedState.boss.active || sharedState.raid.active),
+      ota_version: otaMeta?.version || '',
+      ota_url: otaUrl
     };
     if (includeCourses) {
       payload.courses = buildCompactCoursesForDevice(sharedState.profileId);
@@ -662,16 +679,18 @@ export function createTuteurServer(options = {}) {
       audioConverter: options.xiaozhiAudioConverter,
       voiceEnergyMeter: options.xiaozhiVoiceEnergyMeter,
       silenceAutoSendMs: options.xiaozhiSilenceAutoSendMs,
+      initialDiscussionActive: options.xiaozhiInitialDiscussionActive ?? false,
       getTtsConfig: () => getSavedTtsConfig(db),
       getKnownProfileNames: () => listProfiles(db).map((p) => p.name).filter(Boolean),
-      getSyncState: (opts) => buildXiaozhiSyncPayload(Boolean(opts?.includeCourses)),
+      getSyncState: (opts) => buildXiaozhiSyncPayload(Boolean(opts?.includeCourses), opts?.req || req),
       onEmotionChange(emotion) {
         sharedState.emotion = emotion;
         broadcast({ type: 'state_sync', emotion, source: 'esp32_xiaozhi' });
       },
-      onPelucheAction(actionPayload) {
+      onPelucheAction(actionPayload, ctx = {}) {
         const act = String(actionPayload?.peluche_action || '');
-        if (act === 'set_mode') {
+        const actionReq = ctx?.req || req;
+        if (act === 'start_discussion' || act === 'set_mode') {
           const nextMode = normalizeMode(actionPayload.mode || 'libre');
           sharedState.mode = nextMode;
           sharedState.strict = false;
@@ -687,6 +706,26 @@ export function createTuteurServer(options = {}) {
             strict: false,
             source: 'esp32_menu'
           });
+        } else if (act === 'stop_discussion') {
+          sharedState.strict = false;
+          sharedState.boss.active = false;
+          sharedState.raid.active = false;
+          sharedState.emotion = 'idle';
+          broadcast({
+            type: 'state_sync',
+            mode: sharedState.mode,
+            emotion: 'idle',
+            strict: false,
+            source: 'esp32_stop'
+          });
+        } else if (act === 'set_volume') {
+          const updated = updateCompanionSettings(db, { volume: Number(actionPayload.volume) });
+          broadcast({ type: 'companion_updated', companion: updated, source: 'esp32_settings' });
+        } else if (act === 'set_companion_name') {
+          const updated = updateCompanionSettings(db, { name: String(actionPayload.name || '') });
+          broadcast({ type: 'companion_updated', companion: updated, source: 'esp32_settings' });
+        } else if (act === 'check_ota') {
+          return buildXiaozhiSyncPayload(false, actionReq);
         } else if (act === 'start_node_mode') {
           const nextMode = normalizeMode(actionPayload.mode || 'quiz');
           const targetNode = actionPayload.nodeId ? getNodeById(db, String(actionPayload.nodeId)) : null;
@@ -730,9 +769,9 @@ export function createTuteurServer(options = {}) {
           sharedState.breathing.startedAt = sharedState.breathing.active ? Date.now() : null;
           broadcast({ type: 'breathing', breathing: sharedState.breathing, source: 'esp32_menu' });
         } else if (act === 'request_courses') {
-          return buildXiaozhiSyncPayload(true);
+          return buildXiaozhiSyncPayload(true, actionReq);
         }
-        return buildXiaozhiSyncPayload(act === 'set_mode');
+        return buildXiaozhiSyncPayload(act === 'set_mode' || act === 'start_discussion', actionReq);
       },
       async onUserTranscript(text, { deviceId }) {
         const activePid = sharedState.profileId;
@@ -3375,7 +3414,18 @@ export function createTuteurServer(options = {}) {
     stream.pipe(res);
   });
 
-  // Statut OTA côté interface admin web (/api/ota/status)
+  // Statut OTA & Paramètres Peluche côté interface admin web
+  app.get('/api/companion', (_req, res) => {
+    res.json(getCompanionSettings(db));
+  });
+
+  app.put('/api/companion', (req, res) => {
+    const updated = updateCompanionSettings(db, req.body || {});
+    broadcast({ type: 'companion_updated', companion: updated });
+    broadcastXiaozhiSync({ companion_name: updated.name, volume: updated.volume });
+    res.json(updated);
+  });
+
   app.get('/api/ota/status', (_req, res) => {
     const meta = readOtaMetadata();
     res.json({ available: Boolean(meta), firmware: meta });

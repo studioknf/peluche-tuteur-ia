@@ -1809,6 +1809,33 @@
 
         <!-- ONGLET 3 : RÉGLAGES VOIX, CONNEXION & MATÉRIEL -->
         <div id="tab-settings" class="studio-tab-panel">
+          <!-- Nom personnalisé de la peluche, Volume ESP32 & Firmware OTA -->
+          <section class="card card-tight stack">
+            <div class="card-header" style="margin-bottom: 0;">
+              <h2 class="card-title">🧸 Identité, Son &amp; Logiciel</h2>
+              <span id="otaVersionBadge" class="card-subtitle">OTA : —</span>
+            </div>
+
+            <div>
+              <span class="section-label">Nom personnalisé de la peluche</span>
+              <div class="row">
+                <input id="companionNameInput" class="grow" type="text" maxlength="24" placeholder="Ex : Lumi, Nova, Kibo..." />
+                <button id="saveCompanionBtn" class="primary" type="button">Enregistrer</button>
+              </div>
+              <div style="font-size: 0.74rem; color: var(--muted); margin-top: 4px;">
+                Utilisé par l'IA et pour la phrase code <strong>« C'est parti mon ami »</strong> / <strong>« Stop la discussion »</strong>.
+              </div>
+            </div>
+
+            <div>
+              <div class="row" style="justify-content: space-between; margin-bottom: 4px;">
+                <span class="section-label" style="margin: 0;">🔊 Volume haut-parleur ESP32</span>
+                <strong id="companionVolumeLabel" style="font-size: 0.82rem; color: var(--accent);">55%</strong>
+              </div>
+              <input id="companionVolumeSlider" type="range" min="10" max="100" step="5" value="55" style="width: 100%;" />
+            </div>
+          </section>
+
           <!-- Voix ElevenLabs -->
           <section class="card card-tight stack">
             <div class="card-header" style="margin-bottom: 0;">
@@ -6946,6 +6973,74 @@
         }
       });
     }
+
+    // =========================================================================
+    // 7b. IDENTITÉ PELUCHE, VOLUME ESP32 & STATUT OTA WI-FI
+    // =========================================================================
+    const companionNameInput = document.getElementById('companionNameInput');
+    const saveCompanionBtn = document.getElementById('saveCompanionBtn');
+    const companionVolumeSlider = document.getElementById('companionVolumeSlider');
+    const companionVolumeLabel = document.getElementById('companionVolumeLabel');
+    const otaVersionBadge = document.getElementById('otaVersionBadge');
+
+    function renderCompanionSettings(data) {
+      if (!data) return;
+      if (companionNameInput && data.name) companionNameInput.value = data.name;
+      if (companionVolumeSlider && Number.isFinite(Number(data.volume))) {
+        companionVolumeSlider.value = String(data.volume);
+      }
+      if (companionVolumeLabel && Number.isFinite(Number(data.volume))) {
+        companionVolumeLabel.textContent = `${data.volume}%`;
+      }
+    }
+
+    async function loadCompanionAndOta() {
+      try {
+        const [compRes, otaRes] = await Promise.all([fetch('/api/companion'), fetch('/api/ota/status')]);
+        if (compRes.ok) renderCompanionSettings(await compRes.json());
+        if (otaRes.ok && otaVersionBadge) {
+          const ota = await otaRes.json();
+          otaVersionBadge.textContent = ota.available && ota.firmware?.version
+            ? `OTA v${ota.firmware.version}`
+            : 'OTA prêt';
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    async function saveCompanionPatch(patch) {
+      try {
+        const res = await fetch('/api/companion', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(patch)
+        });
+        if (res.ok) {
+          const updated = await res.json();
+          renderCompanionSettings(updated);
+          appendChat('system', `🧸 Peluche mise à jour : « ${updated.name} » • Volume ${updated.volume}%.`);
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    if (saveCompanionBtn) {
+      saveCompanionBtn.addEventListener('click', () => {
+        const name = (companionNameInput?.value || '').trim();
+        if (name) saveCompanionPatch({ name });
+      });
+    }
+    if (companionVolumeSlider) {
+      companionVolumeSlider.addEventListener('input', () => {
+        if (companionVolumeLabel) companionVolumeLabel.textContent = `${companionVolumeSlider.value}%`;
+      });
+      companionVolumeSlider.addEventListener('change', () => {
+        saveCompanionPatch({ volume: Number(companionVolumeSlider.value) });
+      });
+    }
+    loadCompanionAndOta();
 
     // =========================================================================
     // 8. THÈME CLAIR / SOMBRE SYNCHRONISÉ (SIMULATEUR + ESPACE PARENTS)

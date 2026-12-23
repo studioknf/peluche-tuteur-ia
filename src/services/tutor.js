@@ -1,6 +1,6 @@
 import { performance } from 'node:perf_hooks';
 import { parseAgeYears } from './focus.js';
-import { getSleepScheduleStatus, getUpcomingExams } from './essentials.js';
+import { getCompanionSettings, getSleepScheduleStatus, getUpcomingExams } from './essentials.js';
 import {
   appendChatHistory,
   consolidateProfileMemory,
@@ -446,6 +446,7 @@ export function buildSystemPrompt({
   strictContext = null,
   pomodoro = null,
   upcomingExams = [],
+  companionName = 'Peluche',
   now = new Date()
 }) {
   const safeMode = normalizeMode(mode);
@@ -466,7 +467,9 @@ export function buildSystemPrompt({
     .map((p) => p.memory?.nom || p.name)
     .filter((n) => n && n !== 'Profil principal' && n !== activeName);
 
+  const safeCompanionName = String(companionName || 'Peluche').trim().slice(0, 24) || 'Peluche';
   const speakerIdentityLines = [
+    `TON NOM PERSONNALISÉ (CHOISI PAR LA FAMILLE) : tu t'appelles « ${safeCompanionName} ». Présente-toi sous ce nom si on te le demande ou en te présentant, sans jamais forcer sa répétition à chaque phrase.`,
     activeName && activeName !== 'Profil principal'
       ? `INTERLOCUTEUR ACTIF ACTUEL : ${activeName} (la mémoire ci-dessous appartient UNIQUEMENT à ${activeName}). RÈGLE SUR LE PRÉNOM : appelle-le UNIQUEMENT par son vrai prénom « ${activeName} ». NE L'APPELLE JAMAIS par le nom d'un personnage fictif, d'un jeu vidéo, d'un animé ou d'un sportif présent dans sa mémoire (ex. JAMAIS « Gojo », « Bakugo » ou « Foden » en guise de prénom !).`
       : "INTERLOCUTEUR ACTIF : profil courant. NE L'APPELLE JAMAIS par le nom d'un personnage fictif ou d'un jeu vidéo.",
@@ -1034,6 +1037,7 @@ export async function handleTutorTurn({
   const studyOverview = needsStudyOverview ? buildStudyOverviewForProfile(db, activeProfileId) : null;
 
   const upcomingExams = getUpcomingExams(db, activeProfileId, 10, now);
+  const companion = getCompanionSettings(db);
 
   const systemPrompt = buildSystemPrompt({
     mode: safeMode,
@@ -1049,6 +1053,7 @@ export async function handleTutorTurn({
     strictContext,
     pomodoro,
     upcomingExams,
+    companionName: companion.name,
     now
   });
 
