@@ -4331,10 +4331,6 @@
         return;
       }
 
-      if (appState.menu.view === 'settings') {
-        appState.menu.settingsPage = ((appState.menu.settingsPage || 0) + (dir > 0 ? 1 : 2)) % 3;
-        return;
-      }
       if (appState.menu.view === 'shop') {
         drawShopMenuView(now);
         ctx.restore();
