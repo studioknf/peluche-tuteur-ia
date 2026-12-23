@@ -184,16 +184,18 @@ export function deleteExam(db, examId) {
 // 4. XP, NIVEAU, SÉRIE (STREAK) & BOUTIQUE D'ACCESSOIRES TENDANCE (ÉCO OLED)
 // ----------------------------------------------------------------------------
 export const ACCESSORIES_CATALOG = [
-  { id: 'none', name: 'Sans rien (Classique)', icon: '✨', requiredXp: 0, description: 'Visage OLED pur, batterie max' },
-  { id: 'cap', name: 'Casquette Street', icon: '🧢', requiredXp: 20, description: 'Style urbain au-dessus des yeux' },
-  { id: 'tattoo_bolt', name: 'Tatouage Éclair', icon: '⚡', requiredXp: 40, description: 'Rune éclair magique sur le front' },
-  { id: 'ssj_gold', name: 'Super Saiyan Or', icon: '🔥', requiredXp: 60, description: 'Cheveux manga dorés légendaires' },
-  { id: 'ssj_blue', name: 'Super Saiyan Blue', icon: '💎', requiredXp: 100, description: 'Cheveux manga bleu divin' },
-  { id: 'ssj_red', name: 'Super Saiyan God', icon: '❤️', requiredXp: 140, description: 'Cheveux manga rouge flamme' },
-  { id: 'ssj_silver', name: 'Ultra Instinct Argent', icon: '🌪️', requiredXp: 180, description: 'Cheveux manga argent cosmique' },
-  { id: 'crown', name: 'Couronne Royale', icon: '👑', requiredXp: 220, description: 'Couronne dorée de champion' },
-  { id: 'headphones', name: 'Casque Gaming', icon: '🎧', requiredXp: 260, description: 'Arceau néon gamer éco-OLED' },
-  { id: 'tattoo_curse', name: 'Runes Manga', icon: '🌀', requiredXp: 300, description: 'Tatouages magiques symétriques' }
+  { id: 'none', name: 'Sans rien (Classique)', icon: '✨', requiredXp: 0, description: 'Visage Pixar pur, style épuré' },
+  { id: 'cap', name: 'Casquette Street', icon: '🧢', requiredXp: 20, description: 'Snapback bleue & éclair doré' },
+  { id: 'ninja_headband', name: 'Bandeau Ninja', icon: '🥷', requiredXp: 35, description: 'Bandeau métal gravé éclair ninja' },
+  { id: 'tattoo_bolt', name: 'Insigne Éclair', icon: '⚡', requiredXp: 50, description: 'Emblème éclair doré sur le front' },
+  { id: 'grad_cap', name: 'Chapeau Diplômé', icon: '🎓', requiredXp: 75, description: 'Toque de diplômé & pompon or' },
+  { id: 'ssj_gold', name: 'Super Saiyan Or', icon: '🔥', requiredXp: 95, description: 'Cheveux & aura dorée légendaire' },
+  { id: 'ssj_blue', name: 'Super Saiyan Blue', icon: '💎', requiredXp: 130, description: 'Cheveux & aura bleu divin' },
+  { id: 'ssj_red', name: 'Super Saiyan God', icon: '❤️', requiredXp: 165, description: 'Cheveux & aura rouge flamme' },
+  { id: 'ssj_silver', name: 'Ultra Instinct Argent', icon: '🌪️', requiredXp: 195, description: 'Cheveux & aura argent cosmique' },
+  { id: 'crown', name: 'Couronne Royale', icon: '👑', requiredXp: 230, description: 'Couronne royale or & gemmes' },
+  { id: 'headphones', name: 'Casque Gaming Pro', icon: '🎧', requiredXp: 265, description: 'Casque noir mat & LED cyan' },
+  { id: 'tattoo_curse', name: 'Mode Sukuna', icon: '🌀', requiredXp: 300, description: 'Cheveux anime & runes maudites' }
 ];
 
 function computeDailyStreak(dayStrings = [], now = new Date()) {

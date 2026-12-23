@@ -2184,18 +2184,20 @@
       serious: '#ff2d3b'
     };
 
-    // Catalogue de sprites 3D HD détourés (pré-rendus style Apple Memoji / Pixar)
-    // Positionnés HORS zone des yeux -> compatibles avec les 6 expressions (Blanc, Vert, Violet, Cyan, Jaune, Rouge)
+    // Catalogue de skins HD studio détourés (style Anime × Apple Pixar)
+    // Alignés sur le repère 360x360 -> compatibles avec les 6 expressions (Blanc, Vert, Violet, Cyan, Jaune, Rouge)
     const ACCESSORY_SPRITE_SPECS = {
-      cap: { src: '/assets/accessories/cap.png?v=2', x: 180, y: 66, w: 158, h: 112, rot: -0.08 },
-      ssj_gold: { src: '/assets/accessories/ssj_gold.png?v=2', x: 180, y: 84, w: 278, h: 166, rot: 0, behindEyes: true },
-      ssj_blue: { src: '/assets/accessories/ssj_blue.png?v=2', x: 180, y: 84, w: 278, h: 166, rot: 0, behindEyes: true },
-      ssj_red: { src: '/assets/accessories/ssj_red.png?v=2', x: 180, y: 84, w: 278, h: 166, rot: 0, behindEyes: true },
-      ssj_silver: { src: '/assets/accessories/ssj_silver.png?v=2', x: 180, y: 84, w: 278, h: 166, rot: 0, behindEyes: true },
-      crown: { src: '/assets/accessories/crown.png?v=2', x: 180, y: 62, w: 112, h: 90, rot: -0.03 },
-      headphones: { src: '/assets/accessories/headphones.png?v=2', x: 180, y: 174, w: 326, h: 316, rot: 0, behindEyes: true },
-      tattoo_bolt: { src: '/assets/accessories/tattoo_bolt.png?v=2', x: 180, y: 74, w: 46, h: 52, rot: 0 },
-      tattoo_curse: { src: '/assets/accessories/tattoo_curse.png?v=2', x: 180, y: 74, w: 74, h: 66, rot: 0 }
+      cap: { src: '/assets/accessories/cap.png?v=3', x: 180, y: 82, w: 322, h: 156, rot: 0 },
+      ninja_headband: { src: '/assets/accessories/ninja_headband.png?v=3', x: 180, y: 92, w: 346, h: 168, rot: 0 },
+      tattoo_bolt: { src: '/assets/accessories/tattoo_bolt.png?v=3', x: 180, y: 74, w: 46, h: 52, rot: 0 },
+      grad_cap: { src: '/assets/accessories/grad_cap.png?v=3', x: 180, y: 102, w: 314, h: 196, rot: 0 },
+      ssj_gold: { src: '/assets/accessories/ssj_gold.png?v=3', x: 180, y: 94, w: 346, h: 238, rot: 0 },
+      ssj_blue: { src: '/assets/accessories/ssj_blue.png?v=3', x: 180, y: 94, w: 346, h: 238, rot: 0 },
+      ssj_red: { src: '/assets/accessories/ssj_red.png?v=3', x: 180, y: 94, w: 346, h: 238, rot: 0 },
+      ssj_silver: { src: '/assets/accessories/ssj_silver.png?v=3', x: 180, y: 94, w: 346, h: 238, rot: 0 },
+      crown: { src: '/assets/accessories/crown.png?v=3', x: 180, y: 62, w: 186, h: 110, rot: 0 },
+      headphones: { src: '/assets/accessories/headphones.png?v=3', x: 180, y: 156, w: 352, h: 258, rot: 0, behindEyes: true, fullFrame: true },
+      tattoo_curse: { src: '/assets/accessories/tattoo_curse.png?v=3', x: 180, y: 180, w: 360, h: 360, rot: 0, fullFrame: true }
     };
 
     const ACCESSORY_SPRITES = {};
@@ -3910,20 +3912,20 @@
       ctx.translate(offsetPx, 0);
       drawWatchTileCard(48, 86, 264, 194, 26, isEquipped ? '#30d158' : null, isEquipped);
 
-      // Projecteur studio doux derrière l'aperçu 3D HD
-      const stageGrad = ctx.createRadialGradient(180, 146, 6, 180, 146, 76);
-      stageGrad.addColorStop(0, isEquipped ? 'rgba(48, 209, 88, 0.16)' : 'rgba(255, 255, 255, 0.09)');
-      stageGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      ctx.fillStyle = stageGrad;
-      ctx.beginPath();
-      ctx.arc(180, 146, 76, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Aperçu en direct : mini visage Pixar + vrai sprite 3D HD !
+      // Bulle vitrine ronde miniature (rendu exact 1:1 du futur écran 360x360 avec le skin HD !)
       ctx.save();
-      ctx.translate(180, 156);
-      ctx.scale(0.42, 0.42);
-      ctx.translate(-180, -142);
+      ctx.beginPath();
+      ctx.arc(180, 144, 52, 0, Math.PI * 2);
+      ctx.fillStyle = '#05060a';
+      ctx.fill();
+      ctx.strokeStyle = isEquipped ? 'rgba(48, 209, 88, 0.5)' : 'rgba(255, 255, 255, 0.14)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.clip();
+
+      ctx.translate(180, 144);
+      ctx.scale(104 / 360, 104 / 360);
+      ctx.translate(-180, -180);
 
       const drawBehind = Boolean(ACCESSORY_SPRITE_SPECS[item.id]?.behindEyes);
       if (item.id !== 'none' && drawBehind) {
@@ -3932,19 +3934,25 @@
         ctx.globalAlpha = 1;
       }
 
-      // Mini yeux Pixar blancs volumétriques de repère
-      const miniGrad = ctx.createLinearGradient(0, 124, 0, 208);
+      // Mini visage Pixar blanc (yeux + sourire) identique à l'écran réel
+      const miniGrad = ctx.createLinearGradient(0, 117, 0, 215);
       miniGrad.addColorStop(0, item.unlocked ? '#ffffff' : 'rgba(200,205,215,0.45)');
       miniGrad.addColorStop(1, item.unlocked ? '#cbd5e1' : 'rgba(130,138,150,0.35)');
       ctx.fillStyle = miniGrad;
-      drawRoundedRect(180 - 72 - 28, 166 - 42, 56, 84, 28);
+      drawRoundedRect(180 - 72 - 34, 166 - 49, 68, 98, 34);
       ctx.fill();
-      drawRoundedRect(180 + 72 - 28, 166 - 42, 56, 84, 28);
+      drawRoundedRect(180 + 72 - 34, 166 - 49, 68, 98, 34);
       ctx.fill();
       if (item.unlocked) {
-        drawPixarCatchlight(180 - 72 - 12, 166 - 24, 8, 4.5, 0.85);
-        drawPixarCatchlight(180 + 72 - 12, 166 - 24, 8, 4.5, 0.85);
+        drawPixarCatchlight(180 - 72 - 14, 166 - 28, 9, 5.2, 0.88);
+        drawPixarCatchlight(180 + 72 - 14, 166 - 28, 9, 5.2, 0.88);
       }
+      ctx.strokeStyle = item.unlocked ? '#f8fafc' : 'rgba(180,190,205,0.4)';
+      ctx.lineWidth = 8.5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(180, 224, 34, Math.PI * 0.22, Math.PI * 0.78);
+      ctx.stroke();
 
       if (item.id !== 'none' && !drawBehind) {
         ctx.globalAlpha = item.unlocked ? 1 : 0.42;
@@ -4615,7 +4623,7 @@
       const img = ACCESSORY_SPRITES[accessoryId];
       if (!spec || !img || !img.complete || img.naturalWidth === 0) return;
 
-      const floatY = isPreview ? 0 : Math.sin(now / 1100) * 2.5;
+      const floatY = isPreview || spec.fullFrame ? 0 : Math.sin(now / 1100) * 2.2;
       const spX = isPreview ? 1 : (appState.eyeSpring?.scaleX || 1);
       const spY = isPreview ? 1 : (appState.eyeSpring?.scaleY || 1);
 
@@ -4624,11 +4632,12 @@
       ctx.imageSmoothingQuality = 'high';
       ctx.translate(spec.x, spec.y + floatY * 0.65);
       if (spec.rot) ctx.rotate(spec.rot);
-      // Léger rebond synchronisé avec les yeux lors d'un changement d'émotion
-      ctx.scale(1 + (spX - 1) * 0.45, 1 + (spY - 1) * 0.45);
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
-      ctx.shadowBlur = isPreview ? 14 : 12;
-      ctx.shadowOffsetY = 5;
+      if (!spec.fullFrame) {
+        ctx.scale(1 + (spX - 1) * 0.35, 1 + (spY - 1) * 0.35);
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.48)';
+        ctx.shadowBlur = isPreview ? 8 : 10;
+        ctx.shadowOffsetY = 4;
+      }
       ctx.drawImage(img, -spec.w / 2, -spec.h / 2, spec.w, spec.h);
       ctx.restore();
     }
