@@ -1,6 +1,8 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
@@ -3261,18 +3263,133 @@ export function createTuteurServer(options = {}) {
     }
   });
 
-  // --- Endpoint OTA / Bootstrap matériel Xiaozhi-ESP32 (/xiaozhi/ota) ---
-  // Protégé par DEVICE_TOKEN (Bearer ou ?token=), renvoie l'URL WSS /ws-xiaozhi + l'heure serveur.
+  // --- Endpoints OTA Wi-Fi matériel Xiaozhi-ESP32 (/xiaozhi/ota*) ---
+  // Stockage atomique dans <dataDir>/ota/ (persistant sur volume Docker, protégé par DEVICE_TOKEN)
+  const resolvedDbPath = options.dbPath || process.env.DB_PATH || './data/tuteur.db';
+  const otaDir =
+    options.otaDir ||
+    (resolvedDbPath === ':memory:'
+      ? path.join(os.tmpdir(), `tuteur-ota-${process.pid}-${crypto.randomBytes(4).toString('hex')}`)
+      : path.join(path.dirname(path.resolve(resolvedDbPath)), 'ota'));
+  const otaBinPath = path.join(otaDir, 'firmware.bin');
+  const otaMetaPath = path.join(otaDir, 'metadata.json');
+  const MAX_OTA_BYTES = 4128768; // Taille exacte partition ota_0 (0x3f0000 = 3.93 Mo)
+
+  function readOtaMetadata() {
+    try {
+      if (!fs.existsSync(otaBinPath) || !fs.existsSync(otaMetaPath)) return null;
+      const meta = JSON.parse(fs.readFileSync(otaMetaPath, 'utf8'));
+      const stat = fs.statSync(otaBinPath);
+      if (!meta?.version || stat.size <= 0) return null;
+      return { ...meta, size: stat.size };
+    } catch {
+      return null;
+    }
+  }
+
   const handleXiaozhiOta = (req, res) => {
     const token = extractWsToken(req);
     if (!verifyDeviceToken(token, deviceToken)) {
       res.status(401).json({ error: 'UNAUTHORIZED', message: 'Invalid DEVICE_TOKEN' });
       return;
     }
-    res.json(buildXiaozhiOtaResponse({ req, deviceToken }));
+    const meta = readOtaMetadata();
+    res.json(
+      buildXiaozhiOtaResponse({
+        req,
+        deviceToken,
+        firmwareVersion: meta?.version || '2.6.0',
+        firmwareUrl: meta ? 'AUTO' : '',
+        force: meta?.force ? 1 : 0
+      })
+    );
   };
   app.get(['/xiaozhi/ota', '/xiaozhi/ota/'], handleXiaozhiOta);
   app.post(['/xiaozhi/ota', '/xiaozhi/ota/'], handleXiaozhiOta);
+
+  // Upload privé du binaire applicatif xiaozhi.bin par GitHub Actions (authentifié par DEVICE_TOKEN)
+  app.post(
+    '/xiaozhi/ota/upload',
+    express.raw({ type: 'application/octet-stream', limit: '4500kb' }),
+    (req, res) => {
+      const token = extractWsToken(req);
+      if (!verifyDeviceToken(token, deviceToken)) {
+        return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Invalid DEVICE_TOKEN' });
+      }
+      const version = String(req.query.version || req.headers['x-firmware-version'] || '').trim();
+      if (!/^\d+\.\d+\.\d+$/.test(version)) {
+        return res.status(400).json({ error: 'INVALID_VERSION', message: 'Version attendue au format X.Y.Z (ex: 2.6.10).' });
+      }
+      if (!Buffer.isBuffer(req.body) || req.body.length < 32 || req.body.length > MAX_OTA_BYTES) {
+        return res.status(400).json({ error: 'INVALID_BINARY_SIZE', message: 'Taille de firmware invalide (max 3,93 Mo).' });
+      }
+      // Vérifie l'octet magique ESP32 (0xE9) pour empêcher tout upload corrompu (HTML/ZIP/etc.)
+      if (req.body[0] !== 0xe9) {
+        return res.status(400).json({
+          error: 'INVALID_ESP32_IMAGE',
+          message: 'Fichier invalide : octet magique ESP32 (0xE9) manquant. Envoyez xiaozhi.bin (pas merged-binary.bin).'
+        });
+      }
+
+      fs.mkdirSync(otaDir, { recursive: true });
+      const tmpBin = `${otaBinPath}.tmp`;
+      const tmpMeta = `${otaMetaPath}.tmp`;
+      const sha256 = crypto.createHash('sha256').update(req.body).digest('hex');
+      const meta = {
+        version,
+        board: String(req.query.board || req.headers['x-firmware-board'] || 'waveshare/esp32-s3-touch-lcd-1.85').slice(0, 80),
+        size: req.body.length,
+        sha256,
+        force: String(req.query.force || '') === '1' ? 1 : 0,
+        uploadedAt: new Date().toISOString()
+      };
+      fs.writeFileSync(tmpBin, req.body);
+      fs.renameSync(tmpBin, otaBinPath);
+      fs.writeFileSync(tmpMeta, JSON.stringify(meta, null, 2));
+      fs.renameSync(tmpMeta, otaMetaPath);
+
+      console.log(`[OTA Wi-Fi] Nouveau firmware prêt : v${meta.version} (${(meta.size / 1024).toFixed(1)} Ko, sha256=${sha256.slice(0, 12)})`);
+      return res.json({ ok: true, firmware: meta });
+    }
+  );
+
+  // Téléchargement binaire HTTPS brut (Content-Length exact exigé par Ota::Upgrade sur ESP32-S3)
+  app.get('/xiaozhi/ota/firmware.bin', (req, res) => {
+    const token = extractWsToken(req);
+    if (!verifyDeviceToken(token, deviceToken)) {
+      return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Invalid DEVICE_TOKEN' });
+    }
+    const meta = readOtaMetadata();
+    if (!meta) {
+      return res.status(404).json({ error: 'NO_FIRMWARE', message: 'Aucun firmware OTA disponible.' });
+    }
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Content-Length', String(meta.size));
+    res.setHeader('Cache-Control', 'no-store, no-transform');
+    res.setHeader('Content-Disposition', `attachment; filename="peluche-v${meta.version}.bin"`);
+    res.setHeader('X-Firmware-Version', meta.version);
+    const stream = fs.createReadStream(otaBinPath);
+    stream.on('error', () => {
+      if (!res.headersSent) res.status(500).end();
+    });
+    stream.pipe(res);
+  });
+
+  // Statut OTA côté interface admin web (/api/ota/status)
+  app.get('/api/ota/status', (_req, res) => {
+    const meta = readOtaMetadata();
+    res.json({ available: Boolean(meta), firmware: meta });
+  });
+
+  app.delete('/api/ota/firmware', (_req, res) => {
+    try {
+      if (fs.existsSync(otaBinPath)) fs.unlinkSync(otaBinPath);
+      if (fs.existsSync(otaMetaPath)) fs.unlinkSync(otaMetaPath);
+    } catch {
+      // ignore
+    }
+    res.json({ deleted: true });
+  });
 
   function close() {
     clearInterval(heartbeatInterval);

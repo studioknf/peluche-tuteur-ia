@@ -8,9 +8,23 @@ Patche proprement la board `waveshare/esp32-s3-touch-lcd-1.85` dans Xiaozhi-ESP3
 """
 
 import json
+import re
 import shutil
 import sys
 from pathlib import Path
+
+
+def patch_project_version(xiaozhi_dir: Path, version: str):
+    if not version:
+        return
+    cmake_path = xiaozhi_dir / "CMakeLists.txt"
+    if not cmake_path.exists():
+        return
+    text = cmake_path.read_text(encoding="utf-8")
+    updated, count = re.subn(r'set\(\s*PROJECT_VER\s+"[^"]+"\s*\)', f'set(PROJECT_VER "{version}")', text, count=1)
+    if count > 0:
+        cmake_path.write_text(updated, encoding="utf-8")
+        print(f"Updated {cmake_path} PROJECT_VER -> {version}")
 
 
 def main():
@@ -22,7 +36,15 @@ def main():
     firmware_dir = Path(sys.argv[2])
     ota_url = sys.argv[3]
     board = sys.argv[4]
-    stock_only = "--stock" in sys.argv[5:]
+    extra_args = sys.argv[5:]
+    stock_only = "--stock" in extra_args
+    fw_version = ""
+    if "--version" in extra_args:
+        vidx = extra_args.index("--version")
+        if vidx + 1 < len(extra_args):
+            fw_version = extra_args[vidx + 1].strip()
+
+    patch_project_version(xiaozhi_dir, fw_version)
 
     board_dir = xiaozhi_dir / "main/boards" / board
     if not board_dir.exists():

@@ -25,6 +25,11 @@ on:
         required: true
         default: true
         type: boolean
+      auto_ota_push:
+        description: 'Déployer automatiquement en OTA Wi-Fi sur votre serveur (zéro câble USB !)'
+        required: true
+        default: true
+        type: boolean
       language:
         description: 'Langue de l écran'
         required: true
@@ -39,7 +44,7 @@ permissions:
 
 jobs:
   build-firmware:
-    name: Compiler merged-binary.bin (${{ inputs.board }})
+    name: Compiler & déployer OTA Wi-Fi (${{ inputs.board }})
     runs-on: ubuntu-latest
     container:
       image: espressif/idf:release-v6.1
@@ -54,7 +59,7 @@ jobs:
         run: |
           git clone --depth 1 --branch "${{ inputs.xiaozhi_tag }}" https://github.com/78/xiaozhi-esp32.git xiaozhi
 
-      - name: Générer les 11 skins HD (RGB565A8) et patcher la board Waveshare 1.85
+      - name: Générer les assets HD 1:1 et patcher la board (version OTA 2.6.${{ github.run_number }})
         shell: bash
         env:
           INPUT_TOKEN: ${{ inputs.device_token }}
@@ -62,6 +67,7 @@ jobs:
           OTA_DOMAIN: ${{ inputs.ota_domain }}
           BOARD: ${{ inputs.board }}
           PIXAR_UI: ${{ inputs.pixar_ui }}
+          FW_VERSION: 2.6.${{ github.run_number }}
         run: |
           TOKEN="${INPUT_TOKEN:-$SECRET_TOKEN}"
           if [[ -z "$TOKEN" ]]; then
@@ -70,6 +76,7 @@ jobs:
           fi
           echo "::add-mask::$TOKEN"
           OTA_URL="https://${OTA_DOMAIN}/xiaozhi/ota/?token=${TOKEN}"
+          echo "Building firmware version: ${FW_VERSION}"
 
           if [[ "$PIXAR_UI" == "true" ]]; then
             source "$IDF_PATH/export.sh"
@@ -81,29 +88,54 @@ jobs:
               xiaozhi \
               peluche-repo/firmware \
               "$OTA_URL" \
-              "$BOARD"
+              "$BOARD" \
+              --version "$FW_VERSION"
           else
             python3 peluche-repo/firmware/patch_waveshare_185.py \
               xiaozhi \
               peluche-repo/firmware \
               "$OTA_URL" \
               "$BOARD" \
-              --stock
+              --stock \
+              --version "$FW_VERSION"
           fi
 
-      - name: Compiler le firmware ESP32-S3 (français + merged-binary.bin)
+      - name: Compiler le firmware ESP32-S3 (français + xiaozhi.bin + merged-binary.bin)
         shell: bash
         run: |
           source "$IDF_PATH/export.sh"
           cd xiaozhi
           python3 scripts/build.py "${{ inputs.board }}" --language "${{ inputs.language }}" --zip
-          ls -lh build/merged-binary.bin releases/
+          ls -lh build/xiaozhi.bin build/merged-binary.bin releases/
 
-      - name: Publier le firmware prêt à flasher (adresse 0x0)
+      - name: Déployer automatiquement en OTA Wi-Fi sur le serveur privé (zéro câble USB)
+        if: ${{ inputs.auto_ota_push }}
+        shell: bash
+        env:
+          INPUT_TOKEN: ${{ inputs.device_token }}
+          SECRET_TOKEN: ${{ secrets.DEVICE_TOKEN }}
+          OTA_DOMAIN: ${{ inputs.ota_domain }}
+          BOARD: ${{ inputs.board }}
+          FW_VERSION: 2.6.${{ github.run_number }}
+        run: |
+          TOKEN="${INPUT_TOKEN:-$SECRET_TOKEN}"
+          echo "::add-mask::$TOKEN"
+          UPLOAD_URL="https://${OTA_DOMAIN}/xiaozhi/ota/upload?version=${FW_VERSION}&board=${BOARD}"
+          echo "Envoi sécurisé de xiaozhi.bin (v${FW_VERSION}) vers https://${OTA_DOMAIN}/xiaozhi/ota/upload ..."
+          curl -fsS -X POST \
+            -H "Authorization: Bearer ${TOKEN}" \
+            -H "Content-Type: application/octet-stream" \
+            --data-binary "@xiaozhi/build/xiaozhi.bin" \
+            "$UPLOAD_URL"
+          echo ""
+          echo "OTA Wi-Fi v${FW_VERSION} déployé ! Redémarrez simplement votre peluche ESP32-S3 (bouton RST ou marche/arrêt)."
+
+      - name: Publier les artefacts de secours (xiaozhi.bin + merged-binary.bin)
         uses: actions/upload-artifact@v4
         with:
-          name: peluche-pixar-${{ inputs.xiaozhi_tag }}-waveshare-1.85
+          name: peluche-pixar-v2.6.${{ github.run_number }}-waveshare-1.85
           path: |
+            xiaozhi/build/xiaozhi.bin
             xiaozhi/build/merged-binary.bin
             xiaozhi/releases/*.zip
           retention-days: 30

@@ -366,13 +366,25 @@ export function mapTutorEmotionToXiaozhi(emotion = 'idle') {
   return XIAOZHI_EMOTION_MAP[emotion] || XIAOZHI_EMOTION_MAP.idle;
 }
 
-export function buildXiaozhiOtaResponse({ req, deviceToken, firmwareVersion = '2.6.0' } = {}) {
+export function buildXiaozhiOtaResponse({
+  req,
+  deviceToken,
+  firmwareVersion = '2.6.0',
+  firmwareUrl = '',
+  force = 0
+} = {}) {
   const forwardedProto = String(req?.headers?.['x-forwarded-proto'] || '').split(',')[0].trim();
   const isSecure = forwardedProto === 'https' || req?.socket?.encrypted === true;
   const host = String(req?.headers?.['x-forwarded-host'] || req?.headers?.host || 'localhost:3000')
     .split(',')[0]
     .trim();
   const wsProto = isSecure ? 'wss' : 'ws';
+  const httpProto = isSecure ? 'https' : 'http';
+
+  const resolvedFirmwareUrl =
+    firmwareUrl === 'AUTO'
+      ? `${httpProto}://${host}/xiaozhi/ota/firmware.bin?token=${encodeURIComponent(deviceToken || '')}`
+      : String(firmwareUrl || '');
 
   return {
     server_time: {
@@ -381,7 +393,8 @@ export function buildXiaozhiOtaResponse({ req, deviceToken, firmwareVersion = '2
     },
     firmware: {
       version: firmwareVersion,
-      url: ''
+      url: resolvedFirmwareUrl,
+      ...(force ? { force: 1 } : {})
     },
     websocket: {
       url: `${wsProto}://${host}/ws-xiaozhi`,

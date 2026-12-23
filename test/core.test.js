@@ -2018,6 +2018,35 @@ test('Passerelle matérielle Xiaozhi-ESP32 : Ogg/Opus RAM, /xiaozhi/ota (auth DE
     assert.match(otaJson.websocket.url, /\/ws-xiaozhi$/);
     assert.equal(otaJson.websocket.token, 'esp32-secret-token');
     assert.ok(typeof otaJson.server_time.timestamp === 'number');
+    assert.equal(otaJson.firmware.url, '');
+
+    // Upload OTA Wi-Fi : rejet si mauvais magic byte, succès si 0xE9 ESP32, puis diffusion sur /xiaozhi/ota/ et /xiaozhi/ota/firmware.bin
+    const badUpload = await fetch(`http://127.0.0.1:${port}/xiaozhi/ota/upload?version=2.6.99`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer esp32-secret-token', 'Content-Type': 'application/octet-stream' },
+      body: Buffer.alloc(64, 0x00)
+    });
+    assert.equal(badUpload.status, 400);
+
+    const fakeEsp32App = Buffer.alloc(128, 0xab);
+    fakeEsp32App[0] = 0xe9; // Magic byte obligatoire d'une image ESP32
+    const okUpload = await fetch(`http://127.0.0.1:${port}/xiaozhi/ota/upload?version=2.6.99`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer esp32-secret-token', 'Content-Type': 'application/octet-stream' },
+      body: fakeEsp32App
+    });
+    assert.equal(okUpload.status, 200);
+
+    const otaAfter = await (await fetch(`http://127.0.0.1:${port}/xiaozhi/ota/?token=esp32-secret-token`, { method: 'POST' })).json();
+    assert.equal(otaAfter.firmware.version, '2.6.99');
+    assert.match(otaAfter.firmware.url, /\/xiaozhi\/ota\/firmware\.bin\?token=esp32-secret-token$/);
+
+    const binRes = await fetch(otaAfter.firmware.url);
+    assert.equal(binRes.status, 200);
+    assert.equal(binRes.headers.get('content-length'), '128');
+    const downloaded = Buffer.from(await binRes.arrayBuffer());
+    assert.deepEqual(downloaded, fakeEsp32App);
+    await fetch(`http://127.0.0.1:${port}/api/ota/firmware`, { method: 'DELETE' });
 
     const mirrorEvents = [];
     const mirrorWs = new WebSocket(`ws://127.0.0.1:${port}/ws?token=esp32-secret-token`);
