@@ -2103,7 +2103,17 @@
         masteryFilter: 'all', // 'all' | 0 | 1 | 2 | 3
         cardIndex: 0,
         cardSlide: 0,
-        selectedNodeId: null
+        selectedNodeId: null,
+        settingsPage: 0
+      },
+      discussionActive: false,
+      companion: {
+        name: 'Peluche',
+        volume: 55
+      },
+      ota: {
+        available: false,
+        version: ''
       },
       activeProfileId: 'default',
       profiles: [],
@@ -3319,7 +3329,7 @@
     // =========================================================================
     const MENU_HOME_PAGES = [
       [
-        { id: 'libre', label: 'Libre', x: 56, y: 80, w: 116, h: 96, color: '#0a84ff', colorDark: '#0062d6' },
+        { id: 'libre', label: 'Discussion', x: 56, y: 80, w: 116, h: 96, color: '#0a84ff', colorDark: '#0062d6' },
         { id: 'cours', label: 'Cours', x: 188, y: 80, w: 116, h: 96, color: '#bf5af2', colorDark: '#9534d4' },
         { id: 'histoire', label: 'Histoire', x: 56, y: 186, w: 116, h: 96, color: '#5e5ce6', colorDark: '#3c3abf' },
         { id: 'xp', label: 'Niveau XP', x: 188, y: 186, w: 116, h: 96, color: '#ffd60a', colorDark: '#e09a00' }
@@ -3329,6 +3339,9 @@
         { id: 'defi', label: 'Défi 5 pts', x: 188, y: 80, w: 116, h: 96, color: '#ff9f0a', colorDark: '#db6c00' },
         { id: 'focus', label: 'Focus', x: 56, y: 186, w: 116, h: 96, color: '#ff453a', colorDark: '#d42018' },
         { id: 'pause', label: 'Pause', x: 188, y: 186, w: 116, h: 96, color: '#30d158', colorDark: '#199e3d' }
+      ],
+      [
+        { id: 'settings', label: 'Paramètres', x: 122, y: 130, w: 116, h: 96, color: '#8e8e93', colorDark: '#636366' }
       ]
     ];
 
@@ -3617,6 +3630,21 @@
         ctx.bezierCurveTo(11, -6.2, 12.5, 4.5, 9.2, 9.2);
         ctx.quadraticCurveTo(5, 10.6, 2.2, 6.2);
         ctx.closePath();
+        ctx.fill();
+      } else if (id === 'settings') {
+        // Engrenage Apple WatchOS (Paramètres)
+        for (let i = 0; i < 8; i++) {
+          const ang = (i * Math.PI) / 4;
+          ctx.beginPath();
+          ctx.arc(Math.cos(ang) * 9.5, Math.sin(ang) * 9.5, 2.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.beginPath();
+        ctx.arc(0, 0, 7.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = colorBottom || '#636366';
+        ctx.beginPath();
+        ctx.arc(0, 0, 3.8, 0, Math.PI * 2);
         ctx.fill();
       } else if (id === 'quiz') {
         // Cible SF (Quiz)
@@ -4263,6 +4291,10 @@
         return;
       }
 
+      if (appState.menu.view === 'settings') {
+        appState.menu.settingsPage = appState.menu.settingsPage === 0 ? 1 : 0;
+        return;
+      }
       if (appState.menu.view === 'shop') {
         drawShopMenuView(now);
         ctx.restore();
@@ -4271,6 +4303,12 @@
 
       if (appState.menu.view === 'courses') {
         drawCoursesMenuView(now);
+        ctx.restore();
+        return;
+      }
+
+      if (appState.menu.view === 'settings') {
+        drawSettingsMenuView();
         ctx.restore();
         return;
       }
@@ -4342,14 +4380,104 @@
 
       drawSideChevrons(appState.menu.homePage > 0, appState.menu.homePage < MENU_HOME_PAGES.length - 1, 184);
 
-      // Points de pagination Apple iOS Page 1 / Page 2
+      // Points de pagination Apple iOS Page 1 / Page 2 / Page 3
+      const dotsStart = 180 - ((MENU_HOME_PAGES.length - 1) * 14) / 2;
       for (let i = 0; i < MENU_HOME_PAGES.length; i++) {
         ctx.fillStyle = i === appState.menu.homePage ? '#ffffff' : 'rgba(255, 255, 255, 0.26)';
         ctx.beginPath();
-        ctx.arc(173 + i * 14, 297, i === appState.menu.homePage ? 3.6 : 2.5, 0, Math.PI * 2);
+        ctx.arc(dotsStart + i * 14, 297, i === appState.menu.homePage ? 3.6 : 2.5, 0, Math.PI * 2);
         ctx.fill();
       }
 
+      drawBackChevron();
+      ctx.restore();
+    }
+
+    function drawSettingsMenuView() {
+      const page = appState.menu.settingsPage === 1 ? 1 : 0;
+      ctx.save();
+      ctx.fillStyle = '#aeaeb2';
+      ctx.font = `700 11.5px ${SF_FONT}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`PARAMÈTRES  ${page + 1}/2`, 180, 44);
+
+      if (page === 0) {
+        // Carte Volume sonore
+        drawWatchTileCard(54, 68, 252, 98, 20, '#0a84ff', false);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `600 13px ${SF_FONT}`;
+        ctx.fillText(`🔊 Volume : ${appState.companion.volume}%`, 180, 88);
+
+        ctx.fillStyle = '#2c2c2e';
+        drawRoundedRect(118, 114, 124, 12, 6);
+        ctx.fill();
+        ctx.fillStyle = '#0a84ff';
+        drawRoundedRect(118, 114, Math.max(8, (124 * appState.companion.volume) / 100), 12, 6);
+        ctx.fill();
+
+        for (const [bx, lbl] of [[66, '−'], [252, '+']]) {
+          ctx.fillStyle = '#2c2c2e';
+          drawRoundedRect(bx, 102, 42, 36, 18);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.font = `700 18px ${SF_FONT}`;
+          ctx.fillText(lbl, bx + 21, 121);
+        }
+
+        // Carte Nom de la peluche
+        drawWatchTileCard(54, 176, 252, 94, 20, '#bf5af2', false);
+        ctx.fillStyle = '#aeaeb2';
+        ctx.font = `600 11px ${SF_FONT}`;
+        ctx.fillText('Nom de la peluche', 180, 194);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `700 16px ${SF_FONT}`;
+        ctx.fillText(appState.companion.name || 'Peluche', 180, 232);
+
+        for (const [bx, lbl] of [[66, '‹'], [252, '›']]) {
+          ctx.fillStyle = '#2c2c2e';
+          drawRoundedRect(bx, 214, 42, 36, 18);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.font = `700 18px ${SF_FONT}`;
+          ctx.fillText(lbl, bx + 21, 232);
+        }
+      } else {
+        // Carte Wi-Fi
+        drawWatchTileCard(54, 68, 252, 74, 20, appState.connected ? '#30d158' : '#ff453a', false);
+        ctx.textAlign = 'left';
+        ctx.fillStyle = appState.connected ? '#30d158' : '#ff453a';
+        ctx.font = `600 13px ${SF_FONT}`;
+        ctx.fillText(appState.connected ? 'Wi-Fi : Connecté' : 'Wi-Fi : Hors ligne', 72, 105);
+        ctx.fillStyle = '#0a84ff';
+        drawRoundedRect(206, 88, 86, 34, 17);
+        ctx.fill();
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `600 12px ${SF_FONT}`;
+        ctx.fillText('Config', 249, 105.5);
+
+        // Carte Mise à jour logicielle & Modèle
+        drawWatchTileCard(54, 150, 252, 126, 20, '#0a84ff', false);
+        ctx.fillStyle = '#aeaeb2';
+        ctx.font = `500 11.5px ${SF_FONT}`;
+        ctx.fillText('Waveshare 1.85" ESP32-S3', 180, 170);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `600 13px ${SF_FONT}`;
+        const verTxt = appState.ota.available && appState.ota.version
+          ? `OTA prête : v${appState.ota.version}`
+          : 'Logiciel : À jour';
+        ctx.fillText(verTxt, 180, 195);
+
+        ctx.fillStyle = appState.ota.available ? '#30d158' : '#0a84ff';
+        drawRoundedRect(86, 224, 188, 36, 18);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `600 12.5px ${SF_FONT}`;
+        ctx.fillText(appState.ota.available ? `Installer v${appState.ota.version}` : 'Rechercher MAJ', 180, 242.5);
+      }
+
+      drawSideChevrons(true, true, 174);
       drawBackChevron();
       ctx.restore();
     }
@@ -4384,7 +4512,7 @@
         appState.menu.view = 'home';
         return;
       }
-      if (appState.menu.view === 'xp' || appState.menu.view === 'shop') {
+      if (appState.menu.view === 'xp' || appState.menu.view === 'shop' || appState.menu.view === 'settings') {
         appState.menu.view = 'home';
         return;
       }
@@ -4455,6 +4583,13 @@
         refreshEssentials();
         return;
       }
+      if (tileId === 'settings') {
+        appState.menu.view = 'settings';
+        appState.menu.settingsPage = 0;
+        appState.menu.lastActivityMs = performance.now();
+        loadCompanionAndOta();
+        return;
+      }
       if (tileId === 'histoire') {
         stopBreathingLocal(true);
         stopFocusLocal(true, true);
@@ -4507,10 +4642,11 @@
         stopFocusLocal(true, true);
         stopBossAndRaidLocal();
         appState.mode = 'libre';
+        appState.discussionActive = true;
         els.modeSelect.value = 'libre';
         setLocalEmotion('idle');
         sendWs({ type: 'set_state', mode: 'libre', emotion: 'idle' });
-        appendChat('system', '💬 Mode actif : Discussion libre.');
+        appendChat('system', '💬 Discussion activée (cliquez sur ■ Stop ou dites « Stop la discussion » pour arrêter).');
       } else if (tileId === 'focus') {
         stopBreathingLocal(true);
         stopBossAndRaidLocal();
@@ -4727,6 +4863,20 @@
         if (drawAccBehind) drawEquippedAccessory(now, equippedId);
         drawEyes(now, appState.emotion);
         if (!drawAccBehind) drawEquippedAccessory(now, equippedId);
+
+        // Bouton rouge Stop (visible sur l'écran rond quand la discussion/micro est active)
+        if ((appState.discussionActive || appState.mic.active || appState.tts.speaking) && !appState.menu.open) {
+          ctx.save();
+          ctx.fillStyle = '#ff3b30';
+          drawRoundedRect(126, 312, 108, 30, 15);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.font = `700 12.5px ${SF_FONT}`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('■  Stop', 180, 327.5);
+          ctx.restore();
+        }
       }
 
       drawMainMenu(now);
@@ -4845,6 +4995,10 @@
         appState.menu.homePage = Math.max(0, Math.min(MENU_HOME_PAGES.length - 1, appState.menu.homePage + dir));
         return;
       }
+      if (appState.menu.view === 'settings') {
+        appState.menu.settingsPage = appState.menu.settingsPage === 0 ? 1 : 0;
+        return;
+      }
       if (appState.menu.view === 'shop') {
         const accs = Array.isArray(appState.gamification?.accessories) ? appState.gamification.accessories : [];
         if (accs.length > 0) {
@@ -4948,7 +5102,11 @@
           }
 
           // VUE 2b : BOUTIQUE D'ACCESSOIRES (swipe ← → + tap pour équiper)
-          if (appState.menu.view === 'shop') {
+          if (appState.menu.view === 'settings') {
+        appState.menu.settingsPage = appState.menu.settingsPage === 0 ? 1 : 0;
+        return;
+      }
+      if (appState.menu.view === 'shop') {
             if (x < 44) {
               handleMenuHorizontalSwipe(-1);
               return;
@@ -4970,6 +5128,51 @@
                   if (g) renderGamification(g);
                 })
                 .catch(() => {});
+            }
+            return;
+          }
+
+          // VUE 2c : PARAMÈTRES (Volume, Nom peluche, Wi-Fi, Mise à jour logicielle)
+          if (appState.menu.view === 'settings') {
+            if (x < 44 || x > 316) {
+              handleMenuHorizontalSwipe(x < 44 ? -1 : 1);
+              return;
+            }
+            if (appState.menu.settingsPage === 0) {
+              if (y >= 98 && y <= 142) {
+                if (x >= 56 && x <= 114) {
+                  saveCompanionPatch({ volume: Math.max(10, appState.companion.volume - 10) });
+                  return;
+                }
+                if (x >= 246 && x <= 304) {
+                  saveCompanionPatch({ volume: Math.min(100, appState.companion.volume + 10) });
+                  return;
+                }
+              }
+              if (y >= 210 && y <= 256) {
+                const presets = ['Peluche', 'Lumi', 'Nova', 'Kibo', 'Pixel', 'Tomo', 'Milo', 'Sora'];
+                const curIdx = Math.max(0, presets.indexOf(appState.companion.name));
+                if (x >= 56 && x <= 114) {
+                  saveCompanionPatch({ name: presets[(curIdx + presets.length - 1) % presets.length] });
+                  return;
+                }
+                if (x >= 246 && x <= 304) {
+                  saveCompanionPatch({ name: presets[(curIdx + 1) % presets.length] });
+                  return;
+                }
+              }
+            } else {
+              if (x >= 200 && x <= 300 && y >= 84 && y <= 126) {
+                appendChat('system', '📶 Sur la peluche physique ESP32, ce bouton ouvre le portail Wi-Fi 192.168.4.1.');
+                return;
+              }
+              if (x >= 80 && x <= 280 && y >= 220 && y <= 264) {
+                loadCompanionAndOta();
+                appendChat('system', appState.ota.available
+                  ? `🔄 Firmware OTA v${appState.ota.version} prêt sur le serveur (redémarrez l'ESP32 ou cliquez Installer sur son écran).`
+                  : '✅ Aucune mise à jour OTA en attente (logiciel à jour).');
+                return;
+              }
             }
             return;
           }
@@ -5035,6 +5238,15 @@
           }
         } else {
           if (Math.hypot(x - 180, y - 180) <= 180) {
+            // Clic sur le bouton rouge "■ Stop" en bas de l'écran rond -> coupe la discussion immédiatement
+            if ((appState.discussionActive || appState.mic.active || appState.tts.speaking) && x >= 118 && x <= 242 && y >= 304 && y <= 348) {
+              appState.discussionActive = false;
+              if (typeof stopSpeaking === 'function') stopSpeaking();
+              if (appState.mic.active && typeof stopHandsFreeMic === 'function') stopHandsFreeMic(false);
+              setLocalEmotion('idle');
+              appendChat('system', '⏹️ Discussion arrêtée.');
+              return;
+            }
             if (appState.pomodoro.active && appState.pomodoro.phase === 'waiting_resume') {
               appState.ripples.push({ x, y, createdAt: performance.now() });
               sendWs({ type: 'pomodoro', action: 'resume_confirm' });
@@ -6985,6 +7197,8 @@
 
     function renderCompanionSettings(data) {
       if (!data) return;
+      if (data.name) appState.companion.name = data.name;
+      if (Number.isFinite(Number(data.volume))) appState.companion.volume = Number(data.volume);
       if (companionNameInput && data.name) companionNameInput.value = data.name;
       if (companionVolumeSlider && Number.isFinite(Number(data.volume))) {
         companionVolumeSlider.value = String(data.volume);
@@ -6998,11 +7212,15 @@
       try {
         const [compRes, otaRes] = await Promise.all([fetch('/api/companion'), fetch('/api/ota/status')]);
         if (compRes.ok) renderCompanionSettings(await compRes.json());
-        if (otaRes.ok && otaVersionBadge) {
+        if (otaRes.ok) {
           const ota = await otaRes.json();
-          otaVersionBadge.textContent = ota.available && ota.firmware?.version
-            ? `OTA v${ota.firmware.version}`
-            : 'OTA prêt';
+          appState.ota.available = Boolean(ota.available && ota.firmware?.version);
+          appState.ota.version = ota.firmware?.version || '';
+          if (otaVersionBadge) {
+            otaVersionBadge.textContent = appState.ota.available
+              ? `OTA v${appState.ota.version}`
+              : 'OTA prêt';
+          }
         }
       } catch {
         // ignore
