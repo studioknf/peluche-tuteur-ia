@@ -2184,20 +2184,20 @@
       serious: '#ff2d3b'
     };
 
-    // Catalogue de skins HD studio détourés (style Anime × Apple Pixar)
-    // Alignés sur le repère 360x360 -> compatibles avec les 6 expressions (Blanc, Vert, Violet, Cyan, Jaune, Rouge)
+    // Catalogue de skins HD studio (calibrés aux ratios natifs 360x360)
+    // Masqués automatiquement en modes Surpris (jaune) et Réflexion (violet)
     const ACCESSORY_SPRITE_SPECS = {
-      cap: { src: '/assets/accessories/cap.png?v=3', x: 180, y: 82, w: 322, h: 156, rot: 0 },
-      ninja_headband: { src: '/assets/accessories/ninja_headband.png?v=3', x: 180, y: 92, w: 346, h: 168, rot: 0 },
-      tattoo_bolt: { src: '/assets/accessories/tattoo_bolt.png?v=3', x: 180, y: 74, w: 46, h: 52, rot: 0 },
-      grad_cap: { src: '/assets/accessories/grad_cap.png?v=3', x: 180, y: 102, w: 314, h: 196, rot: 0 },
-      ssj_gold: { src: '/assets/accessories/ssj_gold.png?v=3', x: 180, y: 94, w: 346, h: 238, rot: 0 },
-      ssj_blue: { src: '/assets/accessories/ssj_blue.png?v=3', x: 180, y: 94, w: 346, h: 238, rot: 0 },
-      ssj_red: { src: '/assets/accessories/ssj_red.png?v=3', x: 180, y: 94, w: 346, h: 238, rot: 0 },
-      ssj_silver: { src: '/assets/accessories/ssj_silver.png?v=3', x: 180, y: 94, w: 346, h: 238, rot: 0 },
-      crown: { src: '/assets/accessories/crown.png?v=3', x: 180, y: 62, w: 186, h: 110, rot: 0 },
-      headphones: { src: '/assets/accessories/headphones.png?v=3', x: 180, y: 156, w: 352, h: 258, rot: 0, behindEyes: true, fullFrame: true },
-      tattoo_curse: { src: '/assets/accessories/tattoo_curse.png?v=3', x: 180, y: 180, w: 360, h: 360, rot: 0, fullFrame: true }
+      cap: { src: '/assets/accessories/cap.png?v=4', x: 180, y: 72, w: 292, h: 157, rot: 0 },
+      ninja_headband: { src: '/assets/accessories/ninja_headband.png?v=4', x: 186, y: 84, w: 348, h: 196, rot: 0 },
+      tattoo_bolt: { src: '/assets/accessories/tattoo_bolt.png?v=4', x: 180, y: 74, w: 56, h: 56, rot: 0 },
+      grad_cap: { src: '/assets/accessories/grad_cap.png?v=4', x: 185, y: 90, w: 294, h: 195, rot: 0 },
+      ssj_gold: { src: '/assets/accessories/ssj_gold.png?v=4', x: 180, y: 98, w: 318, h: 224, rot: 0, behindEyes: true },
+      ssj_blue: { src: '/assets/accessories/ssj_blue.png?v=4', x: 180, y: 98, w: 318, h: 224, rot: 0, behindEyes: true },
+      ssj_red: { src: '/assets/accessories/ssj_red.png?v=4', x: 180, y: 98, w: 318, h: 224, rot: 0, behindEyes: true },
+      ssj_silver: { src: '/assets/accessories/ssj_silver.png?v=4', x: 180, y: 98, w: 318, h: 224, rot: 0, behindEyes: true },
+      crown: { src: '/assets/accessories/crown.png?v=4', x: 180, y: 62, w: 162, h: 122, rot: 0 },
+      headphones: { src: '/assets/accessories/headphones.png?v=4', x: 180, y: 152, w: 348, h: 241, rot: 0, behindEyes: true, fullFrame: true },
+      tattoo_curse: { src: '/assets/accessories/tattoo_curse.png?v=4', x: 192, y: 182, w: 368, h: 368, rot: 0, fullFrame: true }
     };
 
     const ACCESSORY_SPRITES = {};
@@ -4618,7 +4618,15 @@
      */
     function drawEquippedAccessory(now, accessoryId, isPreview = false) {
       if (!accessoryId || accessoryId === 'none') return;
-      if (!isPreview && (appState.breathing.active || appState.sleepMode)) return;
+      if (
+        !isPreview &&
+        (appState.breathing.active ||
+          appState.sleepMode ||
+          appState.emotion === 'surprised' ||
+          appState.emotion === 'thinking')
+      ) {
+        return;
+      }
       const spec = ACCESSORY_SPRITE_SPECS[accessoryId];
       const img = ACCESSORY_SPRITES[accessoryId];
       if (!spec || !img || !img.complete || img.naturalWidth === 0) return;
