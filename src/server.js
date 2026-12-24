@@ -644,6 +644,7 @@ export function createTuteurServer(options = {}) {
       auto_brightness: companion.autoBrightness,
       touch_sensitivity: companion.touchSensitivity,
       language: companion.language,
+      auto_sleep_min: companion.autoSleepMinutes,
       accessory: gami.equippedAccessory || 'none',
       xp: gami.xp || 0,
       level: gami.level || 1,
@@ -741,6 +742,11 @@ export function createTuteurServer(options = {}) {
         } else if (act === 'set_language') {
           const updated = updateCompanionSettings(db, { language: String(actionPayload.language || 'fr') });
           broadcast({ type: 'companion_updated', companion: updated, source: 'esp32_settings' });
+        } else if (act === 'set_auto_sleep') {
+          const updated = updateCompanionSettings(db, { autoSleepMinutes: Number(actionPayload.auto_sleep_min) });
+          broadcast({ type: 'companion_updated', companion: updated, source: 'esp32_settings' });
+        } else if (act === 'wake_listen') {
+          return { emotion: 'listening' };
         } else if (act === 'check_ota') {
           return buildXiaozhiSyncPayload(false, actionReq);
         } else if (act === 'start_node_mode') {
@@ -3452,7 +3458,8 @@ export function createTuteurServer(options = {}) {
       brightness: updated.brightness,
       auto_brightness: updated.autoBrightness,
       touch_sensitivity: updated.touchSensitivity,
-      language: updated.language
+      language: updated.language,
+      auto_sleep_min: updated.autoSleepMinutes
     });
     res.json(updated);
   });

@@ -486,6 +486,8 @@ export function attachXiaozhiConnection({
     serverSampleRate: 24000,
     frameDurationMs: 60,
     discussionActive: Boolean(initialDiscussionActive),
+    wakeListenUntil: 0,
+    lastStopDiscussionAt: 0,
     listening: false,
     listenMode: 'auto',
     listenStartedAt: 0,
@@ -526,6 +528,7 @@ export function attachXiaozhiConnection({
       auto_brightness: Boolean(override.auto_brightness ?? base.auto_brightness ?? true),
       touch_sensitivity: Number(override.touch_sensitivity ?? base.touch_sensitivity ?? 2),
       language: String(override.language ?? base.language ?? 'fr'),
+      auto_sleep_min: Number(override.auto_sleep_min ?? base.auto_sleep_min ?? 5),
       accessory: override.accessory ?? base.accessory ?? 'none',
       xp: Number(override.xp ?? base.xp ?? 0),
       level: Number(override.level ?? base.level ?? 1),
@@ -686,10 +689,13 @@ export function attachXiaozhiConnection({
       // 1. Phrase code d'arrêt : "STOP la/le discussion" -> coupe immédiatement (0 token LLM !)
       if (matchesStopDiscussionPhrase(transcript)) {
         state.discussionActive = false;
+        state.wakeListenUntil = 0;
+        state.lastStopDiscussionAt = Date.now();
         sendJson({ type: 'stt', text: transcript });
         sendPelucheSync({ discussion_active: false, emotion: 'idle', listen_countdown_ms: 0 });
         onEmotionChange?.('idle');
         await streamOpusReply("D'accord, j'arrête la discussion. À tout à l'heure !", 'idle');
+        state.lastStopDiscussionAt = Date.now();
         sendPelucheSync({ discussion_active: false, emotion: 'idle', listen_countdown_ms: 0 });
         return;
       }
@@ -698,6 +704,7 @@ export function attachXiaozhiConnection({
       if (!state.discussionActive) {
         if (matchesWakeDiscussionPhrase(transcript, companionName)) {
           state.discussionActive = true;
+          state.wakeListenUntil = 0;
           sendJson({ type: 'stt', text: transcript });
           sendPelucheSync({ discussion_active: true, emotion: 'happy', listen_countdown_ms: 0 });
           onEmotionChange?.('happy');
@@ -705,6 +712,7 @@ export function attachXiaozhiConnection({
           return;
         }
         // Sinon : 100 % MUET (jamais de monologue, 0 token dépensé !)
+        state.wakeListenUntil = 0;
         onEmotionChange?.('idle');
         sendPelucheSync({ discussion_active: false, emotion: 'idle', listen_countdown_ms: 0 });
         sendJson({ type: 'llm', emotion: 'neutral', text: '🙂' });
@@ -781,7 +789,9 @@ export function attachXiaozhiConnection({
           if (!state.countdownActive || now - state.lastCountdownSyncAt >= 650) {
             state.countdownActive = true;
             state.lastCountdownSyncAt = now;
-            sendPelucheSync({ emotion: 'listening', listen_countdown_ms: remainingMs });
+            if (state.discussionActive || now < state.wakeListenUntil) {
+              sendPelucheSync({ emotion: 'listening', listen_countdown_ms: remainingMs });
+            }
           }
         } else if (now - state.listenStartedAt >= NO_SPEECH_TIMEOUT_MS) {
           // L'utilisateur n'a rien dit pendant 6,5 s -> retour silencieux en veille (0 token dépensé)
@@ -800,17 +810,23 @@ export function attachXiaozhiConnection({
 
   ws.on('message', async (data, isBinary) => {
     if (isBinary) {
-      // CRITIQUE : ignore aussi les trames pendant state.processing pour ne jamais écraser Thinking !
+      // CRITIQUE : ignore aussi les trames pendant state.processing ou juste après un STOP discussion !
       if (state.speaking || state.processing) return;
+      const now = Date.now();
+      if (!state.discussionActive && now < state.lastStopDiscussionAt + 4000) return;
+
       const { type, payload } = unwrapXiaozhiBinary(data, state.protocolVersion);
       if (type !== 0 || !payload.length) return;
 
+      const showListeningUi = state.discussionActive || now < state.wakeListenUntil;
       if (!state.listening) {
         state.listening = true;
-        state.listenStartedAt = Date.now();
+        state.listenStartedAt = now;
         resetListeningCapture();
-        onEmotionChange?.('listening');
-        sendPelucheSync({ emotion: 'listening', listen_countdown_ms: 0 });
+        if (showListeningUi) {
+          onEmotionChange?.('listening');
+          sendPelucheSync({ emotion: 'listening', listen_countdown_ms: 0 });
+        }
       }
 
       if (state.audioFrames.length < MAX_UTTERANCE_FRAMES) {
@@ -869,24 +885,40 @@ export function attachXiaozhiConnection({
       case 'listen': {
         const listenState = String(msg.state || '').toLowerCase();
         state.listenMode = msg.mode ? String(msg.mode).toLowerCase() : 'auto';
+        const now = Date.now();
 
         if (listenState === 'start') {
           abortCurrentTts();
+          if (!state.discussionActive && now < state.lastStopDiscussionAt + 4000) {
+            state.listening = false;
+            resetListeningCapture();
+            sendPelucheSync({ discussion_active: false, emotion: 'idle', listen_countdown_ms: 0 });
+            break;
+          }
           state.listening = true;
-          state.listenStartedAt = Date.now();
+          state.listenStartedAt = now;
           resetListeningCapture();
-          onEmotionChange?.('listening');
-          sendPelucheSync({ emotion: 'listening', listen_countdown_ms: 0 });
+          // N'affiche JAMAIS l'état "Listening" si la discussion est en veille silencieuse (sauf fenêtre phrase code explicite) !
+          if (state.discussionActive || now < state.wakeListenUntil) {
+            onEmotionChange?.('listening');
+            sendPelucheSync({ emotion: 'listening', listen_countdown_ms: 0 });
+          } else {
+            sendPelucheSync({ discussion_active: false, emotion: 'idle', listen_countdown_ms: 0 });
+          }
         } else if (listenState === 'stop') {
           await finalizeUtterance();
         } else if (listenState === 'detect') {
-          // Mot de réveil détecté ("Hi ESP" / "Hello Xiaozhi") -> salutation courte ou prêt à écouter
+          // Ignore les faux réveils WakeNet chinois/anglais quand la discussion est en veille silencieuse !
           abortCurrentTts();
           state.listening = false;
           resetListeningCapture();
-          onEmotionChange?.('happy');
-          sendPelucheSync({ emotion: 'happy', listen_countdown_ms: 0 });
-          sendJson({ type: 'llm', emotion: 'happy', text: '😄' });
+          if (state.discussionActive) {
+            onEmotionChange?.('happy');
+            sendPelucheSync({ emotion: 'happy', listen_countdown_ms: 0 });
+            sendJson({ type: 'llm', emotion: 'happy', text: '😄' });
+          } else {
+            sendPelucheSync({ discussion_active: false, emotion: 'idle', listen_countdown_ms: 0 });
+          }
         }
         break;
       }
@@ -913,8 +945,13 @@ export function attachXiaozhiConnection({
             const act = String(rpc.peluche_action);
             if (act === 'start_discussion' || act === 'set_mode' || act === 'start_node_mode' || act === 'start_defi') {
               state.discussionActive = true;
+              state.wakeListenUntil = 0;
+            } else if (act === 'wake_listen') {
+              state.wakeListenUntil = Date.now() + 7500;
             } else if (act === 'stop_discussion') {
               state.discussionActive = false;
+              state.wakeListenUntil = 0;
+              state.lastStopDiscussionAt = Date.now();
               abortCurrentTts();
               state.listening = false;
               resetListeningCapture();

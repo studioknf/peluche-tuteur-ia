@@ -160,12 +160,28 @@ public:
         } else if (lower.find("cout") != std::string::npos || lower.find("listen") != std::string::npos) {
             wifi_connected_ = true;
             HideSystemNotice();
-            // Sécurité anti-monologue : si écran éteint OU veille silencieuse sans demande explicite -> coupe aussitôt !
+            // Sécurité anti-écoute fantôme : si en veille auto, écran éteint, ou discussion inactive sans double-tap phrase code -> coupe immédiatement !
             auto* bl = Board::GetInstance().GetBacklight();
-            if ((bl && bl->brightness() == 0) || (!discussion_active_ && !wake_listen_pending_)) {
-                Application::GetInstance().StopListening();
+            bool wake_allowed = wake_listen_pending_ && (now_ms < wake_listen_until_ms_);
+            if (sleeping_ || (bl && bl->brightness() == 0) || (!discussion_active_ && !wake_allowed)) {
+                wake_listen_pending_ = false;
+                wake_listen_until_ms_ = 0;
+                Application::GetInstance().Schedule([]() {
+                    auto& app = Application::GetInstance();
+                    if (app.GetDeviceState() == kDeviceStateListening) {
+                        app.StopListening();
+                    }
+                });
+                if (emotion_ == Emotion::Listening) {
+                    emotion_ = Emotion::Idle;
+                    ApplyEmotionVisuals();
+                    ApplySkinVisuals();
+                }
+                UpdateCountdownLabel();
+                UpdateStopButtonVisibility();
                 return;
             }
+            last_user_interaction_ms_ = now_ms;
             if (!(emotion_ == Emotion::Thinking && now_ms < thinking_guard_until_ms_)) {
                 if (emotion_ != Emotion::Listening) {
                     emotion_ = Emotion::Listening;
@@ -176,9 +192,11 @@ public:
         } else if (lower.find("parl") != std::string::npos || lower.find("speak") != std::string::npos) {
             wifi_connected_ = true;
             HideSystemNotice();
+            last_user_interaction_ms_ = now_ms;
             thinking_guard_until_ms_ = 0;
             countdown_end_ms_ = 0;
             wake_listen_pending_ = false;
+            wake_listen_until_ms_ = 0;
             if (emotion_ == Emotion::Listening || emotion_ == Emotion::Thinking) {
                 emotion_ = strict_mode_ ? Emotion::Serious : Emotion::Happy;
                 ApplyEmotionVisuals();
@@ -267,11 +285,16 @@ private:
     int brightness_ = 80; // Luminosité manuelle (15..100%)
     bool auto_brightness_ = true; // Luminosité adaptative (heure locale + éco-inactivité)
     int touch_sensitivity_ = 2; // 1 = Douce, 2 = Normale, 3 = Haute (bornes sûres)
+    int auto_sleep_min_ = 5; // 0 = désactivé, sinon minutes d'inactivité avant mise en veille auto
+    bool sleeping_ = false;
+    bool woke_on_this_press_ = false;
     int last_applied_brightness_ = -1;
     uint32_t last_user_interaction_ms_ = 0;
     uint32_t last_tap_handled_ms_ = 0;
+    uint32_t last_face_tap_ms_ = 0;
     bool discussion_active_ = false; // Veille silencieuse par défaut : zéro monologue !
     bool wake_listen_pending_ = false;
+    uint32_t wake_listen_until_ms_ = 0;
     int settings_page_ = 0;
     int skin_index_ = 0;
     int shop_preview_index_ = 0;
@@ -436,6 +459,8 @@ private:
     lv_obj_t* settings_touch_lbl_ = nullptr;
     lv_obj_t* settings_lang_label_ = nullptr;
     lv_obj_t* settings_wifi_label_ = nullptr;
+    lv_obj_t* settings_sleep_btn_ = nullptr;
+    lv_obj_t* settings_sleep_lbl_ = nullptr;
     lv_obj_t* settings_model_label_ = nullptr;
     lv_obj_t* settings_ver_label_ = nullptr;
     lv_obj_t* settings_ota_btn_ = nullptr;
@@ -1252,7 +1277,7 @@ private:
             self->CycleLanguage(1);
         }, this);
 
-        // --- PAGE 3/3 : Wi-Fi + Mise à jour logicielle & Infos modèle ---
+        // --- PAGE 3/3 : Wi-Fi + Veille auto + Mise à jour logicielle & Infos modèle ---
         settings_page_2_ = lv_obj_create(settings_root_);
         lv_obj_remove_style_all(settings_page_2_);
         lv_obj_set_pos(settings_page_2_, 0, 0);
@@ -1260,15 +1285,15 @@ private:
         lv_obj_add_flag(settings_page_2_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(settings_page_2_, LV_OBJ_FLAG_CLICKABLE);
 
-        lv_obj_t* wifi_card = MakeBox(settings_page_2_, 54, 68, 252, 74, 0x1C1C1E, 20);
+        lv_obj_t* wifi_card = MakeBox(settings_page_2_, 54, 58, 252, 60, 0x1C1C1E, 18);
         lv_obj_set_style_border_width(wifi_card, 1, 0);
         lv_obj_set_style_border_color(wifi_card, lv_color_hex(0x38383C), 0);
         settings_wifi_label_ = lv_label_create(wifi_card);
         lv_obj_set_style_text_color(settings_wifi_label_, lv_color_hex(0xFFFFFF), 0);
         lv_label_set_text(settings_wifi_label_, "Wi-Fi : Connecte");
-        lv_obj_align(settings_wifi_label_, LV_ALIGN_LEFT_MID, 16, 0);
+        lv_obj_align(settings_wifi_label_, LV_ALIGN_LEFT_MID, 14, 0);
 
-        MakePillButton(wifi_card, 148, 20, 92, 34, 0x0A84FF, "Config", 0xFFFFFF, [](lv_event_t* e) {
+        MakePillButton(wifi_card, 152, 13, 88, 34, 0x0A84FF, "Config", 0xFFFFFF, [](lv_event_t* e) {
             auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
             self->CloseOverlay();
             self->ShowSystemNotice("Mode Wi-Fi active (192.168.4.1)", 0);
@@ -1277,21 +1302,35 @@ private:
             });
         }, this);
 
-        lv_obj_t* ota_card = MakeBox(settings_page_2_, 54, 150, 252, 126, 0x1C1C1E, 20);
+        lv_obj_t* sleep_card = MakeBox(settings_page_2_, 54, 124, 252, 52, 0x1C1C1E, 18);
+        lv_obj_set_style_border_width(sleep_card, 1, 0);
+        lv_obj_set_style_border_color(sleep_card, lv_color_hex(0x38383C), 0);
+        lv_obj_t* sleep_hdr = lv_label_create(sleep_card);
+        lv_obj_set_style_text_color(sleep_hdr, lv_color_hex(0xEBEBF5), 0);
+        lv_label_set_text(sleep_hdr, "Veille auto");
+        lv_obj_align(sleep_hdr, LV_ALIGN_LEFT_MID, 14, 0);
+
+        settings_sleep_btn_ = MakePillButton(sleep_card, 140, 10, 100, 32, 0x5E5CE6, "5 min", 0xFFFFFF, [](lv_event_t* e) {
+            auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
+            self->CycleAutoSleep();
+        }, this);
+        settings_sleep_lbl_ = lv_obj_get_child(settings_sleep_btn_, 0);
+
+        lv_obj_t* ota_card = MakeBox(settings_page_2_, 54, 182, 252, 108, 0x1C1C1E, 18);
         lv_obj_set_style_border_width(ota_card, 1, 0);
         lv_obj_set_style_border_color(ota_card, lv_color_hex(0x38383C), 0);
 
         settings_model_label_ = lv_label_create(ota_card);
         lv_obj_set_style_text_color(settings_model_label_, lv_color_hex(0xAEAEB2), 0);
         lv_label_set_text(settings_model_label_, "Waveshare 1.85\" ESP32-S3");
-        lv_obj_align(settings_model_label_, LV_ALIGN_TOP_MID, 0, 12);
+        lv_obj_align(settings_model_label_, LV_ALIGN_TOP_MID, 0, 8);
 
         settings_ver_label_ = lv_label_create(ota_card);
         lv_obj_set_style_text_color(settings_ver_label_, lv_color_hex(0xFFFFFF), 0);
         lv_label_set_text(settings_ver_label_, "Logiciel : v2.6.0");
-        lv_obj_align(settings_ver_label_, LV_ALIGN_TOP_MID, 0, 36);
+        lv_obj_align(settings_ver_label_, LV_ALIGN_TOP_MID, 0, 30);
 
-        settings_ota_btn_ = MakePillButton(ota_card, 32, 74, 188, 36, 0x0A84FF, "Rechercher MAJ", 0xFFFFFF, [](lv_event_t* e) {
+        settings_ota_btn_ = MakePillButton(ota_card, 32, 60, 188, 36, 0x0A84FF, "Rechercher MAJ", 0xFFFFFF, [](lv_event_t* e) {
             auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
             self->HandleOtaButtonClick();
         }, this);
@@ -1610,8 +1649,15 @@ private:
         if (cJSON_IsBool(disc)) {
             bool next_disc = cJSON_IsTrue(disc);
             if (discussion_active_ && !next_disc) {
-                // Arrêt demandé par la phrase code "STOP la discussion" -> coupe le micro !
-                Application::GetInstance().StopListening();
+                // Arrêt demandé par la phrase code "STOP la discussion" -> coupe le micro proprement !
+                wake_listen_pending_ = false;
+                wake_listen_until_ms_ = 0;
+                Application::GetInstance().Schedule([]() {
+                    auto& app = Application::GetInstance();
+                    if (app.GetDeviceState() == kDeviceStateListening) app.StopListening();
+                });
+            } else if (!discussion_active_ && next_disc && sleeping_) {
+                WakeFromAutoSleep();
             }
             discussion_active_ = next_disc;
             UpdateStopButtonVisibility();
@@ -1645,6 +1691,10 @@ private:
         cJSON* lng = cJSON_GetObjectItem(root, "language");
         if (cJSON_IsString(lng) && lng->valuestring[0]) {
             language_code_ = lng->valuestring;
+        }
+        cJSON* asleep = cJSON_GetObjectItem(root, "auto_sleep_min");
+        if (cJSON_IsNumber(asleep)) {
+            auto_sleep_min_ = std::max(0, std::min(60, asleep->valueint));
         }
         cJSON* ov = cJSON_GetObjectItem(root, "ota_version");
         if (cJSON_IsString(ov)) ota_version_ = ov->valuestring;
@@ -1701,10 +1751,17 @@ private:
 
         cJSON* emo = cJSON_GetObjectItem(root, "emotion");
         if (cJSON_IsString(emo)) {
-            emotion_ = MapEmotionName(emo->valuestring);
+            Emotion next_emo = MapEmotionName(emo->valuestring);
+            bool wake_allowed = wake_listen_pending_ && (now_ms < wake_listen_until_ms_);
+            // Bloque toute émotion "Listening" fantôme quand la peluche est en veille ou hors discussion !
+            if (next_emo == Emotion::Listening && (sleeping_ || (!discussion_active_ && !wake_allowed))) {
+                next_emo = Emotion::Idle;
+            }
+            emotion_ = next_emo;
             if (emotion_ == Emotion::Thinking) {
                 thinking_guard_until_ms_ = now_ms + 15000;
                 countdown_end_ms_ = 0;
+                if (discussion_active_) last_user_interaction_ms_ = now_ms;
             } else {
                 thinking_guard_until_ms_ = 0;
                 if (emotion_ != Emotion::Listening) countdown_end_ms_ = 0;
@@ -1726,14 +1783,41 @@ private:
         tick_++;
         uint32_t now_ms = lv_tick_get();
 
+        if (sleeping_) {
+            return;
+        }
+        if (wake_listen_pending_ && now_ms >= wake_listen_until_ms_) {
+            wake_listen_pending_ = false;
+            wake_listen_until_ms_ = 0;
+            Application::GetInstance().Schedule([]() {
+                auto& app = Application::GetInstance();
+                if (app.GetDeviceState() == kDeviceStateListening) app.StopListening();
+            });
+            if (emotion_ == Emotion::Listening && !discussion_active_) {
+                emotion_ = Emotion::Idle;
+                ApplyEmotionVisuals();
+                ApplySkinVisuals();
+            }
+        }
         if (notice_hide_at_ms_ > 0 && now_ms >= notice_hide_at_ms_) {
             HideSystemNotice();
         }
-        // Mise à jour douce de la luminosité adaptative toutes les 2 secondes (heure locale + éco-inactivité)
-        if ((tick_ % 50) == 0) {
-            bool idle_dim = auto_brightness_ && (overlay_ == ActiveOverlay::None) && !discussion_active_ &&
-                            (now_ms - last_user_interaction_ms_ > 45000);
-            ApplyBrightnessToHardware(idle_dim);
+        // Vérification mise en veille automatique + luminosité adaptative
+        if ((tick_ % 25) == 0) {
+            bool persistent_notice = notice_card_ && !lv_obj_has_flag(notice_card_, LV_OBJ_FLAG_HIDDEN) && (notice_hide_at_ms_ == 0);
+            bool busy_activity = (overlay_ == ActiveOverlay::Breathing) || (overlay_ == ActiveOverlay::NameKeyboard) ||
+                                 persistent_notice || (emotion_ == Emotion::Thinking) ||
+                                 (Application::GetInstance().GetDeviceState() == kDeviceStateSpeaking);
+            uint32_t idle_ms = now_ms - last_user_interaction_ms_;
+            if (auto_sleep_min_ > 0 && !busy_activity && idle_ms >= static_cast<uint32_t>(auto_sleep_min_) * 60000U) {
+                EnterAutoSleep();
+                return;
+            }
+            if ((tick_ % 50) == 0) {
+                bool idle_dim = auto_brightness_ && (overlay_ == ActiveOverlay::None) && !discussion_active_ &&
+                                (idle_ms > 45000);
+                ApplyBrightnessToHardware(idle_dim);
+            }
         }
         if (overlay_ == ActiveOverlay::NameKeyboard) {
             return;
@@ -1863,13 +1947,25 @@ private:
     void HandleFaceTouchEvent(lv_event_t* e) {
         lv_event_code_t code = lv_event_get_code(e);
         if (code == LV_EVENT_PRESSED) {
+            if (sleeping_) {
+                woke_on_this_press_ = true;
+                press_active_ = false;
+                WakeFromAutoSleep();
+                return;
+            }
+            woke_on_this_press_ = false;
             last_user_interaction_ms_ = lv_tick_get();
             ApplyBrightnessToHardware(false);
             lv_indev_t* indev = lv_indev_active();
             if (indev) lv_indev_get_point(indev, &press_pt_);
             press_ms_ = lv_tick_get();
             press_active_ = true;
-        } else if (code == LV_EVENT_RELEASED && press_active_) {
+        } else if (code == LV_EVENT_RELEASED) {
+            if (woke_on_this_press_) {
+                woke_on_this_press_ = false;
+                return;
+            }
+            if (!press_active_) return;
             press_active_ = false;
             uint32_t now_ms = lv_tick_get();
             if (now_ms - last_tap_handled_ms_ < GetTapDebounceMs()) return;
@@ -1902,19 +1998,35 @@ private:
             // Tap court sur le visage
             if (std::abs(dx) < tap_px && std::abs(dy) < tap_px) {
                 auto& app = Application::GetInstance();
-                if (app.GetDeviceState() == kDeviceStateListening) {
-                    countdown_end_ms_ = 0;
-                    thinking_guard_until_ms_ = lv_tick_get() + 15000;
-                    emotion_ = Emotion::Thinking;
-                    ApplyEmotionVisuals();
-                    ApplySkinVisuals();
-                    app.StopListening();
-                } else {
-                    if (!discussion_active_) {
-                        wake_listen_pending_ = true;
-                        ShowSystemNotice("Dites \"C'est parti mon ami\" ou glissez bas", 2600);
+                if (discussion_active_) {
+                    if (app.GetDeviceState() == kDeviceStateListening) {
+                        countdown_end_ms_ = 0;
+                        thinking_guard_until_ms_ = now_ms + 15000;
+                        emotion_ = Emotion::Thinking;
+                        ApplyEmotionVisuals();
+                        ApplySkinVisuals();
+                        app.StopListening();
+                    } else {
+                        app.ToggleChatState();
                     }
-                    app.ToggleChatState();
+                } else {
+                    // En veille silencieuse : 1 tap accidentel ne lance JAMAIS Listening !
+                    // Double-tap (<= 550 ms) -> ouvre une fenêtre 6,5 s pour dire "C'est parti mon ami" / "C'est parti [Nom]"
+                    if (now_ms - last_face_tap_ms_ <= 550) {
+                        last_face_tap_ms_ = 0;
+                        wake_listen_pending_ = true;
+                        wake_listen_until_ms_ = now_ms + 6500;
+                        TriggerServerAction("wake_listen", nullptr, nullptr);
+                        char hint[64];
+                        std::snprintf(hint, sizeof(hint), "Dites : C'est parti %s", companion_name_.c_str());
+                        ShowSystemNotice(hint, 3200);
+                        if (app.GetDeviceState() == kDeviceStateIdle) {
+                            app.ToggleChatState();
+                        }
+                    } else {
+                        last_face_tap_ms_ = now_ms;
+                        ShowSystemNotice("Glissez bas : Menu\nDouble-tap : Phrase code", 2200);
+                    }
                 }
             }
         }
@@ -1954,7 +2066,42 @@ private:
         if (codec) codec->SetOutputVolume(clamped);
     }
 
+    void EnterAutoSleep() {
+        if (sleeping_) return;
+        if (discussion_active_) {
+            StopDiscussionSession();
+        } else {
+            wake_listen_pending_ = false;
+            wake_listen_until_ms_ = 0;
+            Application::GetInstance().Schedule([]() {
+                auto& app = Application::GetInstance();
+                if (app.GetDeviceState() == kDeviceStateListening) app.StopListening();
+            });
+        }
+        CloseOverlay();
+        HideSystemNotice();
+        sleeping_ = true;
+        auto* bl = Board::GetInstance().GetBacklight();
+        if (bl) bl->SetBrightness(0);
+        last_applied_brightness_ = 0;
+        // Ralentit la boucle LVGL à 2 FPS (500 ms) pendant la veille -> économie maximale de batterie !
+        if (anim_timer_) lv_timer_set_period(anim_timer_, 500);
+    }
+
+    void WakeFromAutoSleep() {
+        if (!sleeping_) return;
+        sleeping_ = false;
+        last_user_interaction_ms_ = lv_tick_get();
+        if (anim_timer_) lv_timer_set_period(anim_timer_, 40);
+        last_applied_brightness_ = -1;
+        ApplyBrightnessToHardware(false);
+        ApplyEmotionVisuals();
+        ApplySkinVisuals();
+        UpdateStopButtonVisibility();
+    }
+
     void ApplyBrightnessToHardware(bool idle_dim) {
+        if (sleeping_) return;
         auto* bl = Board::GetInstance().GetBacklight();
         if (!bl) return;
         // Si l'utilisateur a volontairement éteint l'écran avec le bouton PWR (0%), ne jamais le rallumer seul !
@@ -1997,6 +2144,8 @@ private:
         strict_mode_ = false;
         discussion_active_ = true;
         wake_listen_pending_ = false;
+        wake_listen_until_ms_ = 0;
+        last_user_interaction_ms_ = lv_tick_get();
         emotion_ = (std::strcmp(mode, "histoire") == 0) ? Emotion::Happy : Emotion::Idle;
         TriggerServerAction("start_discussion", "mode", mode);
         CloseOverlay();
@@ -2009,6 +2158,7 @@ private:
     void StopDiscussionSession() {
         discussion_active_ = false;
         wake_listen_pending_ = false;
+        wake_listen_until_ms_ = 0;
         strict_mode_ = false;
         countdown_end_ms_ = 0;
         thinking_guard_until_ms_ = 0;
@@ -2016,6 +2166,10 @@ private:
         auto& app = Application::GetInstance();
         app.AbortSpeaking(kAbortReasonNone);
         app.StopListening();
+        app.Schedule([]() {
+            auto& a = Application::GetInstance();
+            if (a.GetDeviceState() == kDeviceStateListening) a.StopListening();
+        });
         TriggerServerAction("stop_discussion", nullptr, nullptr);
         ApplyEmotionVisuals();
         ApplySkinVisuals();
@@ -2177,6 +2331,21 @@ private:
         return "Francais";
     }
 
+    void CycleAutoSleep() {
+        last_overlay_activity_ms_ = lv_tick_get();
+        last_user_interaction_ms_ = lv_tick_get();
+        static const int kPresets[6] = {0, 2, 5, 10, 15, 30};
+        int idx = 2; // 5 min par défaut
+        for (int i = 0; i < 6; ++i) {
+            if (auto_sleep_min_ == kPresets[i]) { idx = i; break; }
+        }
+        auto_sleep_min_ = kPresets[(idx + 1) % 6];
+        char json[96];
+        std::snprintf(json, sizeof(json), "{\"peluche_action\":\"set_auto_sleep\",\"auto_sleep_min\":%d}", auto_sleep_min_);
+        Application::GetInstance().SendMcpMessage(std::string(json));
+        RefreshSettingsUi();
+    }
+
     void AdjustVolume(int delta) {
         last_overlay_activity_ms_ = lv_tick_get();
         volume_ = std::max(10, std::min(100, volume_ + delta));
@@ -2220,6 +2389,17 @@ private:
 
         lv_label_set_text(settings_wifi_label_, wifi_connected_ ? "Wi-Fi : Connecte" : "Wi-Fi : Hors ligne");
         lv_obj_set_style_text_color(settings_wifi_label_, lv_color_hex(wifi_connected_ ? 0x30D158 : 0xFF453A), 0);
+
+        if (settings_sleep_lbl_ && settings_sleep_btn_) {
+            if (auto_sleep_min_ <= 0) {
+                lv_label_set_text(settings_sleep_lbl_, "Desactivee");
+                lv_obj_set_style_bg_color(settings_sleep_btn_, lv_color_hex(0x3A3A3C), 0);
+            } else {
+                std::snprintf(buf, sizeof(buf), "%d min", auto_sleep_min_);
+                lv_label_set_text(settings_sleep_lbl_, buf);
+                lv_obj_set_style_bg_color(settings_sleep_btn_, lv_color_hex(0x5E5CE6), 0);
+            }
+        }
 
         const esp_app_desc_t* desc = esp_app_get_description();
         std::string cur_ver = (desc && desc->version[0]) ? std::string(desc->version) : "2.6.0";

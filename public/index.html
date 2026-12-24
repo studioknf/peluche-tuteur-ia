@@ -1870,6 +1870,18 @@
                 </select>
               </div>
             </div>
+
+            <div>
+              <span class="section-label">💤 Mise en veille automatique (inactivité)</span>
+              <select id="companionAutoSleepSelect">
+                <option value="0">Désactivée (toujours éveillée)</option>
+                <option value="2">Après 2 minutes</option>
+                <option value="5" selected>Après 5 minutes (recommandé)</option>
+                <option value="10">Après 10 minutes</option>
+                <option value="15">Après 15 minutes</option>
+                <option value="30">Après 30 minutes</option>
+              </select>
+            </div>
           </section>
 
           <!-- Voix ElevenLabs -->
@@ -2143,13 +2155,16 @@
         settingsPage: 0
       },
       discussionActive: false,
+      autoSleeping: false,
+      lastUserActivityMs: performance.now(),
       companion: {
         name: 'Peluche',
         volume: 55,
         brightness: 80,
         autoBrightness: true,
         touchSensitivity: 2,
-        language: 'fr'
+        language: 'fr',
+        autoSleepMinutes: 5
       },
       ota: {
         available: false,
@@ -4557,37 +4572,52 @@
           ctx.fillText(lbl, bx + 19, 253);
         }
       } else {
-        // Page 3/3 : Wi-Fi + Mise à jour logicielle & Modèle
-        drawWatchTileCard(54, 68, 252, 74, 20, appState.connected ? '#30d158' : '#ff453a', false);
+        // Page 3/3 : Wi-Fi + Veille auto + Mise à jour logicielle & Modèle
+        drawWatchTileCard(54, 58, 252, 60, 18, appState.connected ? '#30d158' : '#ff453a', false);
         ctx.textAlign = 'left';
         ctx.fillStyle = appState.connected ? '#30d158' : '#ff453a';
-        ctx.font = `600 13px ${SF_FONT}`;
-        ctx.fillText(appState.connected ? 'Wi-Fi : Connecté' : 'Wi-Fi : Hors ligne', 72, 105);
+        ctx.font = `600 12.5px ${SF_FONT}`;
+        ctx.fillText(appState.connected ? 'Wi-Fi : Connecté' : 'Wi-Fi : Hors ligne', 68, 88);
         ctx.fillStyle = '#0a84ff';
-        drawRoundedRect(206, 88, 86, 34, 17);
+        drawRoundedRect(206, 71, 88, 34, 17);
         ctx.fill();
         ctx.textAlign = 'center';
         ctx.fillStyle = '#ffffff';
         ctx.font = `600 12px ${SF_FONT}`;
-        ctx.fillText('Config', 249, 105.5);
+        ctx.fillText('Config', 250, 88.5);
 
-        drawWatchTileCard(54, 150, 252, 126, 20, '#0a84ff', false);
-        ctx.fillStyle = '#aeaeb2';
-        ctx.font = `500 11.5px ${SF_FONT}`;
-        ctx.fillText('Waveshare 1.85" ESP32-S3', 180, 170);
+        // Veille automatique
+        drawWatchTileCard(54, 124, 252, 52, 18, '#5e5ce6', false);
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#ebebf5';
+        ctx.font = `600 12.5px ${SF_FONT}`;
+        ctx.fillText('💤 Veille auto', 68, 150);
+        const sleepMin = Number(appState.companion.autoSleepMinutes || 0);
+        ctx.fillStyle = sleepMin > 0 ? '#5e5ce6' : '#3a3a3c';
+        drawRoundedRect(194, 134, 100, 32, 16);
+        ctx.fill();
+        ctx.textAlign = 'center';
         ctx.fillStyle = '#ffffff';
-        ctx.font = `600 13px ${SF_FONT}`;
+        ctx.font = `600 11.5px ${SF_FONT}`;
+        ctx.fillText(sleepMin > 0 ? `${sleepMin} min` : 'Désactivée', 244, 150.5);
+
+        drawWatchTileCard(54, 182, 252, 108, 18, '#0a84ff', false);
+        ctx.fillStyle = '#aeaeb2';
+        ctx.font = `500 11px ${SF_FONT}`;
+        ctx.fillText('Waveshare 1.85" ESP32-S3', 180, 198);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `600 12.5px ${SF_FONT}`;
         const verTxt = appState.ota.available && appState.ota.version
           ? `OTA prête : v${appState.ota.version}`
           : 'Logiciel : À jour';
-        ctx.fillText(verTxt, 180, 195);
+        ctx.fillText(verTxt, 180, 219);
 
         ctx.fillStyle = appState.ota.available ? '#30d158' : '#0a84ff';
-        drawRoundedRect(86, 224, 188, 36, 18);
+        drawRoundedRect(86, 242, 188, 36, 18);
         ctx.fill();
         ctx.fillStyle = '#ffffff';
         ctx.font = `600 12.5px ${SF_FONT}`;
-        ctx.fillText(appState.ota.available ? `Installer v${appState.ota.version}` : 'Rechercher MAJ', 180, 242.5);
+        ctx.fillText(appState.ota.available ? `Installer v${appState.ota.version}` : 'Rechercher MAJ', 180, 260.5);
       }
 
       drawSideChevrons(true, true, 174);
@@ -4800,7 +4830,10 @@
     }
 
     function markScreenActivity() {
-      appState.power.lastInteractionMs = performance.now();
+      const now = performance.now();
+      appState.power.lastInteractionMs = now;
+      appState.lastUserActivityMs = now;
+      if (appState.autoSleeping) appState.autoSleeping = false;
     }
 
     function applyBacklightPowerSaving(now) {
@@ -4957,8 +4990,42 @@
       ctx.fillStyle = bgGrad;
       ctx.fillRect(0, 0, 360, 360);
 
+      // Mise en veille automatique après inactivité prolongée (économise la batterie & coupe le micro)
+      const autoSleepMin = Number(appState.companion.autoSleepMinutes || 0);
+      const isBusyForSleep = appState.breathing.active || appState.pomodoro.running || appState.tts.speaking || appState.emotion === 'thinking';
+      if (autoSleepMin > 0 && !isBusyForSleep && !appState.autoSleeping) {
+        if (now - appState.lastUserActivityMs >= autoSleepMin * 60000) {
+          appState.autoSleeping = true;
+          appState.discussionActive = false;
+          if (appState.menu.open) closeScreenMenu();
+          if (appState.mic.active && typeof stopHandsFreeMic === 'function') stopHandsFreeMic(false);
+          setLocalEmotion('idle');
+        }
+      }
+
       // Un seul rendu principal à la fois : jamais de superposition anneau Focus + Respiration
-      if (appState.breathing.active) {
+      if (appState.autoSleeping) {
+        ctx.fillStyle = '#020305';
+        ctx.fillRect(0, 0, 360, 360);
+        ctx.save();
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+        ctx.lineWidth = 4;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(122, 168, 22, 0.15 * Math.PI, 0.85 * Math.PI);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(238, 168, 22, 0.15 * Math.PI, 0.85 * Math.PI);
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.55)';
+        ctx.font = `600 12px ${SF_FONT}`;
+        ctx.textAlign = 'center';
+        ctx.fillText('💤 Veille automatique', 180, 248);
+        ctx.font = `500 10.5px ${SF_FONT}`;
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.38)';
+        ctx.fillText('Touchez l\'écran pour réveiller', 180, 270);
+        ctx.restore();
+      } else if (appState.breathing.active) {
         drawBreathingGuide(now);
       } else if (appState.sleepMode) {
         drawSleepCurfewFace(now);
@@ -5046,6 +5113,11 @@
       if (Math.hypot(x - 180, y - 180) > 180) return;
 
       markScreenActivity();
+      appState.lastUserActivityMs = performance.now();
+      if (appState.autoSleeping) {
+        appState.autoSleeping = false;
+        return;
+      }
       gesture.active = true;
       gesture.startX = x;
       gesture.startY = y;
@@ -5191,7 +5263,7 @@
             }
             // Tap sur les points de pagination
             if (y >= 286 && y <= 306) {
-              appState.menu.homePage = appState.menu.homePage === 0 ? 1 : 0;
+              appState.menu.homePage = (appState.menu.homePage + 1) % MENU_HOME_PAGES.length;
               return;
             }
             const activeTiles = MENU_HOME_PAGES[appState.menu.homePage] || MENU_HOME_PAGES[0];
@@ -5310,11 +5382,19 @@
                 }
               }
             } else {
-              if (x >= 200 && x <= 300 && y >= 84 && y <= 126) {
+              if (x >= 200 && x <= 300 && y >= 66 && y <= 112) {
                 appendChat('system', '📶 Sur la peluche physique ESP32, ce bouton ouvre le portail Wi-Fi 192.168.4.1.');
                 return;
               }
-              if (x >= 80 && x <= 280 && y >= 220 && y <= 264) {
+              if (x >= 188 && x <= 300 && y >= 128 && y <= 172) {
+                const presets = [0, 2, 5, 10, 15, 30];
+                const cur = Number(appState.companion.autoSleepMinutes || 0);
+                const idx = presets.indexOf(cur);
+                const next = presets[(idx >= 0 ? idx + 1 : 2) % presets.length];
+                saveCompanionPatch({ autoSleepMinutes: next });
+                return;
+              }
+              if (x >= 80 && x <= 280 && y >= 236 && y <= 284) {
                 loadCompanionAndOta();
                 appendChat('system', appState.ota.available
                   ? `🔄 Firmware OTA v${appState.ota.version} prêt sur le serveur (redémarrez l'ESP32 ou cliquez Installer sur son écran).`
@@ -7356,6 +7436,7 @@
     const companionAutoBrightnessToggle = document.getElementById('companionAutoBrightnessToggle');
     const companionTouchSelect = document.getElementById('companionTouchSelect');
     const companionLanguageSelect = document.getElementById('companionLanguageSelect');
+    const companionAutoSleepSelect = document.getElementById('companionAutoSleepSelect');
     const otaVersionBadge = document.getElementById('otaVersionBadge');
 
     function applySimulatorBrightnessPreview() {
@@ -7376,6 +7457,7 @@
       if (Number.isFinite(Number(data.brightness))) appState.companion.brightness = Number(data.brightness);
       if (data.autoBrightness !== undefined) appState.companion.autoBrightness = Boolean(data.autoBrightness);
       if (Number.isFinite(Number(data.touchSensitivity))) appState.companion.touchSensitivity = Number(data.touchSensitivity);
+      if (Number.isFinite(Number(data.autoSleepMinutes))) appState.companion.autoSleepMinutes = Number(data.autoSleepMinutes);
       if (data.language) {
         appState.companion.language = data.language;
         const foundLang = LANG_OPTIONS.find((l) => l.code === data.language);
@@ -7390,6 +7472,7 @@
       if (companionAutoBrightnessToggle) companionAutoBrightnessToggle.checked = Boolean(appState.companion.autoBrightness);
       if (companionTouchSelect) companionTouchSelect.value = String(appState.companion.touchSensitivity);
       if (companionLanguageSelect) companionLanguageSelect.value = appState.companion.language;
+      if (companionAutoSleepSelect) companionAutoSleepSelect.value = String(appState.companion.autoSleepMinutes);
       applySimulatorBrightnessPreview();
     }
 
@@ -7467,6 +7550,13 @@
     if (companionLanguageSelect) {
       companionLanguageSelect.addEventListener('change', () => {
         saveCompanionPatch({ language: companionLanguageSelect.value });
+      });
+    }
+    if (companionAutoSleepSelect) {
+      companionAutoSleepSelect.addEventListener('change', () => {
+        appState.lastUserActivityMs = performance.now();
+        appState.autoSleeping = false;
+        saveCompanionPatch({ autoSleepMinutes: Number(companionAutoSleepSelect.value) });
       });
     }
     loadCompanionAndOta();

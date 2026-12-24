@@ -2157,16 +2157,38 @@ test('Passerelle matérielle Xiaozhi-ESP32 : Ogg/Opus RAM, /xiaozhi/ota (auth DE
       body: JSON.stringify({ language: 'fr' })
     });
 
-    // En veille silencieuse (discussion_active = false), une phrase aléatoire est IGNORÉE (0 monologue)
+    // En veille silencieuse (discussion_active = false), ni listen:detect ni listen:start ne doivent passer l'écran en "listening" ni monologuer
     const beforeVoiceTts = espMessages.filter((m) => m.type === 'tts' && m.state === 'stop').length;
+    const beforeListenSync = espMessages.filter((m) => m.type === 'custom' && m.payload?.emotion === 'listening').length;
+    espWs.send(JSON.stringify({ session_id: helloAck.session_id, type: 'listen', state: 'detect', text: 'Hi ESP' }));
     espWs.send(JSON.stringify({ session_id: helloAck.session_id, type: 'listen', state: 'start', mode: 'manual' }));
     for (let i = 0; i < 6; i++) espWs.send(fakeFrames[i % fakeFrames.length], { binary: true });
     espWs.send(JSON.stringify({ session_id: helloAck.session_id, type: 'listen', state: 'stop' }));
     await new Promise((r) => setTimeout(r, 120));
     assert.equal(
+      espMessages.filter((m) => m.type === 'custom' && m.payload?.emotion === 'listening').length,
+      beforeListenSync,
+      'En veille silencieuse, un listen:start ou listen:detect fantôme ne doit JAMAIS passer l écran en emotion=listening'
+    );
+    assert.equal(
       espMessages.filter((m) => m.type === 'tts' && m.state === 'stop').length,
       beforeVoiceTts,
       'En veille silencieuse, la peluche ne doit JAMAIS répondre ni monologuer sans activation'
+    );
+
+    // Paramètre autoSleepMinutes persisté via PUT /api/companion et synchronisé via auto_sleep_min
+    const sleepRes = await fetch(`http://127.0.0.1:${port}/api/companion`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ autoSleepMinutes: 10 })
+    });
+    assert.equal(sleepRes.status, 200);
+    const sleepJson = await sleepRes.json();
+    assert.equal(sleepJson.autoSleepMinutes, 10);
+    await new Promise((r) => setTimeout(r, 40));
+    assert.ok(
+      espMessages.some((m) => m.type === 'custom' && m.payload?.peluche_sync === true && m.payload?.auto_sleep_min === 10),
+      'auto_sleep_min doit être synchronisé en temps réel vers l ESP32'
     );
 
     // Action tactile menu WatchOS ESP32 -> active la discussion, change le mode serveur et resynchronise

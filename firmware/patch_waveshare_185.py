@@ -172,22 +172,30 @@ def main():
     cc_path.write_text(src_text, encoding="utf-8")
     print(f"Patched {cc_path} with PeluchePixarDisplay + CST816S touch.")
 
-    # 3. Configurer config.json (OTA_URL + CONFIG_RECEIVE_CUSTOM_MESSAGE=y)
+    # 3. Configurer config.json (OTA_URL + RECEIVE_CUSTOM_MESSAGE + Clavier LVGL + WakeWord chinois OFF)
     cfg_path = board_dir / "config.json"
     cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    managed_prefixes = (
+        "CONFIG_OTA_URL=",
+        "CONFIG_RECEIVE_CUSTOM_MESSAGE=",
+        "CONFIG_LV_USE_KEYBOARD=",
+        "CONFIG_WAKE_WORD_DISABLED=",
+        "CONFIG_USE_AFE_WAKE_WORD=",
+        "CONFIG_USE_ESP_WAKE_WORD=",
+        "CONFIG_USE_CUSTOM_WAKE_WORD=",
+    )
     for b in cfg.get("builds", []):
         appends = list(b.get("sdkconfig_append", []))
-        appends = [
-            line
-            for line in appends
-            if not line.startswith("CONFIG_OTA_URL=")
-            and not line.startswith("CONFIG_RECEIVE_CUSTOM_MESSAGE=")
-        ]
+        appends = [line for line in appends if not line.startswith(managed_prefixes)]
         appends.append(f'CONFIG_OTA_URL="{ota_url}"')
         appends.append("CONFIG_RECEIVE_CUSTOM_MESSAGE=y")
+        # Active le widget lv_keyboard (désactivé dans sdkconfig.defaults) pour saisir le nom libre de la peluche
+        appends.append("CONFIG_LV_USE_KEYBOARD=y")
+        # Désactive le WakeNet chinois/anglais stock ("Hi ESP" / "XiaoZhi") qui déclenchait des écoutes fantômes !
+        appends.append("CONFIG_WAKE_WORD_DISABLED=y")
         b["sdkconfig_append"] = appends
     cfg_path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    print(f"Updated {cfg_path} (OTA_URL + CONFIG_RECEIVE_CUSTOM_MESSAGE=y).")
+    print(f"Updated {cfg_path} (OTA_URL + RECEIVE_CUSTOM_MESSAGE + LV_USE_KEYBOARD + WAKE_WORD_DISABLED).")
 
 
 if __name__ == "__main__":

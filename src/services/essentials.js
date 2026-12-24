@@ -379,7 +379,8 @@ export function getCompanionSettings(db) {
     brightness: 80,
     autoBrightness: true,
     touchSensitivity: 2, // 1 = Douce, 2 = Normale, 3 = Haute
-    language: 'fr'
+    language: 'fr',
+    autoSleepMinutes: 5 // 0 = désactivé, sinon 1..60 min avant mise en veille automatique
   };
   if (!row) return defaults;
   try {
@@ -392,13 +393,15 @@ export function getCompanionSettings(db) {
     const rawVol = Number(parsed?.volume);
     const rawBri = Number(parsed?.brightness);
     const rawTouch = Number(parsed?.touchSensitivity);
+    const rawSleep = Number(parsed?.autoSleepMinutes);
     return {
       name: cleanName || 'Peluche',
       volume: Number.isFinite(rawVol) ? Math.max(10, Math.min(100, Math.round(rawVol))) : 55,
       brightness: Number.isFinite(rawBri) ? Math.max(15, Math.min(100, Math.round(rawBri))) : 80,
       autoBrightness: parsed?.autoBrightness !== undefined ? Boolean(parsed.autoBrightness) : true,
       touchSensitivity: Number.isFinite(rawTouch) ? Math.max(1, Math.min(3, Math.round(rawTouch))) : 2,
-      language: normalizeLanguageCode(parsed?.language || 'fr')
+      language: normalizeLanguageCode(parsed?.language || 'fr'),
+      autoSleepMinutes: Number.isFinite(rawSleep) ? Math.max(0, Math.min(60, Math.round(rawSleep))) : 5
     };
   } catch {
     return defaults;
@@ -432,6 +435,10 @@ export function updateCompanionSettings(db, patch = {}) {
       : current.touchSensitivity;
   const nextLanguage =
     patch.language !== undefined ? normalizeLanguageCode(patch.language) : current.language;
+  const nextAutoSleep =
+    patch.autoSleepMinutes !== undefined && Number.isFinite(Number(patch.autoSleepMinutes))
+      ? Math.max(0, Math.min(60, Math.round(Number(patch.autoSleepMinutes))))
+      : current.autoSleepMinutes;
 
   const updated = {
     name: nextName,
@@ -439,7 +446,8 @@ export function updateCompanionSettings(db, patch = {}) {
     brightness: nextBrightness,
     autoBrightness: nextAutoBrightness,
     touchSensitivity: nextTouchSensitivity,
-    language: nextLanguage
+    language: nextLanguage,
+    autoSleepMinutes: nextAutoSleep
   };
   db.prepare(`
     INSERT INTO memory (key, data, updated_at)
