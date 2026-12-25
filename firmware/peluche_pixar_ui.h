@@ -8,6 +8,7 @@
 #include <cJSON.h>
 #include <esp_app_desc.h>
 #include <esp_lcd_panel_ops.h>
+#include <esp_timer.h>
 #include <lvgl.h>
 #include <algorithm>
 #include <cctype>
@@ -101,7 +102,7 @@ public:
         BuildSystemNoticeLayer(screen);
         BuildSleepCoverLayer(screen);
 
-        last_user_interaction_ms_ = lv_tick_get();
+        last_user_interaction_ms_ = NowMs();
         ApplyVolumeToHardware(volume_);
         ApplyBrightnessToHardware(false);
         ApplyEmotionVisuals();
@@ -157,17 +158,20 @@ public:
 
         if (is_wifi_setup) {
             wifi_connected_ = false;
+            ota_in_progress_ = false;
             ShowSystemNotice(s.c_str(), 0);
         } else if (is_ota_status) {
+            ota_in_progress_ = true;
             ShowSystemNotice(s.c_str(), 0);
         } else if (lower.find("cout") != std::string::npos || lower.find("listen") != std::string::npos) {
             wifi_connected_ = true;
+            ota_in_progress_ = false;
             HideSystemNotice();
             auto* bl = Board::GetInstance().GetBacklight();
             // Si en veille auto ou écran éteint -> coupe immédiatement sans deadlock !
             if (sleeping_ || (bl && bl->brightness() == 0)) {
                 ScheduleStopChat(false);
-                if (emotion_ == Emotion::Listening) {
+                if (emotion_ == Emotion::Listening || emotion_ == Emotion::Thinking) {
                     emotion_ = Emotion::Idle;
                     ApplyEmotionVisuals();
                     ApplySkinVisuals();
@@ -177,10 +181,10 @@ public:
                 return;
             }
             // En veille vocale passive (!discussion_active_) : le micro écoute silencieusement la phrase code
-            // ("C'est parti mon ami" / "Bonjour [Nom]"), mais l'écran reste CALME en Idle (zéro flash cyan)
+            // ("C'est parti mon ami" / "Bonjour [Nom]"), mais l'écran reste CALME en Idle (zéro flash cyan/violet)
             // et on NE réinitialise PAS le timer de mise en veille auto !
             if (!discussion_active_) {
-                if (emotion_ == Emotion::Listening) {
+                if (emotion_ == Emotion::Listening || emotion_ == Emotion::Thinking) {
                     emotion_ = Emotion::Idle;
                     ApplyEmotionVisuals();
                     ApplySkinVisuals();
@@ -200,8 +204,9 @@ public:
             }
         } else if (lower.find("parl") != std::string::npos || lower.find("speak") != std::string::npos) {
             wifi_connected_ = true;
+            ota_in_progress_ = false;
             HideSystemNotice();
-            last_user_interaction_ms_ = now_ms;
+            if (!sleeping_) last_user_interaction_ms_ = NowMs();
             thinking_guard_until_ms_ = 0;
             countdown_end_ms_ = 0;
             wake_listen_pending_ = false;
@@ -213,7 +218,8 @@ public:
             }
         } else if (lower.find("connect") != std::string::npos || lower.find("r\xc3\xa9""fl") != std::string::npos) {
             countdown_end_ms_ = 0;
-            if (emotion_ != Emotion::Thinking) {
+            // En veille ou hors discussion active, ne JAMAIS passer en violet (Thinking) ni bloquer la veille auto !
+            if (!sleeping_ && discussion_active_ && emotion_ != Emotion::Thinking) {
                 emotion_ = Emotion::Thinking;
                 ApplyEmotionVisuals();
                 ApplySkinVisuals();
@@ -221,6 +227,7 @@ public:
         } else if (lower.find("veille") != std::string::npos || lower.find("standby") != std::string::npos ||
                    lower.find("pr\xc3\xaa""t") != std::string::npos) {
             wifi_connected_ = true;
+            ota_in_progress_ = false;
             HideSystemNotice();
             countdown_end_ms_ = 0;
             wake_listen_pending_ = false;
@@ -294,12 +301,17 @@ private:
     int brightness_ = 80; // Luminosité manuelle (15..100%)
     bool auto_brightness_ = true; // Luminosité adaptative (heure locale + éco-inactivité)
     esp_lcd_panel_handle_t lcd_panel_ = nullptr;
+    static int64_t NowMs() { return esp_timer_get_time() / 1000LL; }
+
     int touch_sensitivity_ = 2; // 1 = Douce, 2 = Normale, 3 = Haute (bornes sûres)
-    int auto_sleep_min_ = 3; // 0 = désactivé, 3 / 6 / 15 min avant extinction matérielle de l'écran
+    int auto_sleep_min_ = 3; // 0 = désactivé, 3 / 6 / 15 min avant veille visuelle + extinction matérielle
     bool sleeping_ = false;
+    bool screen_hw_off_ = false;
+    bool ota_in_progress_ = false;
     bool woke_on_this_press_ = false;
     int last_applied_brightness_ = -1;
-    uint32_t last_user_interaction_ms_ = 0;
+    int64_t last_user_interaction_ms_ = 0;
+    int64_t sleep_entered_ms_ = 0;
     uint32_t last_tap_handled_ms_ = 0;
     uint32_t last_face_tap_ms_ = 0;
     bool discussion_active_ = false; // Veille silencieuse par défaut : zéro monologue !
@@ -338,7 +350,7 @@ private:
     uint32_t notice_hide_at_ms_ = 0;
     uint32_t countdown_end_ms_ = 0;
     uint32_t thinking_guard_until_ms_ = 0;
-    uint32_t breathing_start_ms_ = 0;
+    int64_t breathing_start_ms_ = 0;
 
     // Animation
     uint32_t tick_ = 0;
@@ -450,11 +462,25 @@ private:
     lv_obj_t* courses_open_lbl_ = nullptr;
     lv_obj_t* courses_launch_row_ = nullptr;
 
-    // Sous-écran Pause Respiration
+    // Sous-écran Pause Respiration (copie conforme 1:1 du simulateur)
     lv_obj_t* breath_root_ = nullptr;
+    lv_obj_t* breath_outer_arc_ = nullptr;
+    lv_obj_t* breath_halo_ = nullptr;
     lv_obj_t* breath_ring_ = nullptr;
+    lv_obj_t* breath_cheek_l_ = nullptr;
+    lv_obj_t* breath_cheek_r_ = nullptr;
+    lv_obj_t* breath_eye_l_ = nullptr;
+    lv_obj_t* breath_eye_r_ = nullptr;
+    lv_obj_t* breath_hold_l_ = nullptr;
+    lv_obj_t* breath_hold_r_ = nullptr;
+    lv_obj_t* breath_exhale_l_ = nullptr;
+    lv_obj_t* breath_exhale_r_ = nullptr;
+    lv_obj_t* breath_mouth_o_ = nullptr;
+    lv_obj_t* breath_mouth_hold_ = nullptr;
+    lv_obj_t* breath_bubbles_[6] = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
     lv_obj_t* breath_phase_label_ = nullptr;
-    lv_obj_t* breath_timer_label_ = nullptr;
+    int breath_last_phase_ = -1;
+    int breath_last_rem_s_ = -1;
 
     // Sous-écran Paramètres (Page 1 : Son + Nom | Page 2 : Luminosité + Tactile + Langue | Page 3 : Wi-Fi + MAJ)
     lv_obj_t* settings_root_ = nullptr;
@@ -810,7 +836,7 @@ private:
             self->active_mode_ = "quiz";
             self->strict_mode_ = true;
             self->discussion_active_ = true;
-            self->last_user_interaction_ms_ = lv_tick_get();
+            self->last_user_interaction_ms_ = NowMs();
             self->emotion_ = Emotion::Serious;
             self->TriggerServerAction("start_defi", nullptr, nullptr);
             self->CloseOverlay();
@@ -1117,38 +1143,109 @@ private:
     }
 
     // =========================================================================
-    // 6. SOUS-ÉCRAN PAUSE RESPIRATION 60 s (ANIMÉE)
+    // 6. SOUS-ÉCRAN PAUSE RESPIRATION 60 s (COPIE CONFORME 1:1 DU SIMULATEUR !)
     // =========================================================================
     void BuildBreathingLayer(lv_obj_t* screen) {
         breath_root_ = lv_obj_create(screen);
         lv_obj_remove_style_all(breath_root_);
         lv_obj_set_pos(breath_root_, 0, 0);
         lv_obj_set_size(breath_root_, 360, 360);
-        lv_obj_set_style_bg_color(breath_root_, lv_color_hex(0x03110C), 0);
+        lv_obj_set_style_bg_color(breath_root_, lv_color_hex(0x04151D), 0);
         lv_obj_set_style_bg_opa(breath_root_, LV_OPA_COVER, 0);
         lv_obj_add_flag(breath_root_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(breath_root_, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_remove_flag(breath_root_, LV_OBJ_FLAG_SCROLLABLE);
 
-        breath_ring_ = MakeBox(breath_root_, 120, 100, 120, 120, 0x30D158, 60);
-        lv_obj_set_style_bg_opa(breath_ring_, LV_OPA_30, 0);
-        lv_obj_set_style_border_width(breath_ring_, 4, 0);
-        lv_obj_set_style_border_color(breath_ring_, lv_color_hex(0x30D158), 0);
-
-        breath_phase_label_ = lv_label_create(breath_root_);
-        lv_obj_set_style_text_color(breath_phase_label_, lv_color_hex(0xFFFFFF), 0);
-        lv_label_set_text(breath_phase_label_, "Inspire...");
-        lv_obj_align(breath_phase_label_, LV_ALIGN_CENTER, 0, -18);
-
-        breath_timer_label_ = lv_label_create(breath_root_);
-        lv_obj_set_style_text_color(breath_timer_label_, lv_color_hex(0x86EFAC), 0);
-        lv_label_set_text(breath_timer_label_, "60 s");
-        lv_obj_align(breath_timer_label_, LV_ALIGN_BOTTOM_MID, 0, -82);
-
-        MakePillButton(breath_root_, 116, 274, 128, 38, 0x2C2C2E, "Terminer", 0xFFFFFF, [](lv_event_t* e) {
+        // Toucher n'importe où sur l'écran quitte proprement la respiration (avec garde anti-double-clic 400 ms)
+        lv_obj_add_event_cb(breath_root_, [](lv_event_t* e) {
             auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
+            if (!self || self->overlay_ != ActiveOverlay::Breathing) return;
+            if ((NowMs() - self->breathing_start_ms_) < 400LL) return;
+            self->last_user_interaction_ms_ = NowMs();
             self->TriggerServerAction("toggle_pause", nullptr, nullptr);
             self->CloseOverlay();
-        }, this);
+        }, LV_EVENT_CLICKED, this);
+
+        // 1. Halo pulmonaire doux qui gonfle et dégonfle derrière la peluche
+        breath_halo_ = MakeBox(breath_root_, 90, 88, 180, 180, 0x0C3C4A, 90);
+        lv_obj_set_style_bg_opa(breath_halo_, LV_OPA_50, 0);
+
+        // Anneau lumineux fin synchronisé sur le souffle
+        breath_ring_ = MakeBox(breath_root_, 104, 102, 152, 152, 0x04151D, 76);
+        lv_obj_set_style_bg_opa(breath_ring_, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_width(breath_ring_, 2, 0);
+        lv_obj_set_style_border_color(breath_ring_, lv_color_hex(0x7DD3FC), 0);
+        lv_obj_set_style_border_opa(breath_ring_, LV_OPA_60, 0);
+
+        // 2. Anneau extérieur de progression des 60 secondes sur le bord
+        breath_outer_arc_ = lv_arc_create(breath_root_);
+        lv_obj_remove_style_all(breath_outer_arc_);
+        lv_obj_set_pos(breath_outer_arc_, 19, 19);
+        lv_obj_set_size(breath_outer_arc_, 322, 322);
+        lv_arc_set_rotation(breath_outer_arc_, 270);
+        lv_arc_set_bg_angles(breath_outer_arc_, 0, 360);
+        lv_arc_set_range(breath_outer_arc_, 0, 600);
+        lv_arc_set_value(breath_outer_arc_, 600);
+        lv_obj_set_style_arc_color(breath_outer_arc_, lv_color_hex(0x162933), LV_PART_MAIN);
+        lv_obj_set_style_arc_width(breath_outer_arc_, 6, LV_PART_MAIN);
+        lv_obj_set_style_arc_color(breath_outer_arc_, lv_color_hex(0x34D399), LV_PART_INDICATOR);
+        lv_obj_set_style_arc_width(breath_outer_arc_, 6, LV_PART_INDICATOR);
+        lv_obj_set_style_arc_rounded(breath_outer_arc_, true, LV_PART_INDICATOR);
+        lv_obj_remove_flag(breath_outer_arc_, LV_OBJ_FLAG_CLICKABLE);
+
+        // 3. Visage de la peluche qui respire en direct : joues rosées, yeux 3 phases, bouche & bulles d'air
+        breath_cheek_l_ = MakeBox(breath_root_, 88, 192, 34, 18, 0xFB92AA, 14);
+        breath_cheek_r_ = MakeBox(breath_root_, 238, 192, 34, 18, 0xFB92AA, 14);
+        lv_obj_set_style_bg_opa(breath_cheek_l_, LV_OPA_30, 0);
+        lv_obj_set_style_bg_opa(breath_cheek_r_, LV_OPA_30, 0);
+
+        // Yeux phase INSPIRE (ovales blancs doux qui s'ouvrent)
+        breath_eye_l_ = MakeBox(breath_root_, 90, 140, 54, 48, 0xF0F9FF, 28);
+        breath_eye_r_ = MakeBox(breath_root_, 216, 140, 54, 48, 0xF0F9FF, 28);
+
+        // Yeux phase RETIENS (arcs zen heureux ⌒ ⌒)
+        auto makeBreathArc = [&](int x, int y, int sz, int a1, int a2, uint32_t col, int width) {
+            lv_obj_t* a = lv_arc_create(breath_root_);
+            lv_obj_remove_style_all(a);
+            lv_obj_set_pos(a, x, y);
+            lv_obj_set_size(a, sz, sz);
+            lv_arc_set_bg_angles(a, a1, a2);
+            lv_arc_set_value(a, 0);
+            lv_obj_set_style_arc_color(a, lv_color_hex(col), LV_PART_MAIN);
+            lv_obj_set_style_arc_width(a, width, LV_PART_MAIN);
+            lv_obj_set_style_arc_rounded(a, true, LV_PART_MAIN);
+            lv_obj_add_flag(a, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_remove_flag(a, LV_OBJ_FLAG_CLICKABLE);
+            return a;
+        };
+        breath_hold_l_ = makeBreathArc(84, 134, 64, 205, 335, 0xECFDF5, 9);
+        breath_hold_r_ = makeBreathArc(212, 134, 64, 205, 335, 0xECFDF5, 9);
+
+        // Yeux phase EXPIRE (arcs détendus ︶ ︶)
+        breath_exhale_l_ = makeBreathArc(86, 128, 60, 28, 152, 0xF0F9FF, 9);
+        breath_exhale_r_ = makeBreathArc(214, 128, 60, 28, 152, 0xF0F9FF, 9);
+
+        // Bouche ronde "o" (INSPIRE / EXPIRE) + petit sourire calme (RETIENS)
+        breath_mouth_o_ = MakeBox(breath_root_, 170, 214, 20, 20, 0x38BDF8, 10);
+        lv_obj_set_style_bg_opa(breath_mouth_o_, LV_OPA_30, 0);
+        lv_obj_set_style_border_width(breath_mouth_o_, 4, 0);
+        lv_obj_set_style_border_color(breath_mouth_o_, lv_color_hex(0xF0F9FF), 0);
+
+        breath_mouth_hold_ = makeBreathArc(166, 204, 28, 36, 144, 0xECFDF5, 5);
+
+        // 6 bulles d'air lumineuses (aspirées sur INSPIRE, soufflées en anneaux sur EXPIRE)
+        for (int i = 0; i < 6; ++i) {
+            breath_bubbles_[i] = MakeBox(breath_root_, 176, 240, 8, 8, 0x7DD3FC, 4);
+            lv_obj_set_style_bg_opa(breath_bubbles_[i], LV_OPA_70, 0);
+            lv_obj_add_flag(breath_bubbles_[i], LV_OBJ_FLAG_HIDDEN);
+        }
+
+        // 4. Indication discrète en bas de l'écran ("INSPIRE • 58s") identique au simulateur
+        breath_phase_label_ = lv_label_create(breath_root_);
+        lv_obj_set_style_text_color(breath_phase_label_, lv_color_hex(0x7DD3FC), 0);
+        lv_label_set_text(breath_phase_label_, "INSPIRE  •  60s");
+        lv_obj_align(breath_phase_label_, LV_ALIGN_BOTTOM_MID, 0, -40);
+        lv_obj_remove_flag(breath_phase_label_, LV_OBJ_FLAG_CLICKABLE);
     }
 
     // =========================================================================
@@ -1484,7 +1581,7 @@ private:
         lv_obj_add_event_cb(kb_widget_, [](lv_event_t* e) {
             auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
             if (!self || !self->kb_textarea_) return;
-            self->last_user_interaction_ms_ = lv_tick_get();
+            self->last_user_interaction_ms_ = NowMs();
             uint32_t btn_id = lv_buttonmatrix_get_selected_button(self->kb_widget_);
             if (btn_id == LV_BUTTONMATRIX_BUTTON_NONE) return;
             const char* txt = lv_buttonmatrix_get_button_text(self->kb_widget_, btn_id);
@@ -1511,17 +1608,46 @@ private:
         }, LV_EVENT_VALUE_CHANGED, this);
     }
 
-    // Voile noir plein écran pendant la mise en veille automatique (100 % noir + réveil au premier toucher)
+    // Écran de veille automatique (copie conforme 1:1 du simulateur : yeux fermés ︶ ︶ + extinction matérielle après 8 s)
     void BuildSleepCoverLayer(lv_obj_t* screen) {
         sleep_cover_ = lv_obj_create(screen);
         lv_obj_remove_style_all(sleep_cover_);
         lv_obj_set_pos(sleep_cover_, 0, 0);
         lv_obj_set_size(sleep_cover_, 360, 360);
-        lv_obj_set_style_bg_color(sleep_cover_, lv_color_hex(0x000000), 0);
+        lv_obj_set_style_bg_color(sleep_cover_, lv_color_hex(0x020305), 0);
         lv_obj_set_style_bg_opa(sleep_cover_, LV_OPA_COVER, 0);
         lv_obj_add_flag(sleep_cover_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(sleep_cover_, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_remove_flag(sleep_cover_, LV_OBJ_FLAG_SCROLLABLE);
+
+        auto makeSleepEye = [&](int cx) {
+            lv_obj_t* a = lv_arc_create(sleep_cover_);
+            lv_obj_remove_style_all(a);
+            lv_obj_set_pos(a, cx - 34, 122);
+            lv_obj_set_size(a, 68, 68);
+            lv_arc_set_bg_angles(a, 24, 156);
+            lv_arc_set_value(a, 0);
+            lv_obj_set_style_arc_color(a, lv_color_hex(0x475569), LV_PART_MAIN);
+            lv_obj_set_style_arc_width(a, 8, LV_PART_MAIN);
+            lv_obj_set_style_arc_rounded(a, true, LV_PART_MAIN);
+            lv_obj_remove_flag(a, LV_OBJ_FLAG_CLICKABLE);
+            return a;
+        };
+        makeSleepEye(118);
+        makeSleepEye(242);
+
+        lv_obj_t* title = lv_label_create(sleep_cover_);
+        lv_obj_set_style_text_color(title, lv_color_hex(0x94A3B8), 0);
+        lv_label_set_text(title, "Veille automatique");
+        lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 224);
+        lv_obj_remove_flag(title, LV_OBJ_FLAG_CLICKABLE);
+
+        lv_obj_t* hint = lv_label_create(sleep_cover_);
+        lv_obj_set_style_text_color(hint, lv_color_hex(0x64748B), 0);
+        lv_label_set_text(hint, "Touchez l'ecran pour reveiller");
+        lv_obj_align(hint, LV_ALIGN_TOP_MID, 0, 252);
+        lv_obj_remove_flag(hint, LV_OBJ_FLAG_CLICKABLE);
+
         lv_obj_add_event_cb(sleep_cover_, [](lv_event_t* e) {
             auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
             if (self && self->sleeping_) {
@@ -1884,7 +2010,7 @@ private:
             if (emotion_ == Emotion::Thinking) {
                 thinking_guard_until_ms_ = now_ms + 15000;
                 countdown_end_ms_ = 0;
-                if (discussion_active_) last_user_interaction_ms_ = now_ms;
+                if (discussion_active_ && !sleeping_) last_user_interaction_ms_ = NowMs();
             } else {
                 thinking_guard_until_ms_ = 0;
                 if (emotion_ != Emotion::Listening) countdown_end_ms_ = 0;
@@ -1905,8 +2031,18 @@ private:
     void OnAnimationTick() {
         tick_++;
         uint32_t now_ms = lv_tick_get();
+        int64_t mono_ms = NowMs();
 
         if (sleeping_) {
+            // Étape 2 de la veille auto : après 8 s d'affichage "Veille automatique", coupe 100 % rétroéclairage + écran ST77916 !
+            if (!screen_hw_off_ && (mono_ms - sleep_entered_ms_) >= 8000LL) {
+                screen_hw_off_ = true;
+                auto* bl = Board::GetInstance().GetBacklight();
+                if (bl) bl->SetBrightness(0);
+                if (lcd_panel_) esp_lcd_panel_disp_on_off(lcd_panel_, false);
+                last_applied_brightness_ = 0;
+                if (anim_timer_) lv_timer_set_period(anim_timer_, 500);
+            }
             return;
         }
         if (wake_listen_pending_ && now_ms >= wake_listen_until_ms_) {
@@ -1930,14 +2066,15 @@ private:
             stop_btn_visible_until_ms_ = 0;
             UpdateStopButtonVisibility();
         }
-        // Vérification mise en veille automatique + réveil vocal passif + luminosité adaptative
+        // Vérification mise en veille automatique (fiable 100 % sur horloge monotone 64-bit) + réveil vocal passif + luminosité adaptative
         if ((tick_ % 25) == 0) {
             bool persistent_notice = notice_card_ && !lv_obj_has_flag(notice_card_, LV_OBJ_FLAG_HIDDEN) && (notice_hide_at_ms_ == 0);
-            bool busy_activity = (overlay_ == ActiveOverlay::Breathing) || (overlay_ == ActiveOverlay::NameKeyboard) ||
-                                 persistent_notice || (emotion_ == Emotion::Thinking) ||
+            bool busy_activity = ota_in_progress_ ||
+                                 (overlay_ == ActiveOverlay::Breathing) ||
+                                 (overlay_ == ActiveOverlay::NameKeyboard) ||
                                  (Application::GetInstance().GetDeviceState() == kDeviceStateSpeaking);
-            uint32_t idle_ms = now_ms - last_user_interaction_ms_;
-            if (auto_sleep_min_ > 0 && !busy_activity && idle_ms >= static_cast<uint32_t>(auto_sleep_min_) * 60000U) {
+            int64_t idle_ms = mono_ms - last_user_interaction_ms_;
+            if (auto_sleep_min_ > 0 && !busy_activity && idle_ms >= static_cast<int64_t>(auto_sleep_min_) * 60000LL) {
                 EnterAutoSleep();
                 return;
             }
@@ -1948,7 +2085,7 @@ private:
             }
             if ((tick_ % 50) == 0) {
                 bool idle_dim = auto_brightness_ && (overlay_ == ActiveOverlay::None) && !discussion_active_ &&
-                                (idle_ms > 45000);
+                                (idle_ms > 45000LL);
                 ApplyBrightnessToHardware(idle_dim);
             }
         }
@@ -1966,7 +2103,7 @@ private:
             return;
         }
         if (overlay_ == ActiveOverlay::Breathing) {
-            AnimateBreathing(now_ms);
+            AnimateBreathing(mono_ms);
             return;
         }
 
@@ -2034,38 +2171,187 @@ private:
         }
     }
 
-    void AnimateBreathing(uint32_t now_ms) {
-        uint32_t elapsed_ms = now_ms - breathing_start_ms_;
-        if (elapsed_ms >= 60000) {
+    void AnimateBreathing(int64_t now_ms) {
+        int64_t elapsed_ms = std::max<int64_t>(0, now_ms - breathing_start_ms_);
+        if (elapsed_ms >= 60000LL) {
+            last_user_interaction_ms_ = now_ms;
             TriggerServerAction("toggle_pause", nullptr, nullptr);
             CloseOverlay();
             return;
         }
-        int rem_s = static_cast<int>((60000 - elapsed_ms + 999) / 1000);
-        if ((tick_ % 5) == 0) {
-            char buf[16];
-            std::snprintf(buf, sizeof(buf), "%d s", rem_s);
-            lv_label_set_text(breath_timer_label_, buf);
-        }
-        // Cycle 10 s : 4 s Inspire, 2 s Bloque, 4 s Expire
-        uint32_t phase_ms = elapsed_ms % 10000;
-        float k = 0.0f;
-        const char* txt = "Inspire...";
-        if (phase_ms < 4000) {
-            k = phase_ms / 4000.0f;
-            txt = "Inspire...";
-        } else if (phase_ms < 6000) {
-            k = 1.0f;
-            txt = "Bloque...";
+        int64_t rem_ms = 60000LL - elapsed_ms;
+        int rem_s = static_cast<int>((rem_ms + 999LL) / 1000LL);
+        lv_arc_set_value(breath_outer_arc_, static_cast<int>(rem_ms / 100LL));
+
+        // Cycle 10 s identique au simulateur : 4 s INSPIRE, 2 s RETIENS, 4 s EXPIRE
+        constexpr float kPi = 3.14159265f;
+        float cycle_s = static_cast<float>(elapsed_ms % 10000LL) / 1000.0f;
+        int phase = 0; // 0 = INSPIRE, 1 = RETIENS, 2 = EXPIRE
+        float phase_progress = 0.0f;
+        float factor = 0.0f; // 0 = poumons vides, 1 = poumons pleins
+        if (cycle_s < 4.0f) {
+            phase = 0;
+            phase_progress = cycle_s / 4.0f;
+            factor = 0.5f - 0.5f * std::cos(phase_progress * kPi);
+        } else if (cycle_s < 6.0f) {
+            phase = 1;
+            phase_progress = (cycle_s - 4.0f) / 2.0f;
+            factor = 1.0f;
         } else {
-            k = 1.0f - (phase_ms - 6000) / 4000.0f;
-            txt = "Expire...";
+            phase = 2;
+            phase_progress = (cycle_s - 6.0f) / 4.0f;
+            factor = 0.5f + 0.5f * std::cos(phase_progress * kPi);
         }
-        int sz = 92 + static_cast<int>(k * 86.0f);
-        lv_obj_set_size(breath_ring_, sz, sz);
-        lv_obj_set_style_radius(breath_ring_, sz / 2, 0);
-        lv_obj_set_pos(breath_ring_, 180 - sz / 2, 162 - sz / 2);
-        lv_label_set_text(breath_phase_label_, txt);
+
+        uint32_t aura_col = (phase == 1) ? 0x6EE7B7 : 0x7DD3FC;
+
+        // 1. Halo pulmonaire + anneau fin synchronisés sur le souffle
+        int ring_d = 152 + static_cast<int>(factor * 124.0f);
+        lv_obj_set_size(breath_ring_, ring_d, ring_d);
+        lv_obj_set_style_radius(breath_ring_, ring_d / 2, 0);
+        lv_obj_set_pos(breath_ring_, 180 - ring_d / 2, 178 - ring_d / 2);
+
+        int halo_d = ring_d + 22;
+        lv_obj_set_size(breath_halo_, halo_d, halo_d);
+        lv_obj_set_style_radius(breath_halo_, halo_d / 2, 0);
+        lv_obj_set_pos(breath_halo_, 180 - halo_d / 2, 178 - halo_d / 2);
+
+        // 2. Visage qui s'élève doucement à l'inspiration (identique au simulateur)
+        float face_scale = 0.94f + factor * 0.13f;
+        int face_cy = 182 - static_cast<int>(factor * 13.0f);
+        int eye_off = static_cast<int>(64.0f * face_scale);
+        int eye_cy = face_cy - static_cast<int>(16.0f * face_scale);
+        int mouth_cy = face_cy + static_cast<int>(44.0f * face_scale);
+
+        // Joues rosées qui gonflent et s'illuminent avec le souffle
+        int cheek_w = static_cast<int>((28.0f + factor * 22.0f) * face_scale);
+        int cheek_h = static_cast<int>((16.0f + factor * 14.0f) * face_scale);
+        int cheek_off = static_cast<int>(76.0f * face_scale);
+        int cheek_cy = face_cy + static_cast<int>(20.0f * face_scale);
+        lv_opa_t cheek_opa = static_cast<lv_opa_t>(48 + static_cast<int>(factor * 96.0f));
+        lv_obj_set_size(breath_cheek_l_, cheek_w, cheek_h);
+        lv_obj_set_style_radius(breath_cheek_l_, cheek_h / 2, 0);
+        lv_obj_set_pos(breath_cheek_l_, 180 - cheek_off - cheek_w / 2, cheek_cy - cheek_h / 2);
+        lv_obj_set_style_bg_opa(breath_cheek_l_, cheek_opa, 0);
+        lv_obj_set_size(breath_cheek_r_, cheek_w, cheek_h);
+        lv_obj_set_style_radius(breath_cheek_r_, cheek_h / 2, 0);
+        lv_obj_set_pos(breath_cheek_r_, 180 + cheek_off - cheek_w / 2, cheek_cy - cheek_h / 2);
+        lv_obj_set_style_bg_opa(breath_cheek_r_, cheek_opa, 0);
+
+        // Changements de styles uniquement lors des transitions de phase (ultra fluide 25 FPS !)
+        if (phase != breath_last_phase_) {
+            breath_last_phase_ = phase;
+            lv_obj_set_style_border_color(breath_ring_, lv_color_hex(aura_col), 0);
+            lv_obj_set_style_bg_color(breath_halo_, lv_color_hex(phase == 1 ? 0x0D4E3B : 0x0C3C4A), 0);
+            lv_obj_set_style_arc_color(breath_outer_arc_, lv_color_hex(phase == 1 ? 0x34D399 : 0x38BDF8), LV_PART_INDICATOR);
+            lv_obj_set_style_text_color(breath_phase_label_, lv_color_hex(aura_col), 0);
+
+            lv_obj_add_flag(breath_eye_l_, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(breath_eye_r_, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(breath_hold_l_, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(breath_hold_r_, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(breath_exhale_l_, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(breath_exhale_r_, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(breath_mouth_o_, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(breath_mouth_hold_, LV_OBJ_FLAG_HIDDEN);
+            for (int i = 0; i < 6; ++i) lv_obj_add_flag(breath_bubbles_[i], LV_OBJ_FLAG_HIDDEN);
+
+            if (phase == 0) {
+                lv_obj_remove_flag(breath_eye_l_, LV_OBJ_FLAG_HIDDEN);
+                lv_obj_remove_flag(breath_eye_r_, LV_OBJ_FLAG_HIDDEN);
+                lv_obj_remove_flag(breath_mouth_o_, LV_OBJ_FLAG_HIDDEN);
+                lv_obj_set_style_bg_color(breath_mouth_o_, lv_color_hex(0x38BDF8), 0);
+                for (int i = 0; i < 6; ++i) {
+                    lv_obj_set_style_bg_color(breath_bubbles_[i], lv_color_hex(0x7DD3FC), 0);
+                    lv_obj_set_style_border_width(breath_bubbles_[i], 0, 0);
+                    lv_obj_remove_flag(breath_bubbles_[i], LV_OBJ_FLAG_HIDDEN);
+                }
+            } else if (phase == 1) {
+                lv_obj_remove_flag(breath_hold_l_, LV_OBJ_FLAG_HIDDEN);
+                lv_obj_remove_flag(breath_hold_r_, LV_OBJ_FLAG_HIDDEN);
+                lv_obj_remove_flag(breath_mouth_hold_, LV_OBJ_FLAG_HIDDEN);
+            } else {
+                lv_obj_remove_flag(breath_exhale_l_, LV_OBJ_FLAG_HIDDEN);
+                lv_obj_remove_flag(breath_exhale_r_, LV_OBJ_FLAG_HIDDEN);
+                lv_obj_remove_flag(breath_mouth_o_, LV_OBJ_FLAG_HIDDEN);
+                lv_obj_set_style_bg_color(breath_mouth_o_, lv_color_hex(0x34D399), 0);
+                for (int i = 0; i < 4; ++i) {
+                    lv_obj_set_style_bg_opa(breath_bubbles_[i], LV_OPA_TRANSP, 0);
+                    lv_obj_set_style_border_width(breath_bubbles_[i], 2, 0);
+                    lv_obj_set_style_border_color(breath_bubbles_[i], lv_color_hex(0x6EE7B7), 0);
+                    lv_obj_remove_flag(breath_bubbles_[i], LV_OBJ_FLAG_HIDDEN);
+                }
+            }
+            breath_last_rem_s_ = -1; // Force le rafraîchissement du label phase + secondes
+        }
+
+        // Positionne yeux + bouche + bulles d'air selon la phase active
+        if (phase == 0) {
+            int ew = static_cast<int>((52.0f + factor * 8.0f) * face_scale);
+            int eh = static_cast<int>((24.0f + factor * 54.0f) * face_scale);
+            int look_up = -static_cast<int>(factor * 6.0f);
+            lv_obj_set_size(breath_eye_l_, ew, eh);
+            lv_obj_set_style_radius(breath_eye_l_, std::min(ew, eh) / 2, 0);
+            lv_obj_set_pos(breath_eye_l_, 180 - eye_off - ew / 2, eye_cy + look_up - eh / 2);
+            lv_obj_set_size(breath_eye_r_, ew, eh);
+            lv_obj_set_style_radius(breath_eye_r_, std::min(ew, eh) / 2, 0);
+            lv_obj_set_pos(breath_eye_r_, 180 + eye_off - ew / 2, eye_cy + look_up - eh / 2);
+
+            int md = static_cast<int>((11.0f + factor * 13.0f) * face_scale);
+            lv_obj_set_size(breath_mouth_o_, md, md);
+            lv_obj_set_style_radius(breath_mouth_o_, md / 2, 0);
+            lv_obj_set_pos(breath_mouth_o_, 180 - md / 2, mouth_cy - md / 2);
+
+            // 6 petites bulles d'air lumineuses aspirées vers la bouche
+            for (int i = 0; i < 6; ++i) {
+                float p = std::fmod(phase_progress * 1.4f + static_cast<float>(i) / 6.0f, 1.0f);
+                float dist = (1.0f - p) * 58.0f + 12.0f;
+                float ang = kPi * 0.18f + (static_cast<float>(i) / 5.0f) * (kPi * 0.64f);
+                float sign = (i % 2 == 0) ? 1.0f : -1.0f;
+                int px = 180 + static_cast<int>(std::cos(ang) * dist * sign * 0.85f);
+                int py = mouth_cy + static_cast<int>(std::sin(ang) * dist * 0.72f);
+                int bd = std::max(5, static_cast<int>((2.5f + (1.0f - p) * 3.5f) * 2.0f));
+                lv_opa_t bopa = static_cast<lv_opa_t>(std::max(10.0f, std::sin(p * kPi) * 215.0f));
+                lv_obj_set_size(breath_bubbles_[i], bd, bd);
+                lv_obj_set_style_radius(breath_bubbles_[i], bd / 2, 0);
+                lv_obj_set_pos(breath_bubbles_[i], px - bd / 2, py - bd / 2);
+                lv_obj_set_style_bg_opa(breath_bubbles_[i], bopa, 0);
+            }
+        } else if (phase == 1) {
+            lv_obj_set_pos(breath_hold_l_, 180 - eye_off - 32, eye_cy - 24);
+            lv_obj_set_pos(breath_hold_r_, 180 + eye_off - 32, eye_cy - 24);
+            lv_obj_set_pos(breath_mouth_hold_, 180 - 14, mouth_cy - 18);
+        } else {
+            int relax_drop = static_cast<int>(phase_progress * 5.0f);
+            lv_obj_set_pos(breath_exhale_l_, 180 - eye_off - 30, eye_cy - 34 + relax_drop);
+            lv_obj_set_pos(breath_exhale_r_, 180 + eye_off - 30, eye_cy - 34 + relax_drop);
+
+            int md = std::max(10, static_cast<int>((16.0f - phase_progress * 4.5f) * face_scale));
+            lv_obj_set_size(breath_mouth_o_, md, md);
+            lv_obj_set_style_radius(breath_mouth_o_, md / 2, 0);
+            lv_obj_set_pos(breath_mouth_o_, 180 - md / 2, mouth_cy - md / 2);
+
+            // 4 anneaux d'air qui s'éloignent doucement pendant l'expiration
+            for (int i = 0; i < 4; ++i) {
+                float p = std::fmod(phase_progress * 1.35f + static_cast<float>(i) / 4.0f, 1.0f);
+                int px = 180 + static_cast<int>((static_cast<float>(i) - 1.5f) * 16.0f * p);
+                int py = mouth_cy + 14 + static_cast<int>(p * 52.0f);
+                int bd = static_cast<int>((4.0f + p * 8.5f) * 2.0f);
+                lv_opa_t bopa = static_cast<lv_opa_t>(std::max(10.0f, (1.0f - p) * 180.0f));
+                lv_obj_set_size(breath_bubbles_[i], bd, bd);
+                lv_obj_set_style_radius(breath_bubbles_[i], bd / 2, 0);
+                lv_obj_set_pos(breath_bubbles_[i], px - bd / 2, py - bd / 2);
+                lv_obj_set_style_border_opa(breath_bubbles_[i], bopa, 0);
+            }
+        }
+
+        if (rem_s != breath_last_rem_s_) {
+            breath_last_rem_s_ = rem_s;
+            static const char* kPhaseNames[3] = {"INSPIRE", "RETIENS", "EXPIRE"};
+            char buf[32];
+            std::snprintf(buf, sizeof(buf), "%s  •  %ds", kPhaseNames[phase], rem_s);
+            lv_label_set_text(breath_phase_label_, buf);
+        }
     }
 
     // =========================================================================
@@ -2087,7 +2373,7 @@ private:
                 return;
             }
             woke_on_this_press_ = false;
-            last_user_interaction_ms_ = lv_tick_get();
+            last_user_interaction_ms_ = NowMs();
             ApplyBrightnessToHardware(false);
             lv_indev_t* indev = lv_indev_active();
             if (indev) lv_indev_get_point(indev, &press_pt_);
@@ -2166,7 +2452,7 @@ private:
     void HandleMenuSwipeEvent(lv_event_t* e) {
         lv_event_code_t code = lv_event_get_code(e);
         if (code == LV_EVENT_PRESSED) {
-            last_user_interaction_ms_ = lv_tick_get();
+            last_user_interaction_ms_ = NowMs();
             lv_indev_t* indev = lv_indev_active();
             if (indev) lv_indev_get_point(indev, &press_pt_);
             swipe_consumed_ = false;
@@ -2247,20 +2533,25 @@ private:
         CloseOverlay();
         HideSystemNotice();
         sleeping_ = true;
-        if (sleep_cover_) lv_obj_remove_flag(sleep_cover_, LV_OBJ_FLAG_HIDDEN);
-        // Extinction MATÉRIELLE complète : rétroéclairage PWM = 0 % + panneau ST77916 OFF (zéro lueur, économie batterie max !)
+        screen_hw_off_ = false;
+        sleep_entered_ms_ = NowMs();
+        if (sleep_cover_) {
+            lv_obj_remove_flag(sleep_cover_, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_move_foreground(sleep_cover_);
+        }
+        // Étape 1 (8 s) : affiche l'écran "Veille automatique" (yeux fermés ︶ ︶) à 12 %,
+        // puis Étape 2 (OnAnimationTick) coupe 100 % rétroéclairage PWM + panneau ST77916 !
         auto* bl = Board::GetInstance().GetBacklight();
-        if (bl) bl->SetBrightness(0);
-        if (lcd_panel_) esp_lcd_panel_disp_on_off(lcd_panel_, false);
-        last_applied_brightness_ = 0;
-        // Ralentit la boucle LVGL à 2 FPS (500 ms) pendant la veille -> économie maximale de batterie !
-        if (anim_timer_) lv_timer_set_period(anim_timer_, 500);
+        if (bl) bl->SetBrightness(12);
+        last_applied_brightness_ = 12;
+        if (anim_timer_) lv_timer_set_period(anim_timer_, 250);
     }
 
     void WakeFromAutoSleep() {
         if (!sleeping_) return;
         sleeping_ = false;
-        last_user_interaction_ms_ = lv_tick_get();
+        screen_hw_off_ = false;
+        last_user_interaction_ms_ = NowMs();
         passive_wake_resume_at_ms_ = lv_tick_get() + 1200;
         if (sleep_cover_) lv_obj_add_flag(sleep_cover_, LV_OBJ_FLAG_HIDDEN);
         if (lcd_panel_) esp_lcd_panel_disp_on_off(lcd_panel_, true);
@@ -2321,7 +2612,7 @@ private:
         stop_btn_visible_until_ms_ = 0;
         wake_listen_pending_ = false;
         wake_listen_until_ms_ = 0;
-        last_user_interaction_ms_ = lv_tick_get();
+        last_user_interaction_ms_ = NowMs();
         emotion_ = (std::strcmp(mode, "histoire") == 0 || std::strcmp(mode, "langue") == 0) ? Emotion::Happy : Emotion::Idle;
         TriggerServerAction("start_discussion", "mode", mode);
         CloseOverlay();
@@ -2452,7 +2743,7 @@ private:
 
     void AdjustBrightness(int delta) {
         last_overlay_activity_ms_ = lv_tick_get();
-        last_user_interaction_ms_ = lv_tick_get();
+        last_user_interaction_ms_ = NowMs();
         brightness_ = std::max(15, std::min(100, brightness_ + delta));
         ApplyBrightnessToHardware(false);
         char json[96];
@@ -2463,7 +2754,7 @@ private:
 
     void ToggleAutoBrightness() {
         last_overlay_activity_ms_ = lv_tick_get();
-        last_user_interaction_ms_ = lv_tick_get();
+        last_user_interaction_ms_ = NowMs();
         auto_brightness_ = !auto_brightness_;
         ApplyBrightnessToHardware(false);
         char json[96];
@@ -2475,7 +2766,7 @@ private:
 
     void CycleTouchSensitivity() {
         last_overlay_activity_ms_ = lv_tick_get();
-        last_user_interaction_ms_ = lv_tick_get();
+        last_user_interaction_ms_ = NowMs();
         touch_sensitivity_ = (touch_sensitivity_ % 3) + 1;
         char json[96];
         std::snprintf(json, sizeof(json), "{\"peluche_action\":\"set_touch_sensitivity\",\"touch_sensitivity\":%d}", touch_sensitivity_);
@@ -2507,7 +2798,7 @@ private:
 
     void SetAutoSleepMinutes(int mins) {
         last_overlay_activity_ms_ = lv_tick_get();
-        last_user_interaction_ms_ = lv_tick_get();
+        last_user_interaction_ms_ = NowMs();
         auto_sleep_min_ = std::max(0, std::min(60, mins));
         char json[96];
         std::snprintf(json, sizeof(json), "{\"peluche_action\":\"set_auto_sleep\",\"auto_sleep_min\":%d}", auto_sleep_min_);
@@ -2517,7 +2808,7 @@ private:
 
     void AdjustVolume(int delta) {
         last_overlay_activity_ms_ = lv_tick_get();
-        last_user_interaction_ms_ = lv_tick_get();
+        last_user_interaction_ms_ = NowMs();
         volume_ = std::max(10, std::min(100, volume_ + delta));
         ApplyVolumeToHardware(volume_);
         char json[96];
@@ -2795,7 +3086,7 @@ private:
         active_mode_ = mode;
         strict_mode_ = (std::strcmp(mode, "challenge") == 0);
         discussion_active_ = true;
-        last_user_interaction_ms_ = lv_tick_get();
+        last_user_interaction_ms_ = NowMs();
         emotion_ = strict_mode_ ? Emotion::Serious : Emotion::Happy;
         CloseOverlay();
         ScheduleStartChat();
@@ -2804,9 +3095,13 @@ private:
     void OpenBreathingOverlay() {
         HideAllOverlays();
         overlay_ = ActiveOverlay::Breathing;
-        breathing_start_ms_ = lv_tick_get();
+        breathing_start_ms_ = NowMs();
+        last_user_interaction_ms_ = breathing_start_ms_;
+        breath_last_phase_ = -1;
+        breath_last_rem_s_ = -1;
         TriggerServerAction("toggle_pause", nullptr, nullptr);
         lv_obj_remove_flag(breath_root_, LV_OBJ_FLAG_HIDDEN);
+        AnimateBreathing(breathing_start_ms_);
     }
 
     void TriggerServerAction(const char* action, const char* key, const char* value) {

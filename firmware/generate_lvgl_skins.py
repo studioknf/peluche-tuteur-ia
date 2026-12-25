@@ -287,12 +287,51 @@ def build_watch_icons():
     d.line([(88, 90), (108, 98)], fill=W, width=8)
     icons["ico_focus"] = im.resize((44, 44), Image.Resampling.LANCZOS)
 
-    # 8. Pause (cercles de respiration concentriques blancs)
+    # 8. Pause (poumons / respiration zen blancs identiques au simulateur)
     im = _make_glossy_circle((48, 209, 88), (25, 158, 61))
     d = ImageDraw.Draw(im)
-    d.ellipse((46, 46, 130, 130), outline=(255, 255, 255, 140), width=8)
-    d.ellipse((62, 62, 114, 114), outline=(255, 255, 255, 210), width=8)
-    d.ellipse((78, 78, 98, 98), fill=W)
+    cx, cy, k = 88.0, 88.0, 4.0
+
+    def _lp(x: float, y: float):
+        return (cx + x * k, cy + y * k)
+
+    def _cubic(p0, p1, p2, p3, steps=18):
+        pts = []
+        for i in range(steps + 1):
+            t = i / float(steps)
+            mt = 1.0 - t
+            x = mt**3 * p0[0] + 3 * mt**2 * t * p1[0] + 3 * mt * t**2 * p2[0] + t**3 * p3[0]
+            y = mt**3 * p0[1] + 3 * mt**2 * t * p1[1] + 3 * mt * t**2 * p2[1] + t**3 * p3[1]
+            pts.append(_lp(x, y))
+        return pts
+
+    def _quad(p0, p1, p2, steps=12):
+        pts = []
+        for i in range(1, steps + 1):
+            t = i / float(steps)
+            mt = 1.0 - t
+            x = mt**2 * p0[0] + 2 * mt * t * p1[0] + t**2 * p2[0]
+            y = mt**2 * p0[1] + 2 * mt * t * p1[1] + t**2 * p2[1]
+            pts.append(_lp(x, y))
+        return pts
+
+    # Trachée + bronches arrondies
+    t_top, t_bot = _lp(0.0, -9.8), _lp(0.0, 0.5)
+    d.line([t_top, t_bot], fill=W, width=9)
+    d.ellipse((t_top[0] - 4.5, t_top[1] - 4.5, t_top[0] + 4.5, t_top[1] + 4.5), fill=W)
+    d.ellipse((t_bot[0] - 4.5, t_bot[1] - 4.5, t_bot[0] + 4.5, t_bot[1] + 4.5), fill=W)
+    d.line([_lp(0.0, -2.5), _lp(-4.2, 1.0)], fill=W, width=8)
+    d.line([_lp(0.0, -2.5), _lp(4.2, 1.0)], fill=W, width=8)
+
+    # Lobe pulmonaire gauche & lobe pulmonaire droit (courbes exactes du simulateur)
+    left_lobe = _cubic((-2.2, -5.0), (-11.0, -6.2), (-12.5, 4.5), (-9.2, 9.2)) + _quad(
+        (-9.2, 9.2), (-5.0, 10.6), (-2.2, 6.2)
+    )
+    right_lobe = _cubic((2.2, -5.0), (11.0, -6.2), (12.5, 4.5), (9.2, 9.2)) + _quad(
+        (9.2, 9.2), (5.0, 10.6), (2.2, 6.2)
+    )
+    d.polygon(left_lobe, fill=W)
+    d.polygon(right_lobe, fill=W)
     icons["ico_pause"] = im.resize((44, 44), Image.Resampling.LANCZOS)
 
     # 9. Paramètres (engrenage blanc Apple WatchOS sur gris métallisé)
