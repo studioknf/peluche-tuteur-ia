@@ -1182,6 +1182,55 @@
       </div>
 
       <!-- CONTRÔLE PARENTAL : MODE DODO & CODE PIN PARENT -->
+      <!-- Conscience de la Peluche (Lecture seule) & Personnalisation Parentale -->
+      <div class="card" style="margin-top: 16px;">
+        <h2>
+          <span>🧠 Conscience de la Peluche &amp; Personnalisation</span>
+          <span style="font-size: 0.74rem; padding: 3px 10px; border-radius: 999px; background: rgba(10, 132, 255, 0.14); color: var(--accent); font-weight: 700;">🔒 Socle protégé</span>
+        </h2>
+
+        <div style="margin-bottom: 16px;">
+          <label class="field-label" style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;">
+            <span>Fonctionnement interne &amp; conscience de soi (lecture seule — intouchable)</span>
+            <span style="font-size: 0.74rem; color: var(--muted);">Non modifiable</span>
+          </label>
+          <textarea
+            id="coreSelfAwarenessBox"
+            readonly
+            rows="7"
+            style="width: 100%; font-size: 0.82rem; line-height: 1.5; background: var(--surface-2, rgba(142,142,147,0.08)); color: var(--muted); border: 1px dashed var(--border); border-radius: 12px; padding: 12px; resize: none; cursor: default;"
+          >Chargement de la conscience système...</textarea>
+        </div>
+
+        <form id="parentPersonaForm" class="form-grid">
+          <div class="full">
+            <label class="field-label">Ton souhaité (personnalisation additionnelle)</label>
+            <select id="personaToneSelect">
+              <option value="balanced">Chaleureux &amp; exigeant (défaut)</option>
+              <option value="playful">Très ludique &amp; drôle</option>
+              <option value="calm">Calme, doux &amp; rassurant</option>
+              <option value="coach">Coach dynamique &amp; motivant</option>
+            </select>
+          </div>
+          <div class="full">
+            <label class="field-label">Valeurs &amp; règles familiales (optionnel, max 280 car.)</label>
+            <input id="personaRulesInput" type="text" maxlength="280" placeholder="Ex : Encourager la politesse, la lecture le soir et le rangement après les devoirs" />
+          </div>
+          <div class="full">
+            <label class="field-label">Thèmes &amp; passions à encourager (optionnel, max 200 car.)</label>
+            <input id="personaTopicsInput" type="text" maxlength="200" placeholder="Ex : Astronomie, mathématiques, nature, lecture, sport" />
+          </div>
+          <div class="full">
+            <label class="field-label">Note libre complémentaire (optionnel, max 240 car.)</label>
+            <textarea id="personaNoteInput" rows="2" maxlength="240" placeholder="Ex : Valoriser ses efforts même quand il se trompe sur un exercice difficile"></textarea>
+          </div>
+          <div class="full row" style="justify-content: space-between; align-items: center;">
+            <span id="personaStatusMsg" style="font-size: 0.8rem; color: var(--success); font-weight: 600;"></span>
+            <button type="submit" class="primary">Enregistrer la personnalisation</button>
+          </div>
+        </form>
+      </div>
+
       <div class="analytics-grid" style="margin-top: 16px;">
         <div class="card">
           <h2><span>🌙 Mode Dodo (Couvre-feu par enfant)</span></h2>
@@ -1916,7 +1965,61 @@
       }
     });
 
+    async function loadParentPersona() {
+      try {
+        const res = await fetch('/api/parent/persona');
+        if (!res.ok) return;
+        const data = await res.json();
+        const box = document.getElementById('coreSelfAwarenessBox');
+        if (box && data.coreReadOnly) box.value = data.coreReadOnly;
+        const tone = document.getElementById('personaToneSelect');
+        const rules = document.getElementById('personaRulesInput');
+        const topics = document.getElementById('personaTopicsInput');
+        const note = document.getElementById('personaNoteInput');
+        if (tone && data.custom?.toneStyle) tone.value = data.custom.toneStyle;
+        if (rules) rules.value = data.custom?.familyRules || '';
+        if (topics) topics.value = data.custom?.encouragedTopics || '';
+        if (note) note.value = data.custom?.customNote || '';
+      } catch {
+        // ignore
+      }
+    }
+
+    document.getElementById('parentPersonaForm')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const msgEl = document.getElementById('personaStatusMsg');
+      const payload = {
+        toneStyle: document.getElementById('personaToneSelect')?.value || 'balanced',
+        familyRules: document.getElementById('personaRulesInput')?.value || '',
+        encouragedTopics: document.getElementById('personaTopicsInput')?.value || '',
+        customNote: document.getElementById('personaNoteInput')?.value || ''
+      };
+      try {
+        const res = await fetch('/api/parent/persona', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        if (res.ok) {
+          const updated = await res.json();
+          const box = document.getElementById('coreSelfAwarenessBox');
+          if (box && updated.coreReadOnly) box.value = updated.coreReadOnly;
+          if (msgEl) {
+            msgEl.style.color = 'var(--success)';
+            msgEl.textContent = '✓ Personnalisation enregistrée (socle de base intact).';
+            setTimeout(() => { msgEl.textContent = ''; }, 4000);
+          }
+        }
+      } catch {
+        if (msgEl) {
+          msgEl.style.color = 'var(--danger)';
+          msgEl.textContent = 'Erreur lors de la sauvegarde.';
+        }
+      }
+    });
+
     loadOverview();
+    loadParentPersona();
     setInterval(loadOverview, 10000);
 
     // Thème Clair / Sombre synchronisé avec le simulateur (localStorage: peluche_theme)

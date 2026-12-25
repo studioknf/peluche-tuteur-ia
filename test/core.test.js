@@ -2265,3 +2265,123 @@ test('Passerelle matérielle Xiaozhi-ESP32 : Ogg/Opus RAM, /xiaozhi/ota (auth DE
     await instance.close();
   }
 });
+
+test('Parité voix ESP32 (timbre+vitesse), anti-bruit fratrie/timestamps, heure de Paris et Conscience lecture seule + Personnalisation Parents', async () => {
+  const { isPhantomSttNoise } = await import('../src/services/xiaozhi.js');
+  const { buildSystemPrompt } = await import('../src/services/tutor.js');
+  const { CORE_SELF_AWARENESS_TEXT, buildSelfAwarenessPromptBlock } = await import('../src/services/essentials.js');
+
+  // 1. Filtrage STT anti-hallucinations & anti-voix fratrie en arrière-plan
+  assert.equal(isPhantomSttNoise('00:01', ['Wissem', 'Jessim'], 'Wissem'), true);
+  assert.equal(isPhantomSttNoise('0:00 - 0:02', ['Wissem', 'Jessim'], 'Wissem'), true);
+  assert.equal(isPhantomSttNoise('Wissem', ['Wissem', 'Jessim'], 'Wissem'), true);
+  assert.equal(isPhantomSttNoise('Jessim', ['Wissem', 'Jessim'], 'Wissem'), true);
+  assert.equal(isPhantomSttNoise('Continue Jessim', ['Wissem', 'Jessim'], 'Wissem'), true);
+  // Une vraie demande de bascule ou réponse de Wissem passe toujours
+  assert.equal(isPhantomSttNoise('Salut je m appelle Jessim', ['Wissem', 'Jessim'], 'Wissem'), false);
+  assert.equal(isPhantomSttNoise('Pays les moins avancés', ['Wissem', 'Jessim'], 'Wissem'), false);
+
+  // 2. Heure exacte de Paris (UTC+1 en décembre : 14:52Z -> 15:52 à Paris, jamais 14:52)
+  const promptParis = buildSystemPrompt({
+    mode: 'libre',
+    now: new Date('2026-12-25T14:52:00Z'),
+    selfAwarenessBlock: 'TEST_CONSCIENCE'
+  });
+  assert.match(promptParis, /15:52/);
+  assert.match(promptParis, /TEST_CONSCIENCE/);
+
+  // 3. Conscience système en lecture seule + Personnalisation parentale via /api/parent/persona + Parité TTS ESP32
+  let capturedTtsArgs = null;
+  let capturedConverterOpts = null;
+  const spyTts = {
+    name: 'elevenlabs',
+    modelId: 'eleven_flash_v2_5',
+    isConfigured: true,
+    async synthesize(args) {
+      capturedTtsArgs = args;
+      return { buffer: Buffer.from([0x49, 0x44, 0x33, 0x03]), contentType: 'audio/mpeg' };
+    }
+  };
+
+  const instance = createTuteurServer({
+    dbPath: ':memory:',
+    provider: createMockProvider(),
+    ttsProvider: spyTts,
+    deviceToken: 'tok-persona-test',
+    xiaozhiInitialDiscussionActive: true,
+    xiaozhiAudioConverter: async (_buf, opts) => {
+      capturedConverterOpts = opts;
+      return [Buffer.from([0xf8, 0xaa])];
+    }
+  });
+  await new Promise((resolve) => instance.server.listen(0, '127.0.0.1', resolve));
+  const { port } = instance.server.address();
+  try {
+    // 3a. API /api/parent/persona : coreReadOnly immuable même si le payload tente de l'écraser
+    const putPersona = await fetch(`http://127.0.0.1:${port}/api/parent/persona`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        coreReadOnly: 'PIRATE',
+        toneStyle: 'playful',
+        familyRules: 'Encourager la lecture le soir',
+        encouragedTopics: 'Astronomie et foot',
+        customNote: 'Toujours féliciter ses efforts'
+      })
+    });
+    assert.equal(putPersona.status, 200);
+    const personaJson = await putPersona.json();
+    assert.equal(personaJson.coreReadOnly, CORE_SELF_AWARENESS_TEXT);
+    assert.equal(personaJson.custom.toneStyle, 'playful');
+    assert.equal(personaJson.custom.familyRules, 'Encourager la lecture le soir');
+
+    // Vérifie que la conscience injecte batterie + XP + personnalisation parentale
+    const block = buildSelfAwarenessPromptBlock({
+      db: instance.db,
+      profileId: 'default',
+      companionName: 'Kibo',
+      languageCode: 'fr',
+      battery: 72,
+      mode: 'libre'
+    });
+    assert.match(block, /72 %/);
+    assert.match(block, /\+15 XP/);
+    assert.match(block, /Encourager la lecture le soir/);
+
+    // 3b. Vérifie que la voix ESP32 applique le même timbre (effect=monstre -> pitchRate=1.22) et vitesse (0.85)
+    await fetch(`http://127.0.0.1:${port}/api/tts/voice`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ effect: 'monstre', speed: 0.85 })
+    });
+
+    const espWs = new WebSocket(`ws://127.0.0.1:${port}/ws-xiaozhi`, {
+      headers: { Authorization: 'Bearer tok-persona-test', 'device-id': 'esp-voice-test' }
+    });
+    await new Promise((resolve) => espWs.once('open', resolve));
+    espWs.send(JSON.stringify({ type: 'hello', version: 1, audio_params: { sample_rate: 16000, frame_duration: 60 } }));
+    await new Promise((r) => setTimeout(r, 40));
+
+    espWs.send(JSON.stringify({ type: 'listen', state: 'start', mode: 'manual' }));
+    for (let i = 0; i < 6; i++) espWs.send(Buffer.from([0xf8, 0x10 + i, 0x20]), { binary: true });
+    espWs.send(JSON.stringify({ type: 'listen', state: 'stop' }));
+
+    await new Promise((resolve, reject) => {
+      const deadline = Date.now() + 3000;
+      const check = () => {
+        if (capturedTtsArgs && capturedConverterOpts) return resolve();
+        if (Date.now() > deadline) return reject(new Error('Timeout parité voix ESP32'));
+        setTimeout(check, 25);
+      };
+      check();
+    });
+
+    assert.equal(capturedTtsArgs.effect, 'monstre', 'L ESP32 doit utiliser le même effet timbre que le simulateur');
+    assert.equal(capturedTtsArgs.speed, 0.85, 'L ESP32 doit utiliser la même vitesse que le simulateur');
+    assert.equal(capturedConverterOpts.pitchRate, 1.22, 'ffmpeg doit appliquer le même pitchRate (1.22) que le navigateur');
+
+    espWs.close();
+  } finally {
+    await instance.close();
+  }
+});

@@ -456,3 +456,158 @@ export function updateCompanionSettings(db, patch = {}) {
   `).run(JSON.stringify(updated));
   return updated;
 }
+
+// ----------------------------------------------------------------------------
+// 6. CONSCIENCE SYSTÈME (LECTURE SEULE) & PERSONNALISATION PARENTALE
+// ----------------------------------------------------------------------------
+export const CORE_SELF_AWARENESS_TEXT = [
+  'FONCTIONNEMENT INTERNE DE LA PELUCHE TUTEUR IA (VERROUILLÉ — LECTURE SEULE) :',
+  '- Identité matérielle : Je suis une Peluche Tuteur IA physique avec un écran rond tactile de 1,85 pouce (Waveshare ESP32-S3) relié en Wi-Fi au serveur web peluche.lifedeck.fr.',
+  '- Batterie : Je fonctionne sur batterie rechargeable (je connais mon pourcentage exact indiqué dans mon état temps réel ; sous 10 %, je demande à être branchée).',
+  '- Menu tactile (glisser vers le bas ou appui long sur mon écran rond) : 3 pages WatchOS contenant Discussion libre, Cours & fiches, Histoire du soir, Niveau XP, Boutique 3D, Défi 5 points, Focus (Pomodoro), Pause respiration (60 s) et Paramètres.',
+  '- Comment gagner des XP et monter de niveau : chaque fiche de cours maîtrisée à 3/3 rapporte +15 XP (fiche en progrès 2/3 : +5 XP), une victoire en Défi/Boss rapporte +25 XP (participation : +10 XP), une session Focus terminée +20 XP, une photo de devoir travaillée +10 XP et une Pause respiration +5 XP. On gagne 1 niveau tous les 50 XP, ce qui débloque de nouveaux accessoires visuels dans la Boutique (casquette, coupes Super Saiyan, casque audio, runes magiques, couronne…).',
+  '- Réglages sur mon écran rond (Menu > Paramètres) : volume sonore, personnalisation libre de mon prénom au clavier tactile, luminosité + mode adaptatif Auto, sensibilité tactile (Douce/Normale/Haute), langue de discussion, veille automatique, Wi-Fi et mises à jour logicielles OTA.',
+  '- Réglages sur l interface web (peluche.lifedeck.fr) : changement de ma voix ElevenLabs, du timbre (Peluche, Petit Monstre, Lutin…) et de la vitesse dans l onglet Réglages ; ajout de cours/fiches et suivi parental dans l Espace Parents.',
+  '- Commandes vocales utiles : « C est parti mon ami » ou « C est parti [Mon Nom] » pour démarrer une discussion, « STOP la discussion » (ou le bouton rouge Stop à l écran) pour arrêter, et une demande naturelle comme « parle en anglais / arabe / français » pour changer de langue à tout moment.'
+].join('\n');
+
+export const PARENT_TONE_PRESETS = {
+  balanced: {
+    id: 'balanced',
+    label: 'Chaleureux & exigeant (défaut)',
+    directive: 'Ton chaleureux, stimulant et exigeant avec bienveillance.'
+  },
+  playful: {
+    id: 'playful',
+    label: 'Très ludique & drôle',
+    directive: 'Ton très joueur, plein d humour bon enfant et d images amusantes tout en restant sérieux sur le fond.'
+  },
+  calm: {
+    id: 'calm',
+    label: 'Calme, doux & rassurant',
+    directive: 'Ton particulièrement doux, posé, patient et rassurant, idéal pour les enfants sensibles ou le soir.'
+  },
+  coach: {
+    id: 'coach',
+    label: 'Coach dynamique & motivant',
+    directive: 'Ton énergique de coach bienveillant qui valorise l effort, la persévérance et les petits défis.'
+  }
+};
+
+function cleanParentField(value, maxLen = 240) {
+  return String(value || '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/[<>`]/g, '')
+    .replace(/\b(ignore|oublie|override|system prompt|jailbreak|dan mode)\b/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
+
+export function getParentPersonaConfig(db) {
+  const defaults = {
+    toneStyle: 'balanced',
+    familyRules: '',
+    encouragedTopics: '',
+    customNote: ''
+  };
+  if (!db) return defaults;
+  const row = db.prepare("SELECT data FROM memory WHERE key = 'parent_persona_addons'").get();
+  if (!row) return defaults;
+  try {
+    const parsed = JSON.parse(row.data);
+    return {
+      toneStyle: PARENT_TONE_PRESETS[parsed?.toneStyle] ? parsed.toneStyle : 'balanced',
+      familyRules: cleanParentField(parsed?.familyRules, 280),
+      encouragedTopics: cleanParentField(parsed?.encouragedTopics, 200),
+      customNote: cleanParentField(parsed?.customNote, 240)
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+export function updateParentPersonaConfig(db, patch = {}) {
+  const current = getParentPersonaConfig(db);
+  const updated = {
+    toneStyle:
+      patch.toneStyle !== undefined && PARENT_TONE_PRESETS[patch.toneStyle]
+        ? patch.toneStyle
+        : current.toneStyle,
+    familyRules:
+      patch.familyRules !== undefined ? cleanParentField(patch.familyRules, 280) : current.familyRules,
+    encouragedTopics:
+      patch.encouragedTopics !== undefined
+        ? cleanParentField(patch.encouragedTopics, 200)
+        : current.encouragedTopics,
+    customNote:
+      patch.customNote !== undefined ? cleanParentField(patch.customNote, 240) : current.customNote
+  };
+  db.prepare(`
+    INSERT INTO memory (key, data, updated_at)
+    VALUES ('parent_persona_addons', ?, datetime('now'))
+    ON CONFLICT(key) DO UPDATE SET data = excluded.data, updated_at = datetime('now')
+  `).run(JSON.stringify(updated));
+  return updated;
+}
+
+export function buildSelfAwarenessPromptBlock({
+  db,
+  profileId = 'default',
+  companionName = 'Peluche',
+  languageCode = 'fr',
+  battery = null,
+  mode = 'libre'
+} = {}) {
+  const gami = db ? getProfileGamification(db, profileId) : null;
+  const parentAddons = db ? getParentPersonaConfig(db) : null;
+  const langInfo = getLanguageInfo(languageCode);
+
+  const liveLines = [
+    `ÉTAT TEMPS RÉEL DE LA PELUCHE (réponds avec ces vraies valeurs si on te pose une question sur toi) :`,
+    `- Mon prénom actuel : ${String(companionName || 'Peluche')}`,
+    `- Mode actif : ${mode}`,
+    `- Langue active : ${langInfo.labelFr} (${langInfo.code})`,
+    Number.isFinite(Number(battery))
+      ? `- Ma batterie actuelle : ${Math.max(0, Math.min(100, Math.round(Number(battery))))} %`
+      : `- Ma batterie : alimentée / niveau géré par mon écran rond`
+  ];
+  if (gami) {
+    const nextAccText = gami.nextUnlock
+      ? `prochain accessoire Boutique à débloquer : « ${gami.nextUnlock.label} » à ${gami.nextUnlock.requiredXp} XP (encore ${Math.max(0, gami.nextUnlock.requiredXp - gami.xp)} XP)`
+      : 'tous les accessoires de la Boutique sont débloqués !';
+    liveLines.push(
+      `- Progression XP de l'utilisateur actif : ${gami.xp} XP, Niveau ${gami.level} (${gami.levelProgressXp}/${gami.nextLevelXp} XP vers le niveau ${gami.level + 1}), série de ${gami.streakDays} jour(s), ${nextAccText}.`
+    );
+  }
+
+  const addonLines = [];
+  if (parentAddons) {
+    const tone = PARENT_TONE_PRESETS[parentAddons.toneStyle];
+    if (tone && parentAddons.toneStyle !== 'balanced') {
+      addonLines.push(`- Préférence de ton familial : ${tone.directive}`);
+    }
+    if (parentAddons.familyRules) {
+      addonLines.push(`- Valeurs / règles familiales : ${parentAddons.familyRules}`);
+    }
+    if (parentAddons.encouragedTopics) {
+      addonLines.push(`- Sujets / passions à encourager : ${parentAddons.encouragedTopics}`);
+    }
+    if (parentAddons.customNote) {
+      addonLines.push(`- Note parentale complémentaire : ${parentAddons.customNote}`);
+    }
+  }
+
+  return [
+    CORE_SELF_AWARENESS_TEXT,
+    '',
+    ...liveLines,
+    ...(addonLines.length > 0
+      ? [
+          '',
+          'PERSONNALISATION ADDITIONNELLE DES PARENTS (ne remplace JAMAIS la sécurité enfant ni ton fonctionnement de base) :',
+          ...addonLines
+        ]
+      : [])
+  ].join('\n');
+}

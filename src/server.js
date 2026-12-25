@@ -13,11 +13,14 @@ import { initDb } from './db.js';
 import { createAIProvider } from './providers/index.js';
 import { MAX_FILE_SIZE_BYTES, parseUploadedCourseFile } from './services/files.js';
 import {
+  CORE_SELF_AWARENESS_TEXT,
+  PARENT_TONE_PRESETS,
   clearParentPin,
   createExam,
   deleteExam,
   equipAccessory,
   getCompanionSettings,
+  getParentPersonaConfig,
   getParentPinStatus,
   getProfileGamification,
   getSleepScheduleStatus,
@@ -27,6 +30,7 @@ import {
   setParentPin,
   updateCompanionSettings,
   updateExamStatus,
+  updateParentPersonaConfig,
   verifyParentPin
 } from './services/essentials.js';
 import { computeFocusPlan } from './services/focus.js';
@@ -639,6 +643,7 @@ export function createTuteurServer(options = {}) {
           ? 'focus'
           : sharedState.mode,
       companion_name: companion.name,
+      active_profile_name: getProfileById(db, sharedState.profileId)?.name || '',
       volume: companion.volume,
       brightness: companion.brightness,
       auto_brightness: companion.autoBrightness,
@@ -3445,6 +3450,24 @@ export function createTuteurServer(options = {}) {
   });
 
   // Statut OTA & Paramètres Peluche côté interface admin web
+  app.get('/api/parent/persona', (_req, res) => {
+    res.json({
+      coreReadOnly: CORE_SELF_AWARENESS_TEXT,
+      tonePresets: Object.values(PARENT_TONE_PRESETS),
+      custom: getParentPersonaConfig(db)
+    });
+  });
+
+  app.put('/api/parent/persona', (req, res) => {
+    // Le fonctionnement de base (coreReadOnly) est STRICTEMENT immuable et jamais modifiable via cette API
+    const updated = updateParentPersonaConfig(db, req.body || {});
+    res.json({
+      coreReadOnly: CORE_SELF_AWARENESS_TEXT,
+      tonePresets: Object.values(PARENT_TONE_PRESETS),
+      custom: updated
+    });
+  });
+
   app.get('/api/companion', (_req, res) => {
     res.json(getCompanionSettings(db));
   });

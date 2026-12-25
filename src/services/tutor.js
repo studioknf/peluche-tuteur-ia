@@ -1,6 +1,7 @@
 import { performance } from 'node:perf_hooks';
 import { parseAgeYears } from './focus.js';
 import {
+  buildSelfAwarenessPromptBlock,
   detectLanguageSwitchRequest,
   getCompanionSettings,
   getLanguageInfo,
@@ -455,6 +456,7 @@ export function buildSystemPrompt({
   upcomingExams = [],
   companionName = 'Peluche',
   languageCode = 'fr',
+  selfAwarenessBlock = '',
   now = new Date()
 }) {
   const safeMode = normalizeMode(mode);
@@ -467,8 +469,13 @@ export function buildSystemPrompt({
     weekday: 'long',
     day: 'numeric',
     month: 'long',
-    year: 'numeric'
-  })}, ${nowDate.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`;
+    year: 'numeric',
+    timeZone: 'Europe/Paris'
+  })}, ${nowDate.toLocaleTimeString('fr-FR', {
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone: 'Europe/Paris'
+  })}`;
 
   const activeName = memory?.nom || activeProfile?.name || '';
   const otherNames = otherProfiles
@@ -705,8 +712,9 @@ export function buildSystemPrompt({
 
   return [
     'Tu es Peluche-Tuteur, un compagnon d étude vocal chaleureux, stimulant et exigeant embarqué dans une peluche (ESP32-S3).',
-    `DATE ET HEURE ACTUELLES : ${currentDateTimeFr} (ne dis JAMAIS que nous sommes en 2024 ou 2025 ; base-toi toujours sur cette date exacte).`,
+    `DATE ET HEURE ACTUELLES (heure de Paris) : ${currentDateTimeFr} (ne dis JAMAIS que nous sommes en 2024 ou 2025 ; base-toi toujours sur cette date et cette heure exactes).`,
     ...speakerIdentityLines,
+    selfAwarenessBlock ? `\n${selfAwarenessBlock}\n` : '',
     'MÉMOIRE LONGUE DE L INTERLOCUTEUR ACTIF (utilise-la activement pour personnaliser ton discours, tes exemples et tes conseils) :',
     memoryBlock,
     rulesText ? `Règles personnelles : ${rulesText}` : '',
@@ -1059,6 +1067,15 @@ export async function handleTutorTurn({
     languageChanged = getLanguageInfo(requestedLang);
   }
 
+  const selfAwarenessBlock = buildSelfAwarenessPromptBlock({
+    db,
+    profileId: activeProfileId,
+    companionName: companion.name,
+    languageCode: companion.language,
+    battery,
+    mode: safeMode
+  });
+
   const systemPrompt = buildSystemPrompt({
     mode: safeMode,
     context,
@@ -1075,6 +1092,7 @@ export async function handleTutorTurn({
     upcomingExams,
     companionName: companion.name,
     languageCode: companion.language,
+    selfAwarenessBlock,
     now
   });
 

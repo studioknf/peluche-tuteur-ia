@@ -510,7 +510,7 @@ export function createGeminiProvider({ apiKey, model = 'gemini-2.5-flash', timeo
 
       const namesHint =
         Array.isArray(knownNames) && knownNames.length > 0
-          ? ` Prénoms possibles dans la famille : ${knownNames.slice(0, 6).join(', ')}.`
+          ? ` Orthographe des prénoms de la famille (UNIQUEMENT si clairement prononcés de près, ne jamais inventer un prénom !) : ${knownNames.slice(0, 6).join(', ')}.`
           : '';
       const langNames = {
         fr: 'français',
@@ -535,9 +535,11 @@ export function createGeminiProvider({ apiKey, model = 'gemini-2.5-flash', timeo
               },
               {
                 text:
-                  `Transcris fidèlement exactement ce que dit l'utilisateur dans la langue réellement parlée (langue attendue : ${expectedLang}, sans traduire).${namesHint} ` +
-                  `Réponds UNIQUEMENT par la transcription brute (sans guillemets, sans commentaire, sans ponctuation superflue). ` +
-                  `Si c'est du silence, du bruit de fond ou inaudible, réponds strictement une chaîne vide.`
+                  `Transcris UNIQUEMENT la voix principale qui parle CLAIREMENT et de PRÈS au micro (langue attendue : ${expectedLang}, sans traduire).${namesHint} ` +
+                  `RÈGLES STRICTES : ` +
+                  `1) Ignore totalement les voix lointaines ou étouffées en arrière-plan (frères/sœurs qui parlent entre eux, parents au loin, TV). ` +
+                  `2) Réponds UNIQUEMENT par la transcription brute (sans guillemets, sans commentaire, SANS timestamp comme 00:01 ou 0:00 - 0:02). ` +
+                  `3) Si c'est du silence, du bruit de fond, une voix lointaine ou inaudible, réponds strictement une chaîne vide.`
               }
             ]
           }
@@ -553,6 +555,7 @@ export function createGeminiProvider({ apiKey, model = 'gemini-2.5-flash', timeo
       const cleaned = String(rawText || '')
         .replace(/^["«\s]+|["»\s]+$/g, '')
         .replace(/^\[?(silence|inaudible|bruit)\]?\.?$/i, '')
+        .replace(/^\d{1,2}:\d{2}(\s*[-–]\s*\d{1,2}:\d{2})?$/, '')
         .trim();
 
       return { text: cleaned, usage };

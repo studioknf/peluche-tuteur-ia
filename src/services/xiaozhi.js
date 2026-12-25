@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
+import { EFFECT_PITCH_RATE } from './tts.js';
 
 /**
  * ============================================================================
@@ -226,7 +227,7 @@ export function wrapXiaozhiBinary(opusFrame, protocolVersion = 1, timestampMs = 
 // ----------------------------------------------------------------------------
 export function convertAudioBufferToOpusFrames(
   audioBuffer,
-  { sampleRate = 24000, frameDurationMs = 60, bitrate = '24k', timeoutMs = 15000 } = {}
+  { sampleRate = 24000, frameDurationMs = 60, bitrate = '24k', pitchRate = 1.0, timeoutMs = 15000 } = {}
 ) {
   return new Promise((resolve, reject) => {
     if (!Buffer.isBuffer(audioBuffer) || audioBuffer.length === 0) {
@@ -234,12 +235,19 @@ export function convertAudioBufferToOpusFrames(
       return;
     }
 
+    const safePitch = Number.isFinite(Number(pitchRate))
+      ? Math.max(0.7, Math.min(1.5, Number(pitchRate)))
+      : 1.0;
+    const usePitchShift = Math.abs(safePitch - 1.0) >= 0.01;
+    const shiftedRate = Math.round(48000 * safePitch);
+
     const args = [
       '-hide_banner',
       '-loglevel',
       'error',
       '-i',
       'pipe:0',
+      ...(usePitchShift ? ['-af', `aresample=48000,asetrate=${shiftedRate},aresample=${sampleRate}`] : []),
       '-ac',
       '1',
       '-ar',
@@ -416,12 +424,39 @@ function normalizeVoiceCommand(text = '') {
     .trim();
 }
 
-export function isPhantomSttNoise(text = '') {
-  const norm = normalizeVoiceCommand(text);
+export function isPhantomSttNoise(text = '', knownNames = [], activeName = '') {
+  const raw = String(text || '').trim();
+  // Hallucinations de timestamps Gemini Audio ("00:01", "0:00 - 0:02", "[00:03]")
+  if (/^\[?\d{1,2}:\d{2}(\s*[-–—]\s*\d{1,2}:\d{2})?\]?$/.test(raw)) return true;
+
+  const norm = normalizeVoiceCommand(raw);
   if (!norm || norm.length < 2) return true;
   if (/^(silence|bruit|rien|aucun|merci|sous titrage|sous titres|music|musique|applaudissements|hm+|uh+|euh+|ah+|oh+)$/.test(norm)) {
     return true;
   }
+
+  const words = norm.split(' ').filter(Boolean);
+  const normKnown = (Array.isArray(knownNames) ? knownNames : [])
+    .map((n) => normalizeVoiceCommand(n))
+    .filter((n) => n && n.length >= 2);
+  const normActive = normalizeVoiceCommand(activeName);
+
+  // 1) Prénom isolé seul ("Wissem", "Jessim", "Milhan") -> quasi toujours une hallucination STT ou un frère qui appelle au loin
+  if (words.length === 1 && normKnown.includes(words[0])) {
+    return true;
+  }
+
+  // 2) Interpellation courte adressée à un AUTRE membre de la fratrie en arrière-plan (ex: "Continue Jessim", "Viens Milhan")
+  //    sans intention explicite de changer de profil ("je m'appelle", "c'est", "passe à", "profil")
+  if (words.length <= 3 && normActive) {
+    const otherFamilyNames = normKnown.filter((n) => n !== normActive);
+    const mentionsOtherSibling = otherFamilyNames.some((n) => words.includes(n));
+    const isIntentionalSwitch = /\b(m appelle|appelle|c est|je suis|passe|change|profil|bonjour|salut|coucou)\b/.test(norm);
+    if (mentionsOtherSibling && !isIntentionalSwitch) {
+      return true;
+    }
+  }
+
   return false;
 }
 
@@ -456,7 +491,8 @@ const MIN_UTTERANCE_FRAMES = 5; // ~300ms min pour éviter les faux déclencheme
 const VAD_CHUNK_FRAMES = 5; // ~300ms par fenêtre d'analyse RMS
 const DEFAULT_SILENCE_AUTO_SEND_MS = 2200; // envoi auto après 2,2 s de silence réel après parole
 const NO_SPEECH_TIMEOUT_MS = 6500; // retour calme en idle si l'enfant a tapé sans parler
-const SPEECH_RMS_MIN = 440; // seuil RMS anti-bruit ambiant (évite les faux monologues)
+const SPEECH_RMS_MIN = 780; // seuil RMS proximité : capte l'enfant qui parle à la peluche, ignore les voix lointaines de la pièce !
+const SPEECH_RMS_CLOSE_PEAK = 1250; // pic fort permettant les réponses ultra-courtes d'un mot ("oui", "PIB") de près
 
 export function attachXiaozhiConnection({
   ws,
@@ -592,12 +628,16 @@ export function attachXiaozhiConnection({
     try {
       if (ttsProvider?.isConfigured) {
         const ttsCfg = typeof getTtsConfig === 'function' ? getTtsConfig() : {};
+        const activeEffect = strict ? 'normal' : (ttsCfg.effect || 'peluche');
+        const activeSpeed = Number.isFinite(Number(ttsCfg.speed)) ? Number(ttsCfg.speed) : 0.9;
+        const pitchRate = strict ? 1.0 : (EFFECT_PITCH_RATE[activeEffect] || 1.0);
+
         const synth = await ttsProvider.synthesize({
           text: cleanText,
           voiceId: ttsCfg.voiceId,
           emotion,
-          effect: 'normal', // vitesse naturelle sur ESP32 (pas de pitch-shift navigateur)
-          speed: ttsCfg.speed ?? 0.95,
+          effect: activeEffect,
+          speed: activeSpeed,
           lowBattery,
           strict,
           language
@@ -607,7 +647,8 @@ export function attachXiaozhiConnection({
 
         const opusFrames = await audioConverter(synth.buffer, {
           sampleRate: state.serverSampleRate,
-          frameDurationMs: state.frameDurationMs
+          frameDurationMs: state.frameDurationMs,
+          pitchRate
         });
 
         const pacingMs = Math.max(20, state.frameDurationMs - 6);
@@ -675,8 +716,9 @@ export function attachXiaozhiConnection({
         language: activeLanguage
       });
 
+      const activeProfileName = String(syncBefore?.active_profile_name || '');
       const transcript = String(sttRes?.text || '').trim();
-      if (!transcript || isPhantomSttNoise(transcript) || ws.readyState !== 1) {
+      if (!transcript || isPhantomSttNoise(transcript, knownNames, activeProfileName) || ws.readyState !== 1) {
         onEmotionChange?.('idle');
         sendPelucheSync({ emotion: 'idle', listen_countdown_ms: 0 });
         sendJson({ type: 'llm', emotion: 'neutral', text: '🙂' });
@@ -758,13 +800,13 @@ export function attachXiaozhiConnection({
       if (!state.listening || state.processing || state.speaking || rms === null || !Number.isFinite(rms)) return;
 
       const now = Date.now();
-      const speechThreshold = Math.max(SPEECH_RMS_MIN, state.noiseFloor * 2.1);
+      const speechThreshold = Math.max(SPEECH_RMS_MIN, state.noiseFloor * 2.5);
 
       if (rms >= speechThreshold) {
         state.consecutiveSpeechChunks += 1;
         state.lastVoiceFrameAt = now;
-        // Exige une vraie parole soutenue (anti-claquement/bruit ambiant), tout en restant réactif
-        if (state.consecutiveSpeechChunks >= 1) {
+        // Exige une voix proche et soutenue (2 fenêtres consécutives OU pic proche fort) -> ignore les discussions de fond de la pièce !
+        if (state.consecutiveSpeechChunks >= 2 || rms >= SPEECH_RMS_CLOSE_PEAK) {
           state.hasVoiceEnergy = true;
         }
         if (state.countdownActive) {
@@ -774,8 +816,8 @@ export function attachXiaozhiConnection({
       } else {
         state.consecutiveSpeechChunks = 0;
         // Calibre en douceur le bruit ambiant de la pièce quand personne ne parle
-        if (!state.hasVoiceEnergy && state.noiseSamples < 10) {
-          state.noiseFloor = Math.min(450, Math.round(state.noiseFloor * 0.75 + rms * 0.25));
+        if (!state.hasVoiceEnergy && state.noiseSamples < 12) {
+          state.noiseFloor = Math.min(600, Math.round(state.noiseFloor * 0.75 + rms * 0.25));
           state.noiseSamples += 1;
         }
 

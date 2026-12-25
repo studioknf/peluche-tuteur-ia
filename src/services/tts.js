@@ -16,7 +16,7 @@ const VALID_VOICE_EFFECTS = new Set(['normal', 'peluche', 'monstre', 'mini_monst
 
 // Facteur de lecture utilisé côté client pour décaler le pitch (preservesPitch=false).
 // On compense automatiquement la vitesse ElevenLabs par 1/facteur pour garder un débit calme et naturel !
-const EFFECT_PITCH_RATE = {
+export const EFFECT_PITCH_RATE = {
   normal: 1.0,
   peluche: 1.13,
   monstre: 1.22,
