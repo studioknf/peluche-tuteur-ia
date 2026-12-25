@@ -5500,13 +5500,14 @@
           }
         } else {
           if (Math.hypot(x - 180, y - 180) <= 180) {
-            // Clic sur le bouton rouge "■ Stop" remonté (y=260..308) -> coupe la discussion immédiatement
+            // Clic sur le bouton rouge "■ Stop" remonté (y=260..308) -> coupe la discussion et la voix NET immédiatement !
             if ((appState.discussionActive || appState.mic.active || appState.tts.speaking) && x >= 112 && x <= 248 && y >= 258 && y <= 310) {
               appState.discussionActive = false;
-              if (typeof stopSpeaking === 'function') stopSpeaking();
+              stopCurrentTts();
               if (appState.mic.active && typeof stopHandsFreeMic === 'function') stopHandsFreeMic(false);
               setLocalEmotion('idle');
-              appendChat('system', '⏹️ Discussion arrêtée.');
+              sendWs({ type: 'stop_discussion' });
+              appendChat('system', '⏹️ Discussion arrêtée net.');
               return;
             }
             if (appState.pomodoro.active && appState.pomodoro.phase === 'waiting_resume') {
@@ -5783,6 +5784,13 @@
           if (msg.gamification && (!msg.profileId || msg.profileId === appState.activeProfileId)) {
             renderGamification(msg.gamification);
           }
+          break;
+
+        case 'stop_discussion':
+          appState.discussionActive = false;
+          stopCurrentTts();
+          if (appState.mic.active && typeof stopHandsFreeMic === 'function') stopHandsFreeMic(false);
+          setLocalEmotion('idle');
           break;
 
         case 'companion_updated':

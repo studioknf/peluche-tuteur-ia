@@ -721,6 +721,7 @@ export function createTuteurServer(options = {}) {
           sharedState.boss.active = false;
           sharedState.raid.active = false;
           sharedState.emotion = 'idle';
+          broadcast({ type: 'stop_discussion', source: 'esp32_stop' });
           broadcast({
             type: 'state_sync',
             mode: sharedState.mode,
@@ -914,6 +915,7 @@ export function createTuteurServer(options = {}) {
       }
     });
     ws.sendPelucheSync = handle.sendPelucheSync;
+    ws._pelucheSession = handle;
   });
 
   // --- Gestion des connexions WebSocket (/ws) ---
@@ -1078,6 +1080,24 @@ export function createTuteurServer(options = {}) {
             source: clientId,
             ts: Date.now()
           });
+          break;
+        }
+
+        case 'stop_discussion': {
+          sharedState.strict = false;
+          sharedState.boss.active = false;
+          sharedState.raid.active = false;
+          sharedState.emotion = 'idle';
+          for (const client of xiaozhiWss.clients) {
+            if (client.readyState === WebSocket.OPEN && client._pelucheSession) {
+              client._pelucheSession.state.discussionActive = false;
+              client._pelucheSession.state.lastStopDiscussionAt = Date.now();
+              client._pelucheSession.abortCurrentTts();
+              client._pelucheSession.sendPelucheSync({ discussion_active: false, emotion: 'idle', listen_countdown_ms: 0 });
+            }
+          }
+          broadcast({ type: 'stop_discussion', source: clientId });
+          broadcast({ type: 'state_sync', mode: sharedState.mode, emotion: 'idle', strict: false, source: clientId });
           break;
         }
 

@@ -548,7 +548,9 @@ export function attachXiaozhiConnection({
     silenceTimer: null,
     processing: false,
     speaking: false,
-    abortTts: false
+    abortTts: false,
+    ttsStopSent: false,
+    ttsSleepCancel: null
   };
 
   function sendJson(obj) {
@@ -618,6 +620,15 @@ export function attachXiaozhiConnection({
 
   function abortCurrentTts() {
     state.abortTts = true;
+    if (typeof state.ttsSleepCancel === 'function') {
+      const fn = state.ttsSleepCancel;
+      state.ttsSleepCancel = null;
+      fn();
+    }
+    if (state.speaking && !state.ttsStopSent) {
+      state.ttsStopSent = true;
+      sendJson({ type: 'tts', state: 'stop' });
+    }
   }
 
   async function streamOpusReply(
@@ -636,6 +647,7 @@ export function attachXiaozhiConnection({
 
     state.speaking = true;
     state.abortTts = false;
+    state.ttsStopSent = false;
 
     try {
       if (ttsProvider?.isConfigured) {
@@ -680,7 +692,16 @@ export function attachXiaozhiConnection({
             const targetElapsed = (i - 2) * pacingMs;
             const waitMs = targetElapsed - (Date.now() - startTs);
             if (waitMs > 4) {
-              await new Promise((r) => setTimeout(r, waitMs));
+              await new Promise((r) => {
+                const t = setTimeout(() => {
+                  state.ttsSleepCancel = null;
+                  r();
+                }, waitMs);
+                state.ttsSleepCancel = () => {
+                  clearTimeout(t);
+                  r();
+                };
+              });
             }
           }
         }
@@ -689,7 +710,11 @@ export function attachXiaozhiConnection({
       console.error(`[Xiaozhi ${deviceId}] Erreur synthèse/encodage TTS Opus:`, err.message);
     } finally {
       state.speaking = false;
-      sendJson({ type: 'tts', state: 'stop' });
+      state.ttsSleepCancel = null;
+      if (!state.ttsStopSent) {
+        state.ttsStopSent = true;
+        sendJson({ type: 'tts', state: 'stop' });
+      }
     }
   }
 
@@ -1069,5 +1094,5 @@ export function attachXiaozhiConnection({
     state.audioFrames = [];
   });
 
-  return { state, streamOpusReply, sendPelucheSync };
+  return { state, streamOpusReply, sendPelucheSync, abortCurrentTts };
 }

@@ -2109,10 +2109,21 @@ private:
     }
 
     void ScheduleStopChat(bool abort_speaking) {
-        Application::GetInstance().Schedule([abort_speaking]() {
+        int restore_vol = volume_;
+        Application::GetInstance().Schedule([abort_speaking, restore_vol]() {
             auto& app = Application::GetInstance();
-            if (abort_speaking) app.AbortSpeaking(kAbortReasonNone);
-            if (app.GetDeviceState() == kDeviceStateListening) {
+            auto* codec = Board::GetInstance().GetAudioCodec();
+            if (abort_speaking) {
+                // Arrêt NET immédiat (< 10 ms) : coupe le haut-parleur + vide la file audio Opus/PCM + stoppe TTS serveur !
+                if (codec) codec->EnableOutput(false);
+                app.AbortSpeaking(kAbortReasonNone);
+                app.GetAudioService().ResetDecoder();
+                app.SetDeviceState(kDeviceStateIdle);
+                if (codec) {
+                    codec->SetOutputVolume(restore_vol);
+                    codec->EnableOutput(true);
+                }
+            } else if (app.GetDeviceState() == kDeviceStateListening) {
                 app.StopListening();
             }
         });
