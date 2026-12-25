@@ -495,9 +495,13 @@ export function matchesStopDiscussionPhrase(text = '') {
 // 6. GESTIONNAIRE DE SESSION WEBSOCKET XIAOZHI-ESP32 (/ws-xiaozhi)
 // ----------------------------------------------------------------------------
 const MAX_UTTERANCE_FRAMES = 320; // ~19s max @ 60ms/frame (anti-fuite RAM)
+const WAKE_MAX_FRAMES = 65; // ~3,9s max pour une phrase code ("Bonjour [Nom]" / "C'est parti mon ami") -> zéro attente 20s !
+const PRE_SPEECH_RING_FRAMES = 8; // ~480ms de pré-buffer avant la voix en veille passive -> audio ultra-court & Gemini STT < 400ms !
 const MIN_UTTERANCE_FRAMES = 5; // ~300ms min pour éviter les faux déclenchements
-const VAD_CHUNK_FRAMES = 5; // ~300ms par fenêtre d'analyse RMS
+const VAD_CHUNK_FRAMES = 5; // ~300ms par fenêtre d'analyse RMS (mode discussion)
+const WAKE_VAD_CHUNK_FRAMES = 3; // ~180ms par fenêtre en veille passive -> détection quasi instantanée !
 const DEFAULT_SILENCE_AUTO_SEND_MS = 2200; // envoi auto après 2,2 s de silence réel après parole
+const WAKE_SILENCE_AUTO_SEND_MS = 650; // 0,65 s de silence suffit pour valider une phrase code !
 const NO_SPEECH_TIMEOUT_MS = 6500; // retour calme en idle si l'enfant a tapé sans parler
 const SPEECH_RMS_MIN = 780; // seuil RMS proximité : capte l'enfant qui parle à la peluche, ignore les voix lointaines de la pièce !
 const SPEECH_RMS_CLOSE_PEAK = 1250; // pic fort permettant les réponses ultra-courtes d'un mot ("oui", "PIB") de près
@@ -780,7 +784,7 @@ export function attachXiaozhiConnection({
           sendJson({ type: 'stt', text: transcript });
           sendPelucheSync({ discussion_active: true, emotion: 'happy', listen_countdown_ms: 0 });
           onEmotionChange?.('happy');
-          await streamOpusReply("C'est parti mon ami ! Je t'écoute !", 'happy');
+          await streamOpusReply("C'est parti, je t'écoute !", 'happy');
           return;
         }
         // Sinon : 100 % MUET (zéro flash écran, zéro monologue, zéro token LLM !)
@@ -854,26 +858,30 @@ export function attachXiaozhiConnection({
       if (rms >= speechThreshold) {
         state.consecutiveSpeechChunks += 1;
         state.lastVoiceFrameAt = now;
-        // Exige une voix proche et soutenue (2 fenêtres consécutives OU pic proche fort) -> ignore les discussions de fond de la pièce !
+        // En veille passive (fenêtres 180 ms), 1 fenêtre forte ou 2 fenêtres consécutives déclenchent tout de suite la capture phrase code !
         if (state.consecutiveSpeechChunks >= 2 || rms >= SPEECH_RMS_CLOSE_PEAK) {
           state.hasVoiceEnergy = true;
         }
         if (state.countdownActive) {
           state.countdownActive = false;
-          sendPelucheSync({ emotion: 'listening', listen_countdown_ms: 0 });
+          if (state.discussionActive) {
+            sendPelucheSync({ emotion: 'listening', listen_countdown_ms: 0 });
+          }
         }
       } else {
         state.consecutiveSpeechChunks = 0;
         // Calibre en douceur le bruit ambiant de la pièce quand personne ne parle
         if (!state.hasVoiceEnergy && state.noiseSamples < 12) {
-          state.noiseFloor = Math.min(600, Math.round(state.noiseFloor * 0.75 + rms * 0.25));
+          state.noiseFloor = Math.min(480, Math.round(state.noiseFloor * 0.75 + rms * 0.25));
           state.noiseSamples += 1;
         }
 
         if (state.hasVoiceEnergy) {
           const silentMs = now - state.lastVoiceFrameAt;
-          // En veille vocale passive (!discussionActive), détecte la phrase code plus vite (1,1 s de silence)
-          const effectiveSilenceMs = state.discussionActive ? silenceAutoSendMs : Math.min(silenceAutoSendMs, 1100);
+          // En veille vocale passive (!discussionActive), 650 ms de silence suffisent -> activation quasi immédiate (~1 s) !
+          const effectiveSilenceMs = state.discussionActive
+            ? silenceAutoSendMs
+            : Math.min(silenceAutoSendMs, WAKE_SILENCE_AUTO_SEND_MS);
           const remainingMs = Math.max(0, effectiveSilenceMs - silentMs);
           if (remainingMs <= 0) {
             await finalizeUtterance();
@@ -894,7 +902,6 @@ export function attachXiaozhiConnection({
             onEmotionChange?.('idle');
             sendPelucheSync({ emotion: 'idle', listen_countdown_ms: 0 });
           } else {
-            // En veille passive silencieuse, repart simplement sur une fenêtre fraîche
             state.listenStartedAt = now;
           }
         }
@@ -927,19 +934,29 @@ export function attachXiaozhiConnection({
         }
       }
 
-      if (state.audioFrames.length < MAX_UTTERANCE_FRAMES) {
+      const activeMaxFrames = state.discussionActive ? MAX_UTTERANCE_FRAMES : WAKE_MAX_FRAMES;
+      if (!state.discussionActive && !state.hasVoiceEnergy && state.listenMode !== 'manual') {
+        // Ring-buffer pré-parole ultra-court (480 ms) en veille passive -> évite d'envoyer 10 s de silence à Gemini !
+        state.audioFrames.push(payload);
+        if (state.audioFrames.length > PRE_SPEECH_RING_FRAMES) {
+          state.audioFrames.shift();
+        }
+      } else if (state.audioFrames.length < activeMaxFrames) {
         state.audioFrames.push(payload);
       }
 
       if (state.listenMode !== 'manual') {
+        const chunkTrigger = state.discussionActive ? VAD_CHUNK_FRAMES : WAKE_VAD_CHUNK_FRAMES;
         state.vadPendingFrames.push(payload);
-        if (state.vadPendingFrames.length >= VAD_CHUNK_FRAMES && !state.vadRunning) {
+        if (state.vadPendingFrames.length >= chunkTrigger && !state.vadRunning) {
           const chunk = state.vadPendingFrames.splice(0, state.vadPendingFrames.length);
           evaluateVadChunk(chunk);
         }
       }
 
-      if (state.audioFrames.length >= MAX_UTTERANCE_FRAMES) {
+      if (state.hasVoiceEnergy && state.audioFrames.length >= activeMaxFrames) {
+        await finalizeUtterance();
+      } else if (state.discussionActive && state.audioFrames.length >= MAX_UTTERANCE_FRAMES) {
         await finalizeUtterance();
       }
       return;

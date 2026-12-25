@@ -615,6 +615,17 @@ export function buildSelfAwarenessPromptBlock({
 // ----------------------------------------------------------------------------
 // 7. MODE COURS DE LANGUE ADAPTATIF (CECRL A0..B2, VITESSE TTS & CONSOLIDATION SQLITE)
 // ----------------------------------------------------------------------------
+export const LANGUAGE_CORE_THEMES = [
+  { id: 'greetings', title: 'Salutations & politesse', examples: 'bonjour, bonsoir, merci, s il te plaît, au revoir, excuse-moi, comment ça va ?' },
+  { id: 'intro', title: 'Se présenter', examples: 'je m appelle..., j ai ... ans, j habite en France, j aime..., enchanté' },
+  { id: 'survival', title: 'Phrases types & survie', examples: 'je ne comprends pas, peux-tu répéter ?, comment dit-on... ?, où est... ?, combien ça coûte ?' },
+  { id: 'numbers_time', title: 'Nombres, heure & jours', examples: 'compter 1-20, quelle heure est-il ?, aujourd hui, demain, jours de la semaine' },
+  { id: 'daily_family', title: 'Famille, maison & quotidien', examples: 'papa, maman, frère, sœur, école, jouer, manger, dormir, maison' },
+  { id: 'food', title: 'Nourriture & commander', examples: 'eau, pain, j ai faim/soif, je voudrais..., c est délicieux' },
+  { id: 'travel_weather', title: 'Directions, voyage & météo', examples: 'à gauche, à droite, tout droit, il fait beau/froid, hôtel, gare' },
+  { id: 'core_verbs', title: 'Verbes clés & raconter sa journée', examples: 'être, avoir, aller, vouloir, pouvoir, faire + parce que, mais, ensuite' }
+];
+
 export const LANGUAGE_COURSE_LEVELS = {
   A0: {
     code: 'A0',

@@ -1925,8 +1925,8 @@ private:
                 EnterAutoSleep();
                 return;
             }
-            // Réveil vocal mains-libres ("C'est parti mon ami" / "Bonjour [Nom]") tant que la peluche est éveillée !
-            if ((tick_ % 75) == 0 && wifi_connected_ && !discussion_active_ && overlay_ == ActiveOverlay::None &&
+            // Réveil vocal mains-libres ("C'est parti mon ami" / "Bonjour [Nom]") réarmé chaque seconde tant que la peluche est éveillée !
+            if (wifi_connected_ && !discussion_active_ && overlay_ == ActiveOverlay::None &&
                 !persistent_notice && now_ms >= passive_wake_resume_at_ms_) {
                 ScheduleStartChat();
             }

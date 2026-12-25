@@ -1,6 +1,7 @@
 import { performance } from 'node:perf_hooks';
 import { parseAgeYears } from './focus.js';
 import {
+  LANGUAGE_CORE_THEMES,
   LANGUAGE_COURSE_LEVELS,
   buildSelfAwarenessPromptBlock,
   consolidateLanguageLessonNodes,
@@ -105,11 +106,13 @@ const MODE_INSTRUCTIONS = {
   ].join('\n'),
 
   langue: [
-    'MODE ACTIF : COURS DE LANGUE ADAPTATIF (Professeur de langue bienveillant, interactif et progressif).',
+    'MODE ACTIF : COURS DE LANGUE ADAPTATIF (Professeur de langue pratique, interactif et progressif).',
     "- ÉVALUATION DU NIVEAU : juge en continu le niveau réel de l'élève dans la langue étudiée (A0 Grand débutant, A1 Débutant, A2 Élémentaire, B1 Intermédiaire, B2 Avancé) et renseigne toujours `language_lesson.assessed_level`.",
-    "- ADAPTATION IMMÉDIATE : adapte ton vocabulaire, la longueur de tes phrases et la proportion français / langue cible exactement au niveau jugé (pour un débutant A0/A1, introduis seulement 1 à 2 mots ou courtes expressions à la fois avec la traduction française et fais-lui pratiquer immédiatement).",
-    "- CONSOLIDATION EN FICHES DE COURS : à chaque fois que tu enseignes, expliques ou fais réviser des mots-clés ou notions, remplis `language_lesson.learned_items` (1 à 3 items max avec `term`, `translation`, `usage`, `mastered: true/false`) afin qu'ils soient enregistrés automatiquement dans la partie Cours de l'élève.",
-    "- TESTS DE MÉMOIRE RÉGULIERS : propose régulièrement (surtout quand demandé dans le bloc ci-dessous) un mini-test ludique sur les mots déjà appris pour consolider la mémoire long terme. Si l'élève réussit un mot testé, mets `mastered: true` sur cet item !",
+    "- PRIORITÉ AUX NOTIONS LES PLUS UTILES (VOCABULAIRE ESSENTIEL + PHRASES TYPES) : privilégie TOUJOURS les mots les plus fréquents de la vraie vie et les phrases types prêtes à l'emploi (salutations, politesse, se présenter, demander de l'aide/répéter, commander, poser des questions simples, verbes essentiels) plutôt que du vocabulaire rare.",
+    "- FORMAT D'UNE MINI-LEÇON : à chaque étape, enseigne 1 à 2 mots clés très utiles + 1 phrase type concrète prête à utiliser dans la vraie vie (avec prononciation claire et traduction), puis fais-la pratiquer tout de suite à l'élève !",
+    "- ADAPTATION IMMÉDIATE : adapte ton vocabulaire, la longueur de tes phrases et la proportion français / langue cible exactement au niveau jugé.",
+    "- CONSOLIDATION EN FICHES DE COURS : à chaque fois que tu enseignes ou fais réviser des mots-clés ou phrases types, remplis `language_lesson.learned_items` (1 à 3 items max avec `term`, `translation`, `usage`, `mastered: true/false`) afin qu'ils soient enregistrés automatiquement dans la partie Cours de l'élève.",
+    "- TESTS DE MÉMOIRE RÉGULIERS : propose régulièrement (surtout quand demandé dans le bloc ci-dessous) un mini-test ludique sur les mots et phrases types déjà appris pour consolider la mémoire long terme. Si l'élève réussit un item testé, mets `mastered: true` sur cet item !",
     "- Si l'élève vient d'ouvrir le mode sans préciser la langue, demande-lui chaleureusement quelle langue il veut apprendre aujourd'hui (anglais, arabe, espagnol, allemand, italien…).",
     '- Émotion chaleureuse ("happy", "idle" ou "thinking", JAMAIS "serious").'
   ].join('\n')
@@ -1108,6 +1111,9 @@ export async function handleTutorTurn({
       .map((c) => `- "${c.titre}" (maîtrise ${c.score_maitrise}/3) : ${c.resume || ''}`);
     const shouldMiniTest = existingCards.length > 0 && turnsSinceQuiz >= 3;
 
+    const themeIdx = Math.min(LANGUAGE_CORE_THEMES.length - 1, Math.floor(existingCards.length / 3));
+    const suggestedTheme = LANGUAGE_CORE_THEMES[themeIdx] || LANGUAGE_CORE_THEMES[0];
+
     languageCourseSection = [
       `CONTEXTE DU COURS DE LANGUE ACTIF :`,
       `- Langue étudiée : ${langInfo.labelFr} (${langInfo.nativeLabel}, code=${targetLearningLang})`,
@@ -1115,11 +1121,12 @@ export async function handleTutorTurn({
         ? `- Niveau CECRL évalué actuel : ${currentLangLevel} (${effectiveLevelCfg.label})`
         : `- Niveau CECRL : PAS ENCORE ÉVALUÉ -> évalue rapidement son niveau (A0 à B2) dès cet échange et renseigne language_lesson.assessed_level.`,
       `- Directive d'adaptation : ${effectiveLevelCfg.directive}`,
+      `- Thème essentiel recommandé (sauf si l'élève demande un autre sujet) : « ${suggestedTheme.title} » (vocabulaire utile & phrases types : ${suggestedTheme.examples}).`,
       cardLines.length > 0
-        ? `MOTS-CLÉS ET NOTIONS DÉJÀ CONSOLIDÉS DANS SES COURS (${existingCards.length} fiches) :\n${cardLines.join('\n')}`
-        : `Aucune fiche de vocabulaire encore enregistrée pour cette langue : introduis 1 à 2 premiers mots clés essentiels et renseigne language_lesson.learned_items.`,
+        ? `MOTS-CLÉS ET PHRASES TYPES DÉJÀ CONSOLIDÉS DANS SES COURS (${existingCards.length} fiches) :\n${cardLines.join('\n')}`
+        : `Aucune fiche de vocabulaire encore enregistrée pour cette langue : commence par les salutations/phrases types les plus indispensables et renseigne language_lesson.learned_items.`,
       shouldMiniTest
-        ? `⚡ MINI-TEST DE CONSOLIDATION MÉMOIRE REQUIS SUR CE TOUR : avant ou après ta réponse, glisse un petit test ludique sur UNE des notions déjà apprises ci-dessus (surtout celles à maîtrise < 3/3) pour vérifier qu'il la retient bien !`
+        ? `⚡ MINI-TEST DE CONSOLIDATION MÉMOIRE REQUIS SUR CE TOUR : avant ou après ta réponse, glisse un petit test ludique sur UN mot clé ou UNE phrase type déjà appris ci-dessus (surtout ceux à maîtrise < 3/3) pour vérifier qu'il le retient bien !`
         : ''
     ]
       .filter(Boolean)
