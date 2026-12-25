@@ -578,7 +578,7 @@ export function attachXiaozhiConnection({
       auto_brightness: Boolean(override.auto_brightness ?? base.auto_brightness ?? true),
       touch_sensitivity: Number(override.touch_sensitivity ?? base.touch_sensitivity ?? 2),
       language: String(override.language ?? base.language ?? 'fr'),
-      auto_sleep_min: Number(override.auto_sleep_min ?? base.auto_sleep_min ?? 5),
+      auto_sleep_min: Number(override.auto_sleep_min ?? base.auto_sleep_min ?? 3),
       accessory: override.accessory ?? base.accessory ?? 'none',
       xp: Number(override.xp ?? base.xp ?? 0),
       level: Number(override.level ?? base.level ?? 1),

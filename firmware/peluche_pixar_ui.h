@@ -7,6 +7,7 @@
 
 #include <cJSON.h>
 #include <esp_app_desc.h>
+#include <esp_lcd_panel_ops.h>
 #include <lvgl.h>
 #include <algorithm>
 #include <cctype>
@@ -64,7 +65,8 @@ public:
     PeluchePixarDisplay(esp_lcd_panel_io_handle_t panel_io, esp_lcd_panel_handle_t panel,
                         int width, int height, int offset_x, int offset_y,
                         bool mirror_x, bool mirror_y, bool swap_xy)
-        : SpiLcdDisplay(panel_io, panel, width, height, offset_x, offset_y, mirror_x, mirror_y, swap_xy) {}
+        : SpiLcdDisplay(panel_io, panel, width, height, offset_x, offset_y, mirror_x, mirror_y, swap_xy),
+          lcd_panel_(panel) {}
 
     ~PeluchePixarDisplay() override {
         if (anim_timer_) {
@@ -188,7 +190,7 @@ public:
                 UpdateMenuStatusBar();
                 return;
             }
-            last_user_interaction_ms_ = now_ms;
+            // Note : on NE réinitialise PAS last_user_interaction_ms_ sur Listening -> sinon la veille auto ne se déclenche jamais si on quitte la pièce en mode discussion !
             if (!(emotion_ == Emotion::Thinking && now_ms < thinking_guard_until_ms_)) {
                 if (emotion_ != Emotion::Listening) {
                     emotion_ = Emotion::Listening;
@@ -291,8 +293,9 @@ private:
     int volume_ = 55; // Volume doux par défaut (fini le haut-parleur à 100 % !)
     int brightness_ = 80; // Luminosité manuelle (15..100%)
     bool auto_brightness_ = true; // Luminosité adaptative (heure locale + éco-inactivité)
+    esp_lcd_panel_handle_t lcd_panel_ = nullptr;
     int touch_sensitivity_ = 2; // 1 = Douce, 2 = Normale, 3 = Haute (bornes sûres)
-    int auto_sleep_min_ = 5; // 0 = désactivé, sinon minutes d'inactivité avant mise en veille auto
+    int auto_sleep_min_ = 3; // 0 = désactivé, 3 / 6 / 15 min avant extinction matérielle de l'écran
     bool sleeping_ = false;
     bool woke_on_this_press_ = false;
     int last_applied_brightness_ = -1;
@@ -470,8 +473,7 @@ private:
     lv_obj_t* settings_touch_lbl_ = nullptr;
     lv_obj_t* settings_lang_label_ = nullptr;
     lv_obj_t* settings_wifi_label_ = nullptr;
-    lv_obj_t* settings_sleep_btn_ = nullptr;
-    lv_obj_t* settings_sleep_lbl_ = nullptr;
+    lv_obj_t* settings_sleep_btns_[4] = {nullptr, nullptr, nullptr, nullptr}; // 3m, 6m, 15m, Off
     lv_obj_t* settings_model_label_ = nullptr;
     lv_obj_t* settings_ver_label_ = nullptr;
     lv_obj_t* settings_ota_btn_ = nullptr;
@@ -1301,7 +1303,7 @@ private:
         lv_obj_add_flag(settings_page_2_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(settings_page_2_, LV_OBJ_FLAG_CLICKABLE);
 
-        lv_obj_t* wifi_card = MakeBox(settings_page_2_, 54, 52, 252, 54, 0x1C1C1E, 18);
+        lv_obj_t* wifi_card = MakeBox(settings_page_2_, 54, 48, 252, 46, 0x1C1C1E, 16);
         lv_obj_set_style_border_width(wifi_card, 1, 0);
         lv_obj_set_style_border_color(wifi_card, lv_color_hex(0x38383C), 0);
         settings_wifi_label_ = lv_label_create(wifi_card);
@@ -1309,7 +1311,7 @@ private:
         lv_label_set_text(settings_wifi_label_, "Wi-Fi : Connecte");
         lv_obj_align(settings_wifi_label_, LV_ALIGN_LEFT_MID, 14, 0);
 
-        MakePillButton(wifi_card, 152, 10, 88, 34, 0x0A84FF, "Config", 0xFFFFFF, [](lv_event_t* e) {
+        MakePillButton(wifi_card, 158, 8, 82, 30, 0x0A84FF, "Config", 0xFFFFFF, [](lv_event_t* e) {
             auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
             self->CloseOverlay();
             self->ShowSystemNotice("Mode Wi-Fi active (192.168.4.1)", 0);
@@ -1318,35 +1320,46 @@ private:
             });
         }, this);
 
-        lv_obj_t* sleep_card = MakeBox(settings_page_2_, 54, 112, 252, 48, 0x1C1C1E, 18);
+        // Carte Veille Automatique : choix direct 1 clic (3 min / 6 min / 15 min / Off)
+        lv_obj_t* sleep_card = MakeBox(settings_page_2_, 54, 100, 252, 66, 0x1C1C1E, 16);
         lv_obj_set_style_border_width(sleep_card, 1, 0);
         lv_obj_set_style_border_color(sleep_card, lv_color_hex(0x38383C), 0);
         lv_obj_t* sleep_hdr = lv_label_create(sleep_card);
-        lv_obj_set_style_text_color(sleep_hdr, lv_color_hex(0xEBEBF5), 0);
-        lv_label_set_text(sleep_hdr, "Veille auto");
-        lv_obj_align(sleep_hdr, LV_ALIGN_LEFT_MID, 14, 0);
+        lv_obj_set_style_text_color(sleep_hdr, lv_color_hex(0xAEAEB2), 0);
+        lv_label_set_text(sleep_hdr, "Veille auto ecran");
+        lv_obj_align(sleep_hdr, LV_ALIGN_TOP_MID, 0, 5);
 
-        settings_sleep_btn_ = MakePillButton(sleep_card, 140, 8, 100, 32, 0x5E5CE6, "5 min", 0xFFFFFF, [](lv_event_t* e) {
-            auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
-            self->CycleAutoSleep();
-        }, this);
-        settings_sleep_lbl_ = lv_obj_get_child(settings_sleep_btn_, 0);
+        static const char* kSleepLabels[4] = {"3 min", "6 min", "15 m", "Off"};
+        static const int kSleepXs[4] = {10, 70, 130, 190};
+        for (int i = 0; i < 4; ++i) {
+            settings_sleep_btns_[i] = MakePillButton(sleep_card, kSleepXs[i], 28, 54, 30, 0x2C2C2E, kSleepLabels[i], 0xFFFFFF, [](lv_event_t* e) {
+                auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
+                lv_obj_t* tgt = static_cast<lv_obj_t*>(lv_event_get_target(e));
+                static const int kVals[4] = {3, 6, 15, 0};
+                for (int k = 0; k < 4; ++k) {
+                    if (self->settings_sleep_btns_[k] == tgt) {
+                        self->SetAutoSleepMinutes(kVals[k]);
+                        break;
+                    }
+                }
+            }, this);
+        }
 
-        lv_obj_t* ota_card = MakeBox(settings_page_2_, 54, 166, 252, 98, 0x1C1C1E, 18);
+        lv_obj_t* ota_card = MakeBox(settings_page_2_, 54, 172, 252, 92, 0x1C1C1E, 16);
         lv_obj_set_style_border_width(ota_card, 1, 0);
         lv_obj_set_style_border_color(ota_card, lv_color_hex(0x38383C), 0);
 
         settings_model_label_ = lv_label_create(ota_card);
         lv_obj_set_style_text_color(settings_model_label_, lv_color_hex(0xAEAEB2), 0);
         lv_label_set_text(settings_model_label_, "Waveshare 1.85\" ESP32-S3");
-        lv_obj_align(settings_model_label_, LV_ALIGN_TOP_MID, 0, 6);
+        lv_obj_align(settings_model_label_, LV_ALIGN_TOP_MID, 0, 5);
 
         settings_ver_label_ = lv_label_create(ota_card);
         lv_obj_set_style_text_color(settings_ver_label_, lv_color_hex(0xFFFFFF), 0);
         lv_label_set_text(settings_ver_label_, "Logiciel : v2.6.0");
-        lv_obj_align(settings_ver_label_, LV_ALIGN_TOP_MID, 0, 26);
+        lv_obj_align(settings_ver_label_, LV_ALIGN_TOP_MID, 0, 24);
 
-        settings_ota_btn_ = MakePillButton(ota_card, 32, 54, 188, 34, 0x0A84FF, "Rechercher MAJ", 0xFFFFFF, [](lv_event_t* e) {
+        settings_ota_btn_ = MakePillButton(ota_card, 32, 50, 188, 34, 0x0A84FF, "Rechercher MAJ", 0xFFFFFF, [](lv_event_t* e) {
             auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
             self->HandleOtaButtonClick();
         }, this);
@@ -2232,8 +2245,10 @@ private:
         HideSystemNotice();
         sleeping_ = true;
         if (sleep_cover_) lv_obj_remove_flag(sleep_cover_, LV_OBJ_FLAG_HIDDEN);
+        // Extinction MATÉRIELLE complète : rétroéclairage PWM = 0 % + panneau ST77916 OFF (zéro lueur, économie batterie max !)
         auto* bl = Board::GetInstance().GetBacklight();
         if (bl) bl->SetBrightness(0);
+        if (lcd_panel_) esp_lcd_panel_disp_on_off(lcd_panel_, false);
         last_applied_brightness_ = 0;
         // Ralentit la boucle LVGL à 2 FPS (500 ms) pendant la veille -> économie maximale de batterie !
         if (anim_timer_) lv_timer_set_period(anim_timer_, 500);
@@ -2245,6 +2260,7 @@ private:
         last_user_interaction_ms_ = lv_tick_get();
         passive_wake_resume_at_ms_ = lv_tick_get() + 1200;
         if (sleep_cover_) lv_obj_add_flag(sleep_cover_, LV_OBJ_FLAG_HIDDEN);
+        if (lcd_panel_) esp_lcd_panel_disp_on_off(lcd_panel_, true);
         if (anim_timer_) lv_timer_set_period(anim_timer_, 40);
         last_applied_brightness_ = -1;
         ApplyBrightnessToHardware(false);
@@ -2486,15 +2502,10 @@ private:
         return "Francais";
     }
 
-    void CycleAutoSleep() {
+    void SetAutoSleepMinutes(int mins) {
         last_overlay_activity_ms_ = lv_tick_get();
         last_user_interaction_ms_ = lv_tick_get();
-        static const int kPresets[6] = {0, 1, 2, 5, 10, 15};
-        int idx = 3; // 5 min par défaut
-        for (int i = 0; i < 6; ++i) {
-            if (auto_sleep_min_ == kPresets[i]) { idx = i; break; }
-        }
-        auto_sleep_min_ = kPresets[(idx + 1) % 6];
+        auto_sleep_min_ = std::max(0, std::min(60, mins));
         char json[96];
         std::snprintf(json, sizeof(json), "{\"peluche_action\":\"set_auto_sleep\",\"auto_sleep_min\":%d}", auto_sleep_min_);
         ScheduleMcp(std::string(json));
@@ -2546,15 +2557,12 @@ private:
         lv_label_set_text(settings_wifi_label_, wifi_connected_ ? "Wi-Fi : Connecte" : "Wi-Fi : Hors ligne");
         lv_obj_set_style_text_color(settings_wifi_label_, lv_color_hex(wifi_connected_ ? 0x30D158 : 0xFF453A), 0);
 
-        if (settings_sleep_lbl_ && settings_sleep_btn_) {
-            if (auto_sleep_min_ <= 0) {
-                lv_label_set_text(settings_sleep_lbl_, "Desactivee");
-                lv_obj_set_style_bg_color(settings_sleep_btn_, lv_color_hex(0x3A3A3C), 0);
-            } else {
-                std::snprintf(buf, sizeof(buf), "%d min", auto_sleep_min_);
-                lv_label_set_text(settings_sleep_lbl_, buf);
-                lv_obj_set_style_bg_color(settings_sleep_btn_, lv_color_hex(0x5E5CE6), 0);
-            }
+        static const int kSleepVals[4] = {3, 6, 15, 0};
+        for (int i = 0; i < 4; ++i) {
+            if (!settings_sleep_btns_[i]) continue;
+            bool selected = (auto_sleep_min_ == kSleepVals[i]);
+            uint32_t bg = selected ? (kSleepVals[i] == 0 ? 0xFF453A : 0x5E5CE6) : 0x2C2C2E;
+            lv_obj_set_style_bg_color(settings_sleep_btns_[i], lv_color_hex(bg), 0);
         }
 
         const esp_app_desc_t* desc = esp_app_get_description();

@@ -1875,12 +1875,10 @@
             <div>
               <span class="section-label">💤 Mise en veille automatique (inactivité)</span>
               <select id="companionAutoSleepSelect">
-                <option value="0">Désactivée (toujours éveillée)</option>
-                <option value="1">Après 1 minute (test rapide)</option>
-                <option value="2">Après 2 minutes</option>
-                <option value="5" selected>Après 5 minutes (recommandé)</option>
-                <option value="10">Après 10 minutes</option>
+                <option value="3" selected>Après 3 minutes (recommandé)</option>
+                <option value="6">Après 6 minutes</option>
                 <option value="15">Après 15 minutes</option>
+                <option value="0">Désactivée (toujours éveillée)</option>
               </select>
             </div>
           </section>
@@ -2166,7 +2164,7 @@
         autoBrightness: true,
         touchSensitivity: 2,
         language: 'fr',
-        autoSleepMinutes: 5
+        autoSleepMinutes: 3
       },
       ota: {
         available: false,
@@ -4589,52 +4587,59 @@
           ctx.fillText(lbl, bx + 19, 253);
         }
       } else {
-        // Page 3/3 : Wi-Fi + Veille auto + Mise à jour logicielle & Modèle
-        drawWatchTileCard(54, 58, 252, 60, 18, appState.connected ? '#30d158' : '#ff453a', false);
+        // Page 3/3 : Wi-Fi + Veille auto (3m / 6m / 15m / Off) + Mise à jour logicielle & Modèle
+        drawWatchTileCard(54, 48, 252, 46, 16, appState.connected ? '#30d158' : '#ff453a', false);
         ctx.textAlign = 'left';
         ctx.fillStyle = appState.connected ? '#30d158' : '#ff453a';
-        ctx.font = `600 12.5px ${SF_FONT}`;
-        ctx.fillText(appState.connected ? 'Wi-Fi : Connecté' : 'Wi-Fi : Hors ligne', 68, 88);
-        ctx.fillStyle = '#0a84ff';
-        drawRoundedRect(206, 71, 88, 34, 17);
-        ctx.fill();
-        ctx.textAlign = 'center';
-        ctx.fillStyle = '#ffffff';
         ctx.font = `600 12px ${SF_FONT}`;
-        ctx.fillText('Config', 250, 88.5);
-
-        // Veille automatique
-        drawWatchTileCard(54, 124, 252, 52, 18, '#5e5ce6', false);
-        ctx.textAlign = 'left';
-        ctx.fillStyle = '#ebebf5';
-        ctx.font = `600 12.5px ${SF_FONT}`;
-        ctx.fillText('💤 Veille auto', 68, 150);
-        const sleepMin = Number(appState.companion.autoSleepMinutes || 0);
-        ctx.fillStyle = sleepMin > 0 ? '#5e5ce6' : '#3a3a3c';
-        drawRoundedRect(194, 134, 100, 32, 16);
+        ctx.fillText(appState.connected ? 'Wi-Fi : Connecté' : 'Wi-Fi : Hors ligne', 68, 71);
+        ctx.fillStyle = '#0a84ff';
+        drawRoundedRect(212, 56, 82, 30, 15);
         ctx.fill();
         ctx.textAlign = 'center';
         ctx.fillStyle = '#ffffff';
         ctx.font = `600 11.5px ${SF_FONT}`;
-        ctx.fillText(sleepMin > 0 ? `${sleepMin} min` : 'Désactivée', 244, 150.5);
+        ctx.fillText('Config', 253, 71.5);
 
-        drawWatchTileCard(54, 182, 252, 108, 18, '#0a84ff', false);
+        // Veille automatique : 4 pilules directes 3 min / 6 min / 15 m / Off
+        drawWatchTileCard(54, 100, 252, 66, 16, '#5e5ce6', false);
         ctx.fillStyle = '#aeaeb2';
-        ctx.font = `500 11px ${SF_FONT}`;
-        ctx.fillText('Waveshare 1.85" ESP32-S3', 180, 198);
+        ctx.font = `600 10.5px ${SF_FONT}`;
+        ctx.fillText('💤 Veille auto écran', 180, 113);
+        const sleepMin = Number(appState.companion.autoSleepMinutes ?? 3);
+        const sleepPills = [
+          { val: 3, lbl: '3 min', x: 64 },
+          { val: 6, lbl: '6 min', x: 124 },
+          { val: 15, lbl: '15 m', x: 184 },
+          { val: 0, lbl: 'Off', x: 244 }
+        ];
+        for (const p of sleepPills) {
+          const isSel = sleepMin === p.val;
+          ctx.fillStyle = isSel ? (p.val === 0 ? '#ff453a' : '#5e5ce6') : '#2c2c2e';
+          drawRoundedRect(p.x, 128, 54, 30, 15);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.font = `600 11px ${SF_FONT}`;
+          ctx.fillText(p.lbl, p.x + 27, 143.5);
+        }
+
+        drawWatchTileCard(54, 172, 252, 92, 16, '#0a84ff', false);
+        ctx.fillStyle = '#aeaeb2';
+        ctx.font = `500 10.5px ${SF_FONT}`;
+        ctx.fillText('Waveshare 1.85" ESP32-S3', 180, 186);
         ctx.fillStyle = '#ffffff';
-        ctx.font = `600 12.5px ${SF_FONT}`;
+        ctx.font = `600 12px ${SF_FONT}`;
         const verTxt = appState.ota.available && appState.ota.version
           ? `OTA prête : v${appState.ota.version}`
           : 'Logiciel : À jour';
-        ctx.fillText(verTxt, 180, 219);
+        ctx.fillText(verTxt, 180, 205);
 
         ctx.fillStyle = appState.ota.available ? '#30d158' : '#0a84ff';
-        drawRoundedRect(86, 242, 188, 36, 18);
+        drawRoundedRect(86, 222, 188, 34, 17);
         ctx.fill();
         ctx.fillStyle = '#ffffff';
-        ctx.font = `600 12.5px ${SF_FONT}`;
-        ctx.fillText(appState.ota.available ? `Installer v${appState.ota.version}` : 'Rechercher MAJ', 180, 260.5);
+        ctx.font = `600 12px ${SF_FONT}`;
+        ctx.fillText(appState.ota.available ? `Installer v${appState.ota.version}` : 'Rechercher MAJ', 180, 239.5);
       }
 
       drawSideChevrons(true, true, 174);
@@ -5430,19 +5435,25 @@
                 }
               }
             } else {
-              if (x >= 200 && x <= 300 && y >= 66 && y <= 112) {
+              if (x >= 204 && x <= 300 && y >= 50 && y <= 92) {
                 appendChat('system', '📶 Sur la peluche physique ESP32, ce bouton ouvre le portail Wi-Fi 192.168.4.1.');
                 return;
               }
-              if (x >= 188 && x <= 300 && y >= 128 && y <= 172) {
-                const presets = [0, 1, 2, 5, 10, 15];
-                const cur = Number(appState.companion.autoSleepMinutes || 0);
-                const idx = presets.indexOf(cur);
-                const next = presets[(idx >= 0 ? idx + 1 : 3) % presets.length];
-                saveCompanionPatch({ autoSleepMinutes: next });
-                return;
+              if (y >= 122 && y <= 164) {
+                const pills = [
+                  { val: 3, x: 64 },
+                  { val: 6, x: 124 },
+                  { val: 15, x: 184 },
+                  { val: 0, x: 244 }
+                ];
+                for (const p of pills) {
+                  if (x >= p.x - 2 && x <= p.x + 56) {
+                    saveCompanionPatch({ autoSleepMinutes: p.val });
+                    return;
+                  }
+                }
               }
-              if (x >= 80 && x <= 280 && y >= 236 && y <= 284) {
+              if (x >= 80 && x <= 280 && y >= 216 && y <= 262) {
                 loadCompanionAndOta();
                 appendChat('system', appState.ota.available
                   ? `🔄 Firmware OTA v${appState.ota.version} prêt sur le serveur (redémarrez l'ESP32 ou cliquez Installer sur son écran).`

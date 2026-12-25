@@ -380,7 +380,7 @@ export function getCompanionSettings(db) {
     autoBrightness: true,
     touchSensitivity: 2, // 1 = Douce, 2 = Normale, 3 = Haute
     language: 'fr',
-    autoSleepMinutes: 5 // 0 = désactivé, sinon 1..60 min avant mise en veille automatique
+    autoSleepMinutes: 3 // 0 = désactivé, 3 / 6 / 15 min par défaut avant extinction auto de l'écran
   };
   if (!row) return defaults;
   try {
@@ -401,7 +401,7 @@ export function getCompanionSettings(db) {
       autoBrightness: parsed?.autoBrightness !== undefined ? Boolean(parsed.autoBrightness) : true,
       touchSensitivity: Number.isFinite(rawTouch) ? Math.max(1, Math.min(3, Math.round(rawTouch))) : 2,
       language: normalizeLanguageCode(parsed?.language || 'fr'),
-      autoSleepMinutes: Number.isFinite(rawSleep) ? Math.max(0, Math.min(60, Math.round(rawSleep))) : 5
+      autoSleepMinutes: Number.isFinite(rawSleep) ? Math.max(0, Math.min(60, Math.round(rawSleep))) : 3
     };
   } catch {
     return defaults;
