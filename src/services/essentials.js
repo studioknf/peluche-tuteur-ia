@@ -611,3 +611,194 @@ export function buildSelfAwarenessPromptBlock({
       : [])
   ].join('\n');
 }
+
+// ----------------------------------------------------------------------------
+// 7. MODE COURS DE LANGUE ADAPTATIF (CECRL A0..B2, VITESSE TTS & CONSOLIDATION SQLITE)
+// ----------------------------------------------------------------------------
+export const LANGUAGE_COURSE_LEVELS = {
+  A0: {
+    code: 'A0',
+    label: 'Grand débutant',
+    ttsSpeed: 0.78,
+    directive:
+      'Niveau A0 (Grand débutant) : parle à 80 % en français et introduis seulement 1 à 2 mots ou expressions très simples dans la langue cible, avec prononciation phonétique claire et rythme très lent.'
+  },
+  A1: {
+    code: 'A1',
+    label: 'Débutant',
+    ttsSpeed: 0.83,
+    directive:
+      'Niveau A1 (Débutant) : utilise des phrases très courtes (4-7 mots) dans la langue cible, accompagnées de traductions/explications chaleureuses en français (environ 50 % langue cible / 50 % français).'
+  },
+  A2: {
+    code: 'A2',
+    label: 'Élémentaire',
+    ttsSpeed: 0.88,
+    directive:
+      'Niveau A2 (Élémentaire) : parle principalement (75 %) dans la langue cible avec du vocabulaire du quotidien, en donnant un coup de pouce en français seulement sur les mots nouveaux.'
+  },
+  B1: {
+    code: 'B1',
+    label: 'Intermédiaire',
+    ttsSpeed: 0.94,
+    directive:
+      'Niveau B1 (Intermédiaire) : mène presque toute la conversation (90 %) dans la langue cible, corrige doucement les erreurs de grammaire et introduis des expressions idiomatiques utiles.'
+  },
+  B2: {
+    code: 'B2',
+    label: 'Avancé',
+    ttsSpeed: 1.0,
+    directive:
+      'Niveau B2 (Avancé) : échange 100 % naturel dans la langue cible avec un vocabulaire nuancé, des débats stimulants et des reformulations élégantes.'
+  }
+};
+
+export function normalizeCefrLevel(level) {
+  const clean = String(level || '').trim().toUpperCase();
+  return LANGUAGE_COURSE_LEVELS[clean] ? clean : null;
+}
+
+export function detectTargetLearningLanguage(text = '') {
+  const norm = String(text || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  if (/\b(anglais|english)\b/.test(norm)) return 'en';
+  if (/\b(arabe|arabic|arabi)\b/.test(norm)) return 'ar';
+  if (/\b(espagnol|espanol|spanish)\b/.test(norm)) return 'es';
+  if (/\b(allemand|deutsch|german)\b/.test(norm)) return 'de';
+  if (/\b(italien|italiano|italian)\b/.test(norm)) return 'it';
+  return null;
+}
+
+export function getLanguageCourseState(db, profileId = 'default') {
+  const pid = String(profileId || 'default');
+  const key = `lang_course:${pid}`;
+  const defaults = { activeTarget: 'en', languages: {} };
+  if (!db) return defaults;
+  const row = db.prepare('SELECT data FROM memory WHERE key = ?').get(key);
+  if (!row) return defaults;
+  try {
+    const parsed = JSON.parse(row.data);
+    return {
+      activeTarget: SUPPORTED_LANGUAGES[parsed?.activeTarget] ? parsed.activeTarget : 'en',
+      languages: parsed?.languages && typeof parsed.languages === 'object' ? parsed.languages : {}
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+export function saveLanguageCourseState(db, profileId = 'default', state = {}) {
+  if (!db) return state;
+  const pid = String(profileId || 'default');
+  const key = `lang_course:${pid}`;
+  const payload = {
+    activeTarget: SUPPORTED_LANGUAGES[state.activeTarget] ? state.activeTarget : 'en',
+    languages: state.languages && typeof state.languages === 'object' ? state.languages : {}
+  };
+  db.prepare(`
+    INSERT INTO memory (key, data, updated_at)
+    VALUES (?, ?, datetime('now'))
+    ON CONFLICT(key) DO UPDATE SET data = excluded.data, updated_at = datetime('now')
+  `).run(key, JSON.stringify(payload));
+  return payload;
+}
+
+export function getLanguageCourseRootId(profileId, langCode) {
+  const pid = String(profileId || 'default').replace(/[^a-z0-9_-]/gi, '').slice(0, 24) || 'default';
+  const code = normalizeLanguageCode(langCode);
+  return `cours_langue_${code}_${pid}`;
+}
+
+export function listLanguageCourseCards(db, profileId = 'default', langCode = 'en') {
+  if (!db) return [];
+  const rootId = getLanguageCourseRootId(profileId, langCode);
+  return db
+    .prepare(`
+      SELECT n.*
+      FROM nodes n
+      JOIN edges e ON e.source_id = n.id
+      WHERE e.target_id = ? AND n.profile_id = ?
+      ORDER BY n.score_maitrise ASC, n.last_seen ASC
+    `)
+    .all(rootId, String(profileId || 'default'));
+}
+
+/**
+ * Consolide automatiquement les mots-clés / notions apprises en mode Cours de Langue
+ * directement dans la partie Cours (tables SQLite nodes & edges) du profil enfant actif.
+ */
+export function consolidateLanguageLessonNodes(db, { profileId = 'default', langCode = 'en', level = 'A1', learnedItems = [] } = {}) {
+  if (!db || !Array.isArray(learnedItems) || learnedItems.length === 0) return [];
+  const pid = String(profileId || 'default');
+  const code = normalizeLanguageCode(langCode);
+  const langInfo = getLanguageInfo(code);
+  const safeLevel = normalizeCefrLevel(level) || 'A1';
+  const rootId = getLanguageCourseRootId(pid, code);
+  const rootTitle = `Cours de ${langInfo.labelFr} (${safeLevel})`;
+  const rootResume = `Vocabulaire, expressions et notions consolidées en ${langInfo.labelFr} (niveau ${safeLevel}).`;
+
+  const existingRoot = db.prepare('SELECT id FROM nodes WHERE id = ?').get(rootId);
+  if (existingRoot) {
+    db.prepare("UPDATE nodes SET titre = ?, resume = ?, last_seen = datetime('now') WHERE id = ?").run(
+      rootTitle,
+      rootResume,
+      rootId
+    );
+  } else {
+    db.prepare(`
+      INSERT INTO nodes (id, titre, resume, type, score_maitrise, profile_id, last_seen)
+      VALUES (?, ?, ?, 'cours', 1, ?, datetime('now'))
+    `).run(rootId, rootTitle, rootResume, pid);
+  }
+
+  const savedIds = [];
+  for (const raw of learnedItems.slice(0, 4)) {
+    const term = String(raw?.term || '').trim().slice(0, 70);
+    const translation = String(raw?.translation || '').trim().slice(0, 80);
+    const usage = String(raw?.usage || '').trim().slice(0, 140);
+    if (!term) continue;
+
+    const slug = term
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_|_$/g, '')
+      .slice(0, 32);
+    const nodeId = `lang_${code}_${slug || Math.abs(term.split('').reduce((a, c) => a * 31 + c.charCodeAt(0), 7))}_${pid.slice(0, 8)}`;
+    const titre = translation ? `${term} — ${translation}` : term;
+    const resume = [
+      translation ? `Sens : ${translation}.` : '',
+      usage ? `Exemple : ${usage}` : `Notion de ${langInfo.labelFr} (${safeLevel}).`
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .slice(0, 240);
+
+    const existing = db.prepare('SELECT id, score_maitrise FROM nodes WHERE id = ?').get(nodeId);
+    if (existing) {
+      const nextScore = raw?.mastered ? Math.min(3, Number(existing.score_maitrise || 0) + 1) : Number(existing.score_maitrise || 1);
+      db.prepare("UPDATE nodes SET titre = ?, resume = ?, score_maitrise = ?, last_seen = datetime('now') WHERE id = ?").run(
+        titre,
+        resume,
+        nextScore,
+        nodeId
+      );
+    } else {
+      const initScore = raw?.mastered ? 2 : 1;
+      db.prepare(`
+        INSERT INTO nodes (id, titre, resume, type, score_maitrise, profile_id, last_seen)
+        VALUES (?, ?, ?, 'notion', ?, ?, datetime('now'))
+      `).run(nodeId, titre, resume, initScore, pid);
+    }
+
+    db.prepare(`
+      INSERT OR IGNORE INTO edges (source_id, target_id, relation)
+      VALUES (?, ?, 'sous_tache_de')
+    `).run(nodeId, rootId);
+    savedIds.push(nodeId);
+  }
+  return savedIds;
+}

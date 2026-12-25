@@ -308,7 +308,17 @@ def build_watch_icons():
     d.ellipse((cx - 16, cy - 16, cx + 16, cy + 16), fill=(118, 118, 122, 255))
     icons["ico_settings"] = im.resize((44, 44), Image.Resampling.LANCZOS)
 
-    # 9 & 10. Wi-Fi ON (vert/blanc) & Wi-Fi OFF (gris + barre rouge Apple)
+    # 10. Cours de Langue (globe terrestre blanc sur dégradé turquoise Apple WatchOS)
+    im = _make_glossy_circle((50, 215, 220), (10, 132, 180))
+    d = ImageDraw.Draw(im)
+    d.ellipse((46, 46, 130, 130), outline=W, width=9)
+    d.ellipse((66, 46, 110, 130), outline=W, width=7)
+    d.line([(48, 88), (128, 88)], fill=W, width=8)
+    d.arc((50, 54, 126, 86), start=15, end=165, fill=W, width=6)
+    d.arc((50, 90, 126, 122), start=195, end=345, fill=W, width=6)
+    icons["ico_langue"] = im.resize((44, 44), Image.Resampling.LANCZOS)
+
+    # 11 & 12. Wi-Fi ON (vert/blanc) & Wi-Fi OFF (gris + barre rouge Apple)
     def make_wifi(connected: bool):
         w, h = 28 * S, 22 * S
         wi = Image.new("RGBA", (w, h), (0, 0, 0, 0))

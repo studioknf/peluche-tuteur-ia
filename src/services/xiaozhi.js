@@ -463,12 +463,20 @@ export function isPhantomSttNoise(text = '', knownNames = [], activeName = '') {
 export function matchesWakeDiscussionPhrase(text = '', companionName = '') {
   const norm = normalizeVoiceCommand(text);
   if (!norm) return false;
-  if (/\bc\s*est\s+parti\s+(mon\s+ami|mon\s+pote|les\s+amis|l\s+ami)\b/.test(norm)) return true;
+  // 1) "C'est parti mon ami" / "C'est parti les amis" / "C'est parti [Nom]"
+  if (/\bc\s*est\s+parti\s+(mon\s+ami|mon\s+pote|les\s+amis|l\s+ami|la\s+peluche)\b/.test(norm)) return true;
   if (/\b(demarre|lance|active|ouvre)\s+(la\s+|le\s+)?discussion\b/.test(norm)) return true;
+  // 2) "Bonjour [Nom]" / "Salut [Nom]" / "Coucou [Nom]" / "Hey [Nom]" / "Dis [Nom]" / "C'est parti [Nom]"
   const cleanName = normalizeVoiceCommand(companionName);
   if (cleanName && cleanName.length >= 2) {
     const escaped = cleanName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     if (new RegExp(`\\bc\\s*est\\s+parti\\s+${escaped}\\b`).test(norm)) return true;
+    if (new RegExp(`\\b(bonjour|salut|coucou|bonsoir|hey|he|dis|allo|hello|ok)\\s+${escaped}\\b`).test(norm)) {
+      return true;
+    }
+    if (new RegExp(`^${escaped}\\s+(bonjour|salut|coucou|c\\s*est\\s+parti|reveille|ecoute)`).test(norm)) {
+      return true;
+    }
   }
   return false;
 }
@@ -612,7 +620,11 @@ export function attachXiaozhiConnection({
     state.abortTts = true;
   }
 
-  async function streamOpusReply(replyText, emotion = 'idle', { strict = false, lowBattery = false, language = 'fr' } = {}) {
+  async function streamOpusReply(
+    replyText,
+    emotion = 'idle',
+    { strict = false, lowBattery = false, language = 'fr', speedOverride = null } = {}
+  ) {
     const cleanText = String(replyText || '').trim();
     if (!cleanText || ws.readyState !== 1) return;
 
@@ -629,7 +641,11 @@ export function attachXiaozhiConnection({
       if (ttsProvider?.isConfigured) {
         const ttsCfg = typeof getTtsConfig === 'function' ? getTtsConfig() : {};
         const activeEffect = strict ? 'normal' : (ttsCfg.effect || 'peluche');
-        const activeSpeed = Number.isFinite(Number(ttsCfg.speed)) ? Number(ttsCfg.speed) : 0.9;
+        const configuredSpeed = Number.isFinite(Number(ttsCfg.speed)) && Number(ttsCfg.speed) > 0 ? Number(ttsCfg.speed) : 0.9;
+        const activeSpeed =
+          speedOverride !== null && speedOverride !== undefined && Number.isFinite(Number(speedOverride)) && Number(speedOverride) > 0
+            ? Number(speedOverride)
+            : configuredSpeed;
         const pitchRate = strict ? 1.0 : (EFFECT_PITCH_RATE[activeEffect] || 1.0);
 
         const synth = await ttsProvider.synthesize({
@@ -686,7 +702,7 @@ export function attachXiaozhiConnection({
     resetListeningCapture();
 
     if (state.processing || frames.length < MIN_UTTERANCE_FRAMES) {
-      if (!state.processing) {
+      if (!state.processing && state.discussionActive) {
         onEmotionChange?.('idle');
         sendPelucheSync({ emotion: 'idle', listen_countdown_ms: 0 });
       }
@@ -694,10 +710,13 @@ export function attachXiaozhiConnection({
     }
 
     state.processing = true;
-    // Passage immédiat en mode Réflexion (yeux violets + 3 orbes) sur le simulateur ET l'ESP32-S3 !
-    onEmotionChange?.('thinking');
-    sendPelucheSync({ emotion: 'thinking', listen_countdown_ms: 0 });
-    sendJson({ type: 'llm', emotion: 'thinking', text: '🤔' });
+    // En discussion active : passage immédiat en mode Réflexion (yeux violets + 3 orbes).
+    // En veille vocale passive (!discussionActive) : AUCUN flash violet/cyan sur l'écran tant que la phrase code n'est pas confirmée !
+    if (state.discussionActive) {
+      onEmotionChange?.('thinking');
+      sendPelucheSync({ emotion: 'thinking', listen_countdown_ms: 0 });
+      sendJson({ type: 'llm', emotion: 'thinking', text: '🤔' });
+    }
 
     try {
       const oggBuffer = packOpusFramesToOgg(frames, {
@@ -708,27 +727,50 @@ export function attachXiaozhiConnection({
 
       const syncBefore = typeof getSyncState === 'function' ? getSyncState({ includeCourses: false, req }) : {};
       const activeLanguage = String(syncBefore?.language || 'fr');
+      const companionName = String(syncBefore?.companion_name || 'Peluche');
       const knownNames = typeof getKnownProfileNames === 'function' ? getKnownProfileNames() : [];
       const sttRes = await provider.transcribeAudio({
         buffer: oggBuffer,
         mimeType: 'audio/ogg',
-        knownNames,
-        language: activeLanguage
+        knownNames: [companionName, ...knownNames].filter(Boolean),
+        language: state.discussionActive ? activeLanguage : 'fr'
       });
 
       const activeProfileName = String(syncBefore?.active_profile_name || '');
       const transcript = String(sttRes?.text || '').trim();
-      if (!transcript || isPhantomSttNoise(transcript, knownNames, activeProfileName) || ws.readyState !== 1) {
+      if (!transcript || ws.readyState !== 1) {
+        if (state.discussionActive) {
+          onEmotionChange?.('idle');
+          sendPelucheSync({ emotion: 'idle', listen_countdown_ms: 0 });
+          sendJson({ type: 'llm', emotion: 'neutral', text: '🙂' });
+        }
+        return;
+      }
+
+      // 1. Veille silencieuse : vérifie la phrase code AVANT isPhantomSttNoise pour ne jamais rater "Bonjour Kibo" / "C'est parti mon ami" !
+      if (!state.discussionActive) {
+        if (matchesWakeDiscussionPhrase(transcript, companionName)) {
+          state.discussionActive = true;
+          state.wakeListenUntil = 0;
+          sendJson({ type: 'stt', text: transcript });
+          sendPelucheSync({ discussion_active: true, emotion: 'happy', listen_countdown_ms: 0 });
+          onEmotionChange?.('happy');
+          await streamOpusReply("C'est parti mon ami ! Je t'écoute !", 'happy');
+          return;
+        }
+        // Sinon : 100 % MUET (zéro flash écran, zéro monologue, zéro token LLM !)
+        state.wakeListenUntil = 0;
+        return;
+      }
+
+      if (isPhantomSttNoise(transcript, knownNames, activeProfileName)) {
         onEmotionChange?.('idle');
         sendPelucheSync({ emotion: 'idle', listen_countdown_ms: 0 });
         sendJson({ type: 'llm', emotion: 'neutral', text: '🙂' });
         return;
       }
 
-      const syncSnapshot = typeof getSyncState === 'function' ? getSyncState({ includeCourses: false, req }) : {};
-      const companionName = String(syncSnapshot?.companion_name || 'Peluche');
-
-      // 1. Phrase code d'arrêt : "STOP la/le discussion" -> coupe immédiatement (0 token LLM !)
+      // 2. Phrase code d'arrêt : "STOP la/le discussion" -> coupe immédiatement (0 token LLM !)
       if (matchesStopDiscussionPhrase(transcript)) {
         state.discussionActive = false;
         state.wakeListenUntil = 0;
@@ -742,25 +784,6 @@ export function attachXiaozhiConnection({
         return;
       }
 
-      // 2. Veille silencieuse : si la discussion n'est PAS activée, seule la phrase code "C'est parti mon ami" débloque !
-      if (!state.discussionActive) {
-        if (matchesWakeDiscussionPhrase(transcript, companionName)) {
-          state.discussionActive = true;
-          state.wakeListenUntil = 0;
-          sendJson({ type: 'stt', text: transcript });
-          sendPelucheSync({ discussion_active: true, emotion: 'happy', listen_countdown_ms: 0 });
-          onEmotionChange?.('happy');
-          await streamOpusReply("C'est parti mon ami ! Je t'écoute !", 'happy');
-          return;
-        }
-        // Sinon : 100 % MUET (jamais de monologue, 0 token dépensé !)
-        state.wakeListenUntil = 0;
-        onEmotionChange?.('idle');
-        sendPelucheSync({ discussion_active: false, emotion: 'idle', listen_countdown_ms: 0 });
-        sendJson({ type: 'llm', emotion: 'neutral', text: '🙂' });
-        return;
-      }
-
       sendJson({ type: 'stt', text: transcript });
 
       const reply = await onUserTranscript(transcript, { deviceId: state.deviceId, sessionId: state.sessionId });
@@ -768,7 +791,8 @@ export function attachXiaozhiConnection({
         await streamOpusReply(reply.text, reply.emotion || 'idle', {
           strict: Boolean(reply.strict || reply.emotion === 'serious'),
           lowBattery: Boolean(reply.lowBattery),
-          language: reply.language || activeLanguage
+          language: reply.language || activeLanguage,
+          speedOverride: reply.ttsSpeed ?? null
         });
       } else if (ws.readyState === 1) {
         onEmotionChange?.('idle');
@@ -823,7 +847,9 @@ export function attachXiaozhiConnection({
 
         if (state.hasVoiceEnergy) {
           const silentMs = now - state.lastVoiceFrameAt;
-          const remainingMs = Math.max(0, silenceAutoSendMs - silentMs);
+          // En veille vocale passive (!discussionActive), détecte la phrase code plus vite (1,1 s de silence)
+          const effectiveSilenceMs = state.discussionActive ? silenceAutoSendMs : Math.min(silenceAutoSendMs, 1100);
+          const remainingMs = Math.max(0, effectiveSilenceMs - silentMs);
           if (remainingMs <= 0) {
             await finalizeUtterance();
             return;
@@ -836,11 +862,16 @@ export function attachXiaozhiConnection({
             }
           }
         } else if (now - state.listenStartedAt >= NO_SPEECH_TIMEOUT_MS) {
-          // L'utilisateur n'a rien dit pendant 6,5 s -> retour silencieux en veille (0 token dépensé)
-          state.listening = false;
+          // Aucune voix proche -> vide le buffer RAM sans appeler Gemini (0 token dépensé)
           resetListeningCapture();
-          onEmotionChange?.('idle');
-          sendPelucheSync({ emotion: 'idle', listen_countdown_ms: 0 });
+          if (state.discussionActive) {
+            state.listening = false;
+            onEmotionChange?.('idle');
+            sendPelucheSync({ emotion: 'idle', listen_countdown_ms: 0 });
+          } else {
+            // En veille passive silencieuse, repart simplement sur une fenêtre fraîche
+            state.listenStartedAt = now;
+          }
         }
       }
     } catch {

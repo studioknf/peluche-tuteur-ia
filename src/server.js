@@ -707,7 +707,7 @@ export function createTuteurServer(options = {}) {
           sharedState.boss.active = false;
           sharedState.raid.active = false;
           sharedState.breathing.active = false;
-          sharedState.emotion = nextMode === 'histoire' ? 'happy' : 'idle';
+          sharedState.emotion = nextMode === 'histoire' || nextMode === 'langue' ? 'happy' : 'idle';
           syncFreeChatSessionForMode(nextMode);
           broadcast({
             type: 'state_sync',
@@ -2428,6 +2428,9 @@ export function createTuteurServer(options = {}) {
                   webSearchUsed: reply.webSearchUsed,
                   webSearchMs: reply.webSearchMs,
                   sources: reply.sources,
+                  language: reply.language,
+                  languageLesson: reply.languageLesson || null,
+                  ttsSpeed: reply.ttsSpeed ?? null,
                   latencyMs: reply.latencyMs,
                   contextQueryMs: reply.contextQueryMs,
                   provider: reply.provider

@@ -149,9 +149,9 @@ def main():
         lv_indev_t* touch_indev = lvgl_port_add_touch(&touch_cfg);
         if (touch_indev) {
             lv_timer_t* t = lv_indev_get_read_timer(touch_indev);
-            if (t) lv_timer_set_period(t, 15); // 66 Hz : glissés & taps ultra-fluides façon Apple Watch
+            if (t) lv_timer_set_period(t, 25); // 40 Hz : fluide façon WatchOS + marge CPU/I2C anti-freeze
         }
-        ESP_LOGI(TAG, "CST816S touch registered with LVGL @ 66Hz successfully!");
+        ESP_LOGI(TAG, "CST816S touch registered with LVGL @ 40Hz successfully!");
     }
 """
 

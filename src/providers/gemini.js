@@ -58,6 +58,34 @@ const TUTOR_RESPONSE_SCHEMA = {
       description: 'Optionnel : souvenir marquant ou point important de l échange à retenir, sinon chaîne vide.'
     },
     memory_updates: MEMORY_UPDATES_SCHEMA,
+    language_lesson: {
+      type: 'OBJECT',
+      description: 'UNIQUEMENT en mode cours de langue (langue) : niveau CECRL jugé et mots-clés / notions apprises à consolider dans les fiches de cours SQLite.',
+      properties: {
+        target_language: {
+          type: 'STRING',
+          description: 'Code langue apprise (en, ar, es, de, it, fr).'
+        },
+        assessed_level: {
+          type: 'STRING',
+          enum: ['A0', 'A1', 'A2', 'B1', 'B2'],
+          description: 'Niveau évalué de l élève dans cette langue.'
+        },
+        learned_items: {
+          type: 'ARRAY',
+          description: '0 à 3 mots-clés, expressions ou règles de grammaire travaillés dans cet échange à consolider dans Cours.',
+          items: {
+            type: 'OBJECT',
+            properties: {
+              term: { type: 'STRING', description: 'Mot ou expression dans la langue apprise (ex: "Good morning", "Salam / Bonjour").' },
+              translation: { type: 'STRING', description: 'Traduction courte en français.' },
+              usage: { type: 'STRING', description: 'Courte phrase exemple ou règle simple.' },
+              mastered: { type: 'BOOLEAN', description: 'true si l élève vient de bien le réutiliser/réussir un test.' }
+            }
+          }
+        }
+      }
+    },
     safety_alert: {
       type: 'OBJECT',
       description: 'Mettre category="none" dans 99,9% des cas normaux/scolaires. Ne choisir une autre catégorie QUE si le message de l enfant évoque explicitement drogue/alcool, sexe, amour envers l IA, détresse grave ou violence réelle.',
@@ -292,6 +320,8 @@ export function createGeminiProvider({ apiKey, model = 'gemini-2.5-flash', timeo
         expectedTerms: typeof parsed.expected_terms === 'string' ? parsed.expected_terms.trim() : '',
         memoryNote: typeof parsed.memory_note === 'string' ? sanitizeAssistantOutput(parsed.memory_note.trim()) : '',
         memoryUpdates: parsed.memory_updates && typeof parsed.memory_updates === 'object' ? parsed.memory_updates : null,
+        languageLesson:
+          parsed.language_lesson && typeof parsed.language_lesson === 'object' ? parsed.language_lesson : null,
         safetyAlert:
           parsed.safety_alert &&
           typeof parsed.safety_alert === 'object' &&

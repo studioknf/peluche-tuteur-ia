@@ -2385,3 +2385,69 @@ test('Parité voix ESP32 (timbre+vitesse), anti-bruit fratrie/timestamps, heure 
     await instance.close();
   }
 });
+
+test('Phrases codes étendues ("Bonjour [Nom]", "C est parti mon ami") & Mode Cours de langue adaptatif (CECRL, vitesse TTS, consolidation SQLite + mini-test)', async () => {
+  const { matchesWakeDiscussionPhrase } = await import('../src/services/xiaozhi.js');
+  const { handleTutorTurn } = await import('../src/services/tutor.js');
+  const { listLanguageCourseCards, getLanguageCourseState } = await import('../src/services/essentials.js');
+
+  // 1. Phrases codes étendues
+  assert.equal(matchesWakeDiscussionPhrase('Bonjour Kibo', 'Kibo'), true);
+  assert.equal(matchesWakeDiscussionPhrase('Salut Tomo !', 'Tomo'), true);
+  assert.equal(matchesWakeDiscussionPhrase('Coucou Peluche', 'Peluche'), true);
+  assert.equal(matchesWakeDiscussionPhrase("C'est parti mon ami", 'Kibo'), true);
+  assert.equal(matchesWakeDiscussionPhrase('Bonjour les copains', 'Kibo'), false);
+
+  // 2. Mode Cours de langue : évalue le niveau, adapte la vitesse TTS, consolide dans SQLite nodes/edges et propose un mini-test après 3 tours
+  const db = initDb(':memory:');
+  const capturedPrompts = [];
+  const fakeLangProvider = {
+    name: 'mock-lang',
+    async generateTutorReply({ systemPrompt }) {
+      capturedPrompts.push(systemPrompt);
+      return {
+        text: 'Super ! En arabe, pour dire bonjour on dit Salam ou Marhaba. Répète après moi : Marhaba !',
+        emotion: 'happy',
+        masteryDelta: 0,
+        languageLesson: {
+          target_language: 'ar',
+          assessed_level: 'A0',
+          learned_items: [
+            { term: 'Marhaba', translation: 'Bonjour', usage: 'Marhaba, kayfa haluka ?', mastered: false }
+          ]
+        },
+        usage: { tokensIn: 120, tokensOut: 40 }
+      };
+    }
+  };
+
+  // Tours 1 à 4 : le 1er consolide "Marhaba" dans SQLite, le 4e doit injecter la consigne de MINI-TEST DE CONSOLIDATION
+  let lastReply = null;
+  for (let i = 0; i < 4; i++) {
+    const turn = await handleTutorTurn({
+      db,
+      provider: fakeLangProvider,
+      message: i === 0 ? "Je veux apprendre l'arabe, je débute !" : 'Marhaba !',
+      mode: 'langue',
+      profileId: 'default',
+      maxRequests: 50
+    });
+    await turn.asyncWork;
+    lastReply = turn.reply;
+  }
+
+  assert.equal(lastReply.mode, 'langue');
+  assert.equal(lastReply.ttsSpeed, 0.78, 'Niveau A0 doit adapter la vitesse TTS à 0.78 (très articulé)');
+  assert.equal(lastReply.languageLesson.assessedLevel, 'A0');
+
+  const langState = getLanguageCourseState(db, 'default');
+  assert.equal(langState.activeTarget, 'ar');
+  assert.equal(langState.languages.ar.level, 'A0');
+
+  const cards = listLanguageCourseCards(db, 'default', 'ar');
+  assert.ok(cards.length >= 1, 'Les mots-clés appris doivent être consolidés automatiquement dans la table Cours (nodes)');
+  assert.match(cards[0].titre, /Marhaba/);
+  assert.match(capturedPrompts[3], /MINI-TEST DE CONSOLIDATION/, 'Après 3 tours, l IA doit être invitée à proposer un mini-test mémoire');
+
+  db.close();
+});

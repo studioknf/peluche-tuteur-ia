@@ -1,12 +1,19 @@
 import { performance } from 'node:perf_hooks';
 import { parseAgeYears } from './focus.js';
 import {
+  LANGUAGE_COURSE_LEVELS,
   buildSelfAwarenessPromptBlock,
+  consolidateLanguageLessonNodes,
   detectLanguageSwitchRequest,
+  detectTargetLearningLanguage,
   getCompanionSettings,
+  getLanguageCourseState,
   getLanguageInfo,
   getSleepScheduleStatus,
   getUpcomingExams,
+  listLanguageCourseCards,
+  normalizeCefrLevel,
+  saveLanguageCourseState,
   updateCompanionSettings
 } from './essentials.js';
 import {
@@ -38,7 +45,7 @@ import { assertDailyQuota, getDailyUsage, recordUsage } from './usage.js';
 const AUTO_CONSOLIDATE_NOTES_THRESHOLD = 10;
 const consolidatingProfiles = new Set();
 
-export const VALID_MODES = new Set(['quiz', 'feynman', 'socratique', 'libre', 'histoire']);
+export const VALID_MODES = new Set(['quiz', 'feynman', 'socratique', 'libre', 'histoire', 'langue']);
 
 const TUTOR_POSTURE_BLOCK = [
   'POSTURE ET COMPORTEMENT DU TUTEUR IA :',
@@ -95,6 +102,16 @@ const MODE_INSTRUCTIONS = {
     "  * Chapitre 3 (Dénouement & Fin apaisante) : après le 2e ou 3e choix (ou si l'enfant demande la fin), raconte TOUTE la résolution et une belle fin chaleureuse et calme qui prépare au sommeil, SANS poser de nouvelle question d'embranchement.",
     "- Si l'enfant vient juste d'activer le mode sans encore donner de thème, demande-lui simplement en 1 phrase enthousiaste de quoi il veut que parle son histoire (et propose 2-3 idées selon son âge).",
     '- Mets toujours mastery_delta = 0 et emotion "happy" ou "idle" (JAMAIS "serious").'
+  ].join('\n'),
+
+  langue: [
+    'MODE ACTIF : COURS DE LANGUE ADAPTATIF (Professeur de langue bienveillant, interactif et progressif).',
+    "- ÉVALUATION DU NIVEAU : juge en continu le niveau réel de l'élève dans la langue étudiée (A0 Grand débutant, A1 Débutant, A2 Élémentaire, B1 Intermédiaire, B2 Avancé) et renseigne toujours `language_lesson.assessed_level`.",
+    "- ADAPTATION IMMÉDIATE : adapte ton vocabulaire, la longueur de tes phrases et la proportion français / langue cible exactement au niveau jugé (pour un débutant A0/A1, introduis seulement 1 à 2 mots ou courtes expressions à la fois avec la traduction française et fais-lui pratiquer immédiatement).",
+    "- CONSOLIDATION EN FICHES DE COURS : à chaque fois que tu enseignes, expliques ou fais réviser des mots-clés ou notions, remplis `language_lesson.learned_items` (1 à 3 items max avec `term`, `translation`, `usage`, `mastered: true/false`) afin qu'ils soient enregistrés automatiquement dans la partie Cours de l'élève.",
+    "- TESTS DE MÉMOIRE RÉGULIERS : propose régulièrement (surtout quand demandé dans le bloc ci-dessous) un mini-test ludique sur les mots déjà appris pour consolider la mémoire long terme. Si l'élève réussit un mot testé, mets `mastered: true` sur cet item !",
+    "- Si l'élève vient d'ouvrir le mode sans préciser la langue, demande-lui chaleureusement quelle langue il veut apprendre aujourd'hui (anglais, arabe, espagnol, allemand, italien…).",
+    '- Émotion chaleureuse ("happy", "idle" ou "thinking", JAMAIS "serious").'
   ].join('\n')
 };
 
@@ -457,6 +474,7 @@ export function buildSystemPrompt({
   companionName = 'Peluche',
   languageCode = 'fr',
   selfAwarenessBlock = '',
+  languageCourseSection = '',
   now = new Date()
 }) {
   const safeMode = normalizeMode(mode);
@@ -500,8 +518,8 @@ export function buildSystemPrompt({
   ];
 
   const contextLines = [];
-  if (safeMode === 'histoire') {
-    // En mode Histoire du soir, zéro fiche scolaire chargée pour rester 100 % dans le conte !
+  if (safeMode === 'histoire' || safeMode === 'langue') {
+    // En mode Histoire du soir ou Cours de Langue, pas de fiche d'autres matières scolaires
   } else if (safeMode === 'libre') {
     if (studyOverview?.totalNodes > 0) {
       const courseNames = studyOverview.courses.length
@@ -725,6 +743,7 @@ export function buildSystemPrompt({
     onboardingSection,
     '',
     MODE_INSTRUCTIONS[safeMode],
+    languageCourseSection ? `\n${languageCourseSection}` : '',
     `\n${strictLines.join('\n')}`,
     contextLines.length > 0 ? `\nCONTEXTE DU GRAPHE DE CONNAISSANCES :\n${contextLines.join('\n')}` : '',
     upcomingExamsSection,
@@ -1061,10 +1080,50 @@ export async function handleTutorTurn({
   const upcomingExams = getUpcomingExams(db, activeProfileId, 10, now);
   let companion = getCompanionSettings(db);
   let languageChanged = null;
-  const requestedLang = detectLanguageSwitchRequest(message);
+  // En mode Cours de langue, la langue cible est gérée par le cours (pas de bascule complète du mode libre)
+  const requestedLang = safeMode === 'langue' ? null : detectLanguageSwitchRequest(message);
   if (requestedLang && requestedLang !== companion.language) {
     companion = updateCompanionSettings(db, { language: requestedLang });
     languageChanged = getLanguageInfo(requestedLang);
+  }
+
+  // Préparation du contexte pédagogique adaptatif pour le mode Cours de Langue
+  let langCourseState = null;
+  let targetLearningLang = null;
+  let currentLangLevel = null;
+  let languageCourseSection = '';
+  if (safeMode === 'langue') {
+    langCourseState = getLanguageCourseState(db, activeProfileId);
+    const mentionedLang = detectTargetLearningLanguage(message);
+    targetLearningLang = mentionedLang || langCourseState.activeTarget || 'en';
+    const langEntry = langCourseState.languages?.[targetLearningLang] || {};
+    currentLangLevel = normalizeCefrLevel(langEntry.level) || null;
+    const effectiveLevelCfg = LANGUAGE_COURSE_LEVELS[currentLangLevel || 'A0'];
+    const turnsSinceQuiz = Number(langEntry.turnsSinceQuiz || 0);
+    const existingCards = listLanguageCourseCards(db, activeProfileId, targetLearningLang);
+    const langInfo = getLanguageInfo(targetLearningLang);
+
+    const cardLines = existingCards
+      .slice(0, 6)
+      .map((c) => `- "${c.titre}" (maîtrise ${c.score_maitrise}/3) : ${c.resume || ''}`);
+    const shouldMiniTest = existingCards.length > 0 && turnsSinceQuiz >= 3;
+
+    languageCourseSection = [
+      `CONTEXTE DU COURS DE LANGUE ACTIF :`,
+      `- Langue étudiée : ${langInfo.labelFr} (${langInfo.nativeLabel}, code=${targetLearningLang})`,
+      currentLangLevel
+        ? `- Niveau CECRL évalué actuel : ${currentLangLevel} (${effectiveLevelCfg.label})`
+        : `- Niveau CECRL : PAS ENCORE ÉVALUÉ -> évalue rapidement son niveau (A0 à B2) dès cet échange et renseigne language_lesson.assessed_level.`,
+      `- Directive d'adaptation : ${effectiveLevelCfg.directive}`,
+      cardLines.length > 0
+        ? `MOTS-CLÉS ET NOTIONS DÉJÀ CONSOLIDÉS DANS SES COURS (${existingCards.length} fiches) :\n${cardLines.join('\n')}`
+        : `Aucune fiche de vocabulaire encore enregistrée pour cette langue : introduis 1 à 2 premiers mots clés essentiels et renseigne language_lesson.learned_items.`,
+      shouldMiniTest
+        ? `⚡ MINI-TEST DE CONSOLIDATION MÉMOIRE REQUIS SUR CE TOUR : avant ou après ta réponse, glisse un petit test ludique sur UNE des notions déjà apprises ci-dessus (surtout celles à maîtrise < 3/3) pour vérifier qu'il la retient bien !`
+        : ''
+    ]
+      .filter(Boolean)
+      .join('\n');
   }
 
   const selfAwarenessBlock = buildSelfAwarenessPromptBlock({
@@ -1093,6 +1152,7 @@ export async function handleTutorTurn({
     companionName: companion.name,
     languageCode: companion.language,
     selfAwarenessBlock,
+    languageCourseSection,
     now
   });
 
@@ -1308,6 +1368,27 @@ export async function handleTutorTurn({
     finalEmotion = 'idle';
   }
 
+  // Adaptation automatique de la vitesse vocale en mode Cours de Langue selon le niveau CECRL jugé
+  let languageLessonResult = null;
+  let adaptedTtsSpeed = null;
+  if (safeMode === 'langue') {
+    const rawLesson = aiResult.languageLesson || {};
+    const finalLangCode = detectTargetLearningLanguage(rawLesson.target_language || '') ||
+      (rawLesson.target_language && ['en', 'ar', 'es', 'de', 'it', 'fr'].includes(String(rawLesson.target_language).toLowerCase())
+        ? String(rawLesson.target_language).toLowerCase()
+        : targetLearningLang || 'en');
+    const finalLevel = normalizeCefrLevel(rawLesson.assessed_level) || currentLangLevel || 'A0';
+    const levelCfg = LANGUAGE_COURSE_LEVELS[finalLevel] || LANGUAGE_COURSE_LEVELS.A0;
+    adaptedTtsSpeed = levelCfg.ttsSpeed;
+    languageLessonResult = {
+      targetLanguage: finalLangCode,
+      assessedLevel: finalLevel,
+      levelLabel: levelCfg.label,
+      ttsSpeed: adaptedTtsSpeed,
+      learnedItems: Array.isArray(rawLesson.learned_items) ? rawLesson.learned_items.slice(0, 4) : []
+    };
+  }
+
   const immediateReply = {
     text: replyText,
     emotion: finalEmotion,
@@ -1320,8 +1401,13 @@ export async function handleTutorTurn({
     switchedProfile,
     boss: nextBossState,
     raid: nextRaidState,
-    nodeId: safeMode === 'histoire' ? null : context.active?.id || null,
-    nodeTitle: safeMode === 'histoire' ? '🌙 Histoire du soir' : context.active?.titre || null,
+    nodeId: safeMode === 'histoire' || safeMode === 'langue' ? null : context.active?.id || null,
+    nodeTitle:
+      safeMode === 'histoire'
+        ? '🌙 Histoire du soir'
+        : safeMode === 'langue'
+          ? `🌍 Cours de ${getLanguageInfo(languageLessonResult?.targetLanguage || 'en').labelFr} (${languageLessonResult?.assessedLevel || 'A0'})`
+          : context.active?.titre || null,
     proactiveStudyNudge: resolvedFreeChatNudge
       ? {
           triggered: true,
@@ -1333,8 +1419,12 @@ export async function handleTutorTurn({
     webSearchUsed: Boolean(webContext?.summary),
     webSearchMs,
     sources: webContext?.citations || [],
-    language: companion.language,
+    language: safeMode === 'langue' && (languageLessonResult?.assessedLevel === 'B1' || languageLessonResult?.assessedLevel === 'B2')
+      ? languageLessonResult.targetLanguage
+      : companion.language,
     languageChanged,
+    languageLesson: languageLessonResult,
+    ttsSpeed: adaptedTtsSpeed,
     latencyMs,
     contextQueryMs: context.queryTimeMs,
     provider: provider.name
@@ -1352,11 +1442,42 @@ export async function handleTutorTurn({
         let updatedNode = null;
         if (
           safeMode !== 'libre' &&
+          safeMode !== 'langue' &&
           context.active?.id &&
           strictContext?.reason !== 'pomodoro_guard' &&
           strictContext?.reason !== 'disrespect'
         ) {
           updatedNode = updateNodeMastery(db, context.active.id, effectiveMasteryDelta);
+        }
+
+        // Consolidation automatique des notions & niveau du mode Cours de Langue dans la partie Cours SQLite
+        if (safeMode === 'langue' && languageLessonResult) {
+          const prevState = langCourseState || getLanguageCourseState(db, activeProfileId);
+          const code = languageLessonResult.targetLanguage;
+          const prevEntry = prevState.languages?.[code] || {};
+          const prevTurnsSinceQuiz = Number(prevEntry.turnsSinceQuiz || 0);
+          const didQuiz = prevTurnsSinceQuiz >= 3 || languageLessonResult.learnedItems.some((i) => i?.mastered);
+          const nextState = {
+            activeTarget: code,
+            languages: {
+              ...(prevState.languages || {}),
+              [code]: {
+                level: languageLessonResult.assessedLevel,
+                turns: Number(prevEntry.turns || 0) + 1,
+                turnsSinceQuiz: didQuiz ? 0 : prevTurnsSinceQuiz + 1,
+                updatedAt: new Date().toISOString()
+              }
+            }
+          };
+          saveLanguageCourseState(db, activeProfileId, nextState);
+          if (languageLessonResult.learnedItems.length > 0) {
+            consolidateLanguageLessonNodes(db, {
+              profileId: activeProfileId,
+              langCode: code,
+              level: languageLessonResult.assessedLevel,
+              learnedItems: languageLessonResult.learnedItems
+            });
+          }
         }
 
         // Fusionne toute nouvelle info personnelle sur le profil ACTIF uniquement
