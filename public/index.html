@@ -2156,6 +2156,7 @@
         settingsPage: 0
       },
       discussionActive: false,
+      stopBtnVisibleUntilMs: 0,
       autoSleeping: false,
       lastUserActivityMs: performance.now(),
       companion: {
@@ -5078,17 +5079,21 @@
         drawEyes(now, appState.emotion);
         if (!drawAccBehind) drawEquippedAccessory(now, equippedId);
 
-        // Bouton rouge Stop remonté & agrandi (parité ESP32, facile à cliquer !)
-        if ((appState.discussionActive || appState.mic.active || appState.tts.speaking) && !appState.menu.open) {
+        // Bouton rouge Stop discret à la demande : apparaît 5 s uniquement après un glisser du bas vers le haut !
+        if (
+          (appState.discussionActive || appState.mic.active || appState.tts.speaking) &&
+          !appState.menu.open &&
+          now < appState.stopBtnVisibleUntilMs
+        ) {
           ctx.save();
           ctx.fillStyle = '#ff3b30';
-          drawRoundedRect(118, 264, 124, 38, 19);
+          drawRoundedRect(120, 248, 120, 38, 19);
           ctx.fill();
           ctx.fillStyle = '#ffffff';
           ctx.font = `700 13.5px ${SF_FONT}`;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText('■  Stop', 180, 283.5);
+          ctx.fillText('■  Stop', 180, 267.5);
           ctx.restore();
         }
       }
@@ -5259,7 +5264,16 @@
 
       // Swipe vers le bas -> ouvre le menu
       if (!appState.menu.open && dy > 42 && Math.abs(dy) > Math.abs(dx)) {
+        appState.stopBtnVisibleUntilMs = 0;
         openScreenMenu();
+        return;
+      }
+
+      // Swipe du bas vers le haut sur le visage -> affiche le bouton rouge Stop pendant 5 s à la demande !
+      if (!appState.menu.open && dy < -36 && Math.abs(dy) > Math.abs(dx)) {
+        if (appState.discussionActive || appState.mic.active || appState.tts.speaking) {
+          appState.stopBtnVisibleUntilMs = performance.now() + 5000;
+        }
         return;
       }
 
@@ -5500,9 +5514,14 @@
           }
         } else {
           if (Math.hypot(x - 180, y - 180) <= 180) {
-            // Clic sur le bouton rouge "■ Stop" remonté (y=260..308) -> coupe la discussion et la voix NET immédiatement !
-            if ((appState.discussionActive || appState.mic.active || appState.tts.speaking) && x >= 112 && x <= 248 && y >= 258 && y <= 310) {
+            // Clic sur le bouton rouge "■ Stop" révélé par swipe haut (y=244..292) -> coupe la discussion et la voix NET immédiatement !
+            if (
+              (appState.discussionActive || appState.mic.active || appState.tts.speaking) &&
+              performance.now() < appState.stopBtnVisibleUntilMs &&
+              x >= 114 && x <= 246 && y >= 242 && y <= 292
+            ) {
               appState.discussionActive = false;
+              appState.stopBtnVisibleUntilMs = 0;
               stopCurrentTts();
               if (appState.mic.active && typeof stopHandsFreeMic === 'function') stopHandsFreeMic(false);
               setLocalEmotion('idle');

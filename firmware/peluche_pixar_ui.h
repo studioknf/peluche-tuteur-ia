@@ -303,6 +303,8 @@ private:
     bool wake_listen_pending_ = false;
     uint32_t wake_listen_until_ms_ = 0;
     uint32_t passive_wake_resume_at_ms_ = 0;
+    uint32_t stop_btn_visible_until_ms_ = 0;
+    bool kb_upper_ = false;
     lv_obj_t* sleep_cover_ = nullptr;
     int settings_page_ = 0;
     int skin_index_ = 0;
@@ -665,8 +667,8 @@ private:
         lv_obj_add_flag(countdown_label_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(countdown_label_, LV_OBJ_FLAG_CLICKABLE);
 
-        // Bouton rouge Stop remonté & agrandi (loin du rebord inférieur peu sensible du boîtier rond !)
-        stop_discussion_btn_ = MakePillButton(face_root_, 118, 264, 124, 38, 0xFF3B30, "Stop", 0xFFFFFF, [](lv_event_t* e) {
+        // Bouton rouge Stop (masqué par défaut ; apparaît 5 s sur un glisser du bas vers le haut !)
+        stop_discussion_btn_ = MakePillButton(face_root_, 120, 248, 120, 38, 0xFF3B30, "Stop", 0xFFFFFF, [](lv_event_t* e) {
             auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
             self->StopDiscussionSession();
         }, this);
@@ -1366,8 +1368,47 @@ private:
     }
 
     // =========================================================================
-    // 7b. CLAVIER TACTILE LIBRE SUR ÉCRAN ROND (BOUTONS EN HAUT, CLAVIER AU CENTRE !)
+    // 7b. CLAVIER AZERTY FRANÇAIS CENTRÉ AU MILIEU DE L'ÉCRAN ROND (100% UTILISABLE !)
     // =========================================================================
+    static const char* const* GetAzertyMap(bool upper) {
+        static const char* const kLower[] = {
+            "a", "z", "e", "r", "t", "y", "u", "i", "o", "p", "\n",
+            "q", "s", "d", "f", "g", "h", "j", "k", "l", "m", "\n",
+            "MAJ", "w", "x", "c", "v", "b", "n", "<-", "\n",
+            "Espace", "Effacer", ""
+        };
+        static const char* const kUpper[] = {
+            "A", "Z", "E", "R", "T", "Y", "U", "I", "O", "P", "\n",
+            "Q", "S", "D", "F", "G", "H", "J", "K", "L", "M", "\n",
+            "min", "W", "X", "C", "V", "B", "N", "<-", "\n",
+            "Espace", "Effacer", ""
+        };
+        return upper ? kUpper : kLower;
+    }
+
+    void ApplyAzertyMap() {
+        if (!kb_widget_) return;
+        static const lv_buttonmatrix_ctrl_t kCtrl[30] = {
+            static_cast<lv_buttonmatrix_ctrl_t>(1), static_cast<lv_buttonmatrix_ctrl_t>(1),
+            static_cast<lv_buttonmatrix_ctrl_t>(1), static_cast<lv_buttonmatrix_ctrl_t>(1),
+            static_cast<lv_buttonmatrix_ctrl_t>(1), static_cast<lv_buttonmatrix_ctrl_t>(1),
+            static_cast<lv_buttonmatrix_ctrl_t>(1), static_cast<lv_buttonmatrix_ctrl_t>(1),
+            static_cast<lv_buttonmatrix_ctrl_t>(1), static_cast<lv_buttonmatrix_ctrl_t>(1),
+            static_cast<lv_buttonmatrix_ctrl_t>(1), static_cast<lv_buttonmatrix_ctrl_t>(1),
+            static_cast<lv_buttonmatrix_ctrl_t>(1), static_cast<lv_buttonmatrix_ctrl_t>(1),
+            static_cast<lv_buttonmatrix_ctrl_t>(1), static_cast<lv_buttonmatrix_ctrl_t>(1),
+            static_cast<lv_buttonmatrix_ctrl_t>(1), static_cast<lv_buttonmatrix_ctrl_t>(1),
+            static_cast<lv_buttonmatrix_ctrl_t>(1), static_cast<lv_buttonmatrix_ctrl_t>(1),
+            static_cast<lv_buttonmatrix_ctrl_t>(2), static_cast<lv_buttonmatrix_ctrl_t>(1),
+            static_cast<lv_buttonmatrix_ctrl_t>(1), static_cast<lv_buttonmatrix_ctrl_t>(1),
+            static_cast<lv_buttonmatrix_ctrl_t>(1), static_cast<lv_buttonmatrix_ctrl_t>(1),
+            static_cast<lv_buttonmatrix_ctrl_t>(1), static_cast<lv_buttonmatrix_ctrl_t>(2),
+            static_cast<lv_buttonmatrix_ctrl_t>(4), static_cast<lv_buttonmatrix_ctrl_t>(2)
+        };
+        lv_buttonmatrix_set_map(kb_widget_, GetAzertyMap(kb_upper_));
+        lv_buttonmatrix_set_ctrl_map(kb_widget_, kCtrl);
+    }
+
     void BuildNameKeyboardLayer(lv_obj_t* screen) {
         kb_root_ = lv_obj_create(screen);
         lv_obj_remove_style_all(kb_root_);
@@ -1378,47 +1419,80 @@ private:
         lv_obj_add_flag(kb_root_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(kb_root_, LV_OBJ_FLAG_SCROLLABLE);
 
-        // Boutons Annuler / Valider EN HAUT (jamais par-dessus le clavier, hyper faciles à cliquer !)
-        MakePillButton(kb_root_, 74, 36, 92, 34, 0x3A3A3C, "Annuler", 0xFFFFFF, [](lv_event_t* e) {
+        // Boutons Annuler / Valider EN HAUT (zéro superposition avec le clavier !)
+        MakePillButton(kb_root_, 78, 26, 88, 32, 0x3A3A3C, "Annuler", 0xFFFFFF, [](lv_event_t* e) {
             auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
             self->OpenSettingsOverlay();
         }, this);
-        MakePillButton(kb_root_, 194, 36, 92, 34, 0x30D158, "Valider", 0xFFFFFF, [](lv_event_t* e) {
+        MakePillButton(kb_root_, 194, 26, 88, 32, 0x30D158, "Valider", 0xFFFFFF, [](lv_event_t* e) {
             auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
             self->SaveKeyboardName();
         }, this);
 
+        // Champ texte juste sous Annuler / Valider
         kb_textarea_ = lv_textarea_create(kb_root_);
-        lv_obj_set_pos(kb_textarea_, 58, 78);
-        lv_obj_set_size(kb_textarea_, 244, 38);
+        lv_obj_set_pos(kb_textarea_, 64, 64);
+        lv_obj_set_size(kb_textarea_, 232, 34);
         lv_textarea_set_one_line(kb_textarea_, true);
         lv_textarea_set_max_length(kb_textarea_, 24);
         lv_obj_set_style_bg_color(kb_textarea_, lv_color_hex(0x1C1C1E), 0);
         lv_obj_set_style_text_color(kb_textarea_, lv_color_hex(0xFFFFFF), 0);
         lv_obj_set_style_border_color(kb_textarea_, lv_color_hex(0xBF5AF2), 0);
         lv_obj_set_style_border_width(kb_textarea_, 2, 0);
-        lv_obj_set_style_radius(kb_textarea_, 12, 0);
+        lv_obj_set_style_radius(kb_textarea_, 10, 0);
+        lv_obj_set_style_pad_top(kb_textarea_, 6, 0);
 
-        // Clavier centré dans la bande la plus large de l'écran rond (y=122..272, 88 px au-dessus du bord bas !)
-        kb_widget_ = lv_keyboard_create(kb_root_);
-        lv_obj_set_pos(kb_widget_, 32, 122);
-        lv_obj_set_size(kb_widget_, 296, 150);
-        lv_keyboard_set_mode(kb_widget_, LV_KEYBOARD_MODE_TEXT_LOWER);
-        lv_keyboard_set_textarea(kb_widget_, kb_textarea_);
-        lv_obj_set_style_bg_color(kb_widget_, lv_color_hex(0x14151A), 0);
+        // Vrai clavier AZERTY en plein MILIEU de l'écran rond (y=106..254 -> 106 px libres en bas !)
+        kb_widget_ = lv_buttonmatrix_create(kb_root_);
+        lv_obj_set_pos(kb_widget_, 18, 106);
+        lv_obj_set_size(kb_widget_, 324, 148);
+        lv_obj_set_style_bg_color(kb_widget_, lv_color_hex(0x121318), 0);
+        lv_obj_set_style_bg_opa(kb_widget_, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(kb_widget_, 1, 0);
+        lv_obj_set_style_border_color(kb_widget_, lv_color_hex(0x2C2C2E), 0);
         lv_obj_set_style_radius(kb_widget_, 14, 0);
-        lv_obj_set_style_pad_all(kb_widget_, 4, 0);
-        lv_obj_set_style_pad_gap(kb_widget_, 3, LV_PART_MAIN);
+        lv_obj_set_style_pad_all(kb_widget_, 5, 0);
+        lv_obj_set_style_pad_row(kb_widget_, 4, 0);
+        lv_obj_set_style_pad_column(kb_widget_, 3, 0);
+
+        lv_obj_set_style_bg_color(kb_widget_, lv_color_hex(0x2C2C2E), LV_PART_ITEMS);
+        lv_obj_set_style_bg_color(kb_widget_, lv_color_hex(0xBF5AF2), LV_PART_ITEMS | LV_STATE_PRESSED);
+        lv_obj_set_style_bg_opa(kb_widget_, LV_OPA_COVER, LV_PART_ITEMS);
+        lv_obj_set_style_text_color(kb_widget_, lv_color_hex(0xFFFFFF), LV_PART_ITEMS);
+        lv_obj_set_style_radius(kb_widget_, 7, LV_PART_ITEMS);
+        lv_obj_set_style_border_width(kb_widget_, 0, LV_PART_ITEMS);
+
+        kb_upper_ = true; // Commence en Majuscule pour la 1ère lettre d'un prénom !
+        ApplyAzertyMap();
 
         lv_obj_add_event_cb(kb_widget_, [](lv_event_t* e) {
             auto* self = static_cast<PeluchePixarDisplay*>(lv_event_get_user_data(e));
-            lv_event_code_t c = lv_event_get_code(e);
-            if (c == LV_EVENT_READY) {
-                self->SaveKeyboardName();
-            } else if (c == LV_EVENT_CANCEL) {
-                self->OpenSettingsOverlay();
+            if (!self || !self->kb_textarea_) return;
+            self->last_user_interaction_ms_ = lv_tick_get();
+            uint32_t btn_id = lv_buttonmatrix_get_selected_button(self->kb_widget_);
+            if (btn_id == LV_BUTTONMATRIX_BUTTON_NONE) return;
+            const char* txt = lv_buttonmatrix_get_button_text(self->kb_widget_, btn_id);
+            if (!txt) return;
+            if (std::strcmp(txt, "MAJ") == 0 || std::strcmp(txt, "min") == 0) {
+                self->kb_upper_ = !self->kb_upper_;
+                self->ApplyAzertyMap();
+            } else if (std::strcmp(txt, "<-") == 0) {
+                lv_textarea_delete_char(self->kb_textarea_);
+            } else if (std::strcmp(txt, "Effacer") == 0) {
+                lv_textarea_set_text(self->kb_textarea_, "");
+                self->kb_upper_ = true;
+                self->ApplyAzertyMap();
+            } else if (std::strcmp(txt, "Espace") == 0) {
+                lv_textarea_add_char(self->kb_textarea_, ' ');
+            } else {
+                lv_textarea_add_text(self->kb_textarea_, txt);
+                // Après la 1ère majuscule tapée, bascule automatiquement en minuscules (confort iOS !)
+                if (self->kb_upper_ && std::strlen(lv_textarea_get_text(self->kb_textarea_)) == 1) {
+                    self->kb_upper_ = false;
+                    self->ApplyAzertyMap();
+                }
             }
-        }, LV_EVENT_ALL, this);
+        }, LV_EVENT_VALUE_CHANGED, this);
     }
 
     // Voile noir plein écran pendant la mise en veille automatique (100 % noir + réveil au premier toucher)
@@ -1835,6 +1909,11 @@ private:
         if (notice_hide_at_ms_ > 0 && now_ms >= notice_hide_at_ms_) {
             HideSystemNotice();
         }
+        // Auto-masquage discret du bouton Stop après 5 secondes (rappelable par swipe bas -> haut)
+        if (stop_btn_visible_until_ms_ > 0 && now_ms >= stop_btn_visible_until_ms_) {
+            stop_btn_visible_until_ms_ = 0;
+            UpdateStopButtonVisibility();
+        }
         // Vérification mise en veille automatique + réveil vocal passif + luminosité adaptative
         if ((tick_ % 25) == 0) {
             bool persistent_notice = notice_card_ && !lv_obj_has_flag(notice_card_, LV_OBJ_FLAG_HIDDEN) && (notice_hide_at_ms_ == 0);
@@ -2033,6 +2112,17 @@ private:
                 return;
             }
 
+            // Swipe du bas vers le haut -> affiche le bouton rouge Stop à la demande pendant 5 s !
+            if (dy < -swipe_px && std::abs(dy) > std::abs(dx)) {
+                if (discussion_active_) {
+                    stop_btn_visible_until_ms_ = now_ms + 5000;
+                    UpdateStopButtonVisibility();
+                } else {
+                    ShowSystemNotice("Aucune discussion active", 1800);
+                }
+                return;
+            }
+
             // Tap court sur le visage
             if (std::abs(dx) < tap_px && std::abs(dy) < tap_px) {
                 if (discussion_active_) {
@@ -2195,7 +2285,10 @@ private:
 
     void UpdateStopButtonVisibility() {
         if (!stop_discussion_btn_) return;
-        if (discussion_active_ && overlay_ == ActiveOverlay::None) {
+        uint32_t now_ms = lv_tick_get();
+        bool show = discussion_active_ && overlay_ == ActiveOverlay::None &&
+                    stop_btn_visible_until_ms_ > 0 && now_ms < stop_btn_visible_until_ms_;
+        if (show) {
             lv_obj_remove_flag(stop_discussion_btn_, LV_OBJ_FLAG_HIDDEN);
         } else {
             lv_obj_add_flag(stop_discussion_btn_, LV_OBJ_FLAG_HIDDEN);
@@ -2206,6 +2299,7 @@ private:
         active_mode_ = mode;
         strict_mode_ = false;
         discussion_active_ = true;
+        stop_btn_visible_until_ms_ = 0;
         wake_listen_pending_ = false;
         wake_listen_until_ms_ = 0;
         last_user_interaction_ms_ = lv_tick_get();
@@ -2217,6 +2311,7 @@ private:
 
     void StopDiscussionSession() {
         discussion_active_ = false;
+        stop_btn_visible_until_ms_ = 0;
         wake_listen_pending_ = false;
         wake_listen_until_ms_ = 0;
         passive_wake_resume_at_ms_ = lv_tick_get() + 6500;
@@ -2315,6 +2410,8 @@ private:
         HideAllOverlays();
         overlay_ = ActiveOverlay::NameKeyboard;
         lv_textarea_set_text(kb_textarea_, companion_name_.c_str());
+        kb_upper_ = companion_name_.empty();
+        ApplyAzertyMap();
         lv_obj_remove_flag(kb_root_, LV_OBJ_FLAG_HIDDEN);
     }
 
