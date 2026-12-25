@@ -1469,7 +1469,10 @@ private:
         lv_obj_set_style_pad_column(kb_widget_, 3, 0);
 
         lv_obj_set_style_bg_color(kb_widget_, lv_color_hex(0x2C2C2E), LV_PART_ITEMS);
-        lv_obj_set_style_bg_color(kb_widget_, lv_color_hex(0xBF5AF2), LV_PART_ITEMS | LV_STATE_PRESSED);
+        lv_obj_set_style_bg_color(
+            kb_widget_,
+            lv_color_hex(0xBF5AF2),
+            static_cast<lv_style_selector_t>(LV_PART_ITEMS) | static_cast<lv_style_selector_t>(LV_STATE_PRESSED));
         lv_obj_set_style_bg_opa(kb_widget_, LV_OPA_COVER, LV_PART_ITEMS);
         lv_obj_set_style_text_color(kb_widget_, lv_color_hex(0xFFFFFF), LV_PART_ITEMS);
         lv_obj_set_style_radius(kb_widget_, 7, LV_PART_ITEMS);

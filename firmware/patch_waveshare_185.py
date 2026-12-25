@@ -179,6 +179,7 @@ def main():
         "CONFIG_OTA_URL=",
         "CONFIG_RECEIVE_CUSTOM_MESSAGE=",
         "CONFIG_LV_USE_KEYBOARD=",
+        "CONFIG_LV_USE_BUTTONMATRIX=",
         "CONFIG_WAKE_WORD_DISABLED=",
         "CONFIG_USE_AFE_WAKE_WORD=",
         "CONFIG_USE_ESP_WAKE_WORD=",
@@ -189,7 +190,8 @@ def main():
         appends = [line for line in appends if not line.startswith(managed_prefixes)]
         appends.append(f'CONFIG_OTA_URL="{ota_url}"')
         appends.append("CONFIG_RECEIVE_CUSTOM_MESSAGE=y")
-        # Active le widget lv_keyboard (désactivé dans sdkconfig.defaults) pour saisir le nom libre de la peluche
+        # Active le clavier AZERTY tactile (buttonmatrix + textarea) pour saisir le nom libre de la peluche
+        appends.append("CONFIG_LV_USE_BUTTONMATRIX=y")
         appends.append("CONFIG_LV_USE_KEYBOARD=y")
         # Désactive le WakeNet chinois/anglais stock ("Hi ESP" / "XiaoZhi") qui déclenchait des écoutes fantômes !
         appends.append("CONFIG_WAKE_WORD_DISABLED=y")
